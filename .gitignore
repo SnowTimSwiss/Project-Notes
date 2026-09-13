@@ -1,0 +1,60 @@
+# Dependencies
+node_modules/
+
+# Electron/Vite build output
+out/
+dist/
+release/
+.vite/
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+*.local
+
+# Logs and runtime files
+*.log
+logs/
+*.pid
+*.pid.lock
+*.seed
+
+# Test, coverage and tooling caches
+coverage/
+.nyc_output/
+.eslintcache
+.cache/
+.parcel-cache/
+.turbo/
+
+# TypeScript incremental build info
+*.tsbuildinfo
+
+# Electron / native build leftovers
+*.node
+*.dmg
+*.exe
+*.msi
+*.AppImage
+*.deb
+*.rpm
+*.snap
+
+# OS files
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Editors and IDEs
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+*.temp

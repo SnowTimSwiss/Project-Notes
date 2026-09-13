@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="UTF-8" />
+    <!--
+      Kein Remote-Inhalt, kein nodeIntegration, contextIsolation aktiv; gespeichertes HTML wird
+      vor dem Einsetzen bereinigt. 'unsafe-inline' ist für React-Inline-Styles und den
+      Dev-Server-Preamble nötig.
+    -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: notes-asset:; connect-src 'self' ws://localhost:*"
+    />
+    <title>Project Notes</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

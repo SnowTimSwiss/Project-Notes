@@ -1,0 +1,15 @@
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
+  <rect width="1024" height="1024" rx="200" fill="#20242c"/>
+
+  <!-- Abschnitts-Lasche: steht links aus der Seite heraus, wie die farbigen Abschnittsreiter in der App -->
+  <rect x="190" y="340" width="120" height="200" rx="18" fill="#ec3013"/>
+
+  <!-- Seite mit Eselsohr oben rechts -->
+  <path d="M248,176 L678,176 L808,306 L808,848 L248,848 Z" fill="#f7f4ee"/>
+  <path d="M678,176 L808,306 L678,306 Z" fill="#ddd6c5"/>
+
+  <!-- Textzeilen -->
+  <rect x="316" y="392" width="360" height="30" rx="15" fill="#c9c3b4"/>
+  <rect x="316" y="466" width="360" height="30" rx="15" fill="#c9c3b4"/>
+  <rect x="316" y="540" width="240" height="30" rx="15" fill="#c9c3b4"/>
+</svg>

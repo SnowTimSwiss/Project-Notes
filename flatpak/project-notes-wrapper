@@ -1,0 +1,4 @@
+#!/bin/sh
+# Electron braucht innerhalb von Flatpak den zypak-Shim aus der Electron2-BaseApp,
+# damit Chromiums eigenes Sandboxing mit dem Flatpak-Sandbox zusammenspielt.
+zypak-wrapper /app/project-notes/project-notes "$@"

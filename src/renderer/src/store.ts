@@ -1,0 +1,482 @@
+import { create } from 'zustand'
+import { ulid } from 'ulid'
+import { translateBbox, translatePoints } from './canvas/ink.js'
+import type { Page, PageElement, ShapeKind, Stroke, TextElement, VaultTree } from '@shared/types.js'
+import type { Viewport } from './canvas/ink.js'
+
+export type Tool = 'select' | 'pen' | 'highlighter' | 'eraser' | 'lasso' | 'shape'
+
+/** Menüband-Register wie in Office. 'file' ist kein Register, sondern die Backstage-Ansicht. */
+export type RibbonTab = 'start' | 'draw' | 'insert' | 'view'
+
+export type Op =
+  | { t: 'addStroke'; stroke: Stroke }
+  | { t: 'delStroke'; stroke: Stroke }
+  | { t: 'updStroke'; id: string; before: Partial<Stroke>; after: Partial<Stroke> }
+  | { t: 'addEl'; el: PageElement }
+  | { t: 'delEl'; el: PageElement }
+  | { t: 'updEl'; id: string; before: Partial<PageElement>; after: Partial<PageElement> }
+
+function invert(op: Op): Op {
+  switch (op.t) {
+    case 'addStroke':
+      return { t: 'delStroke', stroke: op.stroke }
+    case 'delStroke':
+      return { t: 'addStroke', stroke: op.stroke }
+    case 'updStroke':
+      return { t: 'updStroke', id: op.id, before: op.after, after: op.before }
+    case 'addEl':
+      return { t: 'delEl', el: op.el }
+    case 'delEl':
+      return { t: 'addEl', el: op.el }
+    case 'updEl':
+      return { t: 'updEl', id: op.id, before: op.after, after: op.before }
+  }
+}
+
+function applyOps(page: Page, ops: Op[]): Page {
+  let elements = page.elements
+  let strokes = page.strokes
+  for (const op of ops) {
+    switch (op.t) {
+      case 'addStroke':
+        strokes = [...strokes, op.stroke]
+        break
+      case 'delStroke':
+        strokes = strokes.filter((s) => s.id !== op.stroke.id)
+        break
+      case 'updStroke':
+        strokes = strokes.map((s) => (s.id === op.id ? { ...s, ...op.after } : s))
+        break
+      case 'addEl':
+        elements = [...elements, op.el]
+        break
+      case 'delEl':
+        elements = elements.filter((e) => e.id !== op.el.id)
+        break
+      case 'updEl':
+        elements = elements.map((e) => (e.id === op.id ? ({ ...e, ...op.after } as PageElement) : e))
+        break
+    }
+  }
+  return { ...page, elements, strokes }
+}
+
+interface State {
+  vaultPath: string | null
+  tree: VaultTree | null
+
+  currentFile: string | null
+  page: Page | null
+  mtimeMs: number | null
+  dirty: boolean
+  rev: number
+  notice: string | null
+
+  /** Welches Notizbuch/welcher Abschnitt gerade in der Navigation aufgeklappt ist —
+   *  unabhängig davon, ob überhaupt eine Seite offen ist. */
+  activeNotebook: string | null
+  activeSection: string | null
+
+  tool: Tool
+  ribbonTab: RibbonTab
+  /** Vollflächige Datei-Ansicht (Office-„Backstage“) statt eines Dropdown-Popups. */
+  backstage: boolean
+  /** Eingeklapptes Menüband (Strg+F1) — nur die Registerleiste bleibt stehen. */
+  ribbonCollapsed: boolean
+  /** Offene Auswahl für „Verknüpfung einfügen“; true, wenn ein getipptes @ sie ausgelöst hat. */
+  linkPicker: { fromAt: boolean } | null
+  penColor: string
+  penSize: number
+  highlighterColor: string
+  /** Welche Form das Form-Werkzeug gerade aufzieht, und in welchem Stil. */
+  shapeKind: ShapeKind
+  shapeStroke: string
+  shapeFill: string | null
+  shapeWidth: number
+  selection: string[]
+  /** Per Lasso ausgewählte Striche — parallel zu selection (Elemente). */
+  selectedStrokes: string[]
+  editingId: string | null
+  viewport: Viewport
+
+  undoStack: Op[][]
+  redoStack: Op[][]
+
+  init(): Promise<void>
+  chooseVault(): Promise<void>
+  refreshTree(): Promise<void>
+  openPage(file: string): Promise<void>
+  reloadPage(): Promise<void>
+  save(): Promise<void>
+
+  commit(ops: Op[]): void
+  /** Änderung ohne Undo-Eintrag — für laufendes Ziehen/Skalieren. */
+  patchEl(id: string, patch: Partial<PageElement>): void
+  /** Wie patchEl, aber für mehrere Elemente auf einmal — gemeinsames Ziehen einer Mehrfachauswahl. */
+  patchMany(patches: { id: string; patch: Partial<PageElement> }[]): void
+  /** Wie patchMany, für Striche — gemeinsames Ziehen einer Lasso-Auswahl. */
+  patchStrokes(patches: { id: string; after: Partial<Stroke> }[]): void
+  /** Wendet Ops ohne Undo-Eintrag an; die Geste committet am Ende einmal gesammelt. */
+  applySilently(ops: Op[]): void
+  undo(): void
+  redo(): void
+
+  addTextAt(x: number, y: number): string
+  addElements(elements: PageElement[]): void
+  removeSelected(): void
+  /** Auswahl (Elemente und Striche) versetzt kopieren — die Kopie ist danach ausgewählt. */
+  duplicateSelected(): void
+  /** Ebenen der ausgewählten Elemente ganz nach vorn bzw. ganz nach hinten schieben. */
+  raiseSelected(toFront: boolean): void
+  /** Abschnittsordner der offenen Seite — dort liegen die Assets. */
+  sectionPath(): string | null
+  topZ(): number
+
+  setTool(tool: Tool): void
+  setRibbonTab(tab: RibbonTab): void
+  setBackstage(open: boolean): void
+  setRibbonCollapsed(collapsed: boolean): void
+  setLinkPicker(state: { fromAt: boolean } | null): void
+  setPen(patch: { color?: string; size?: number }): void
+  setShapeStyle(patch: { kind?: ShapeKind; stroke?: string; fill?: string | null; width?: number }): void
+  setSelection(ids: string[]): void
+  setSelectedStrokes(ids: string[]): void
+  setEditing(id: string | null): void
+  setViewport(next: Viewport): void
+  setNotice(text: string | null): void
+  setBackground(background: Page['background']): void
+  setActiveNotebook(path: string | null): void
+  setActiveSection(path: string | null): void
+}
+
+let saveTimer: ReturnType<typeof setTimeout> | null = null
+
+export const useStore = create<State>((set, get) => ({
+  vaultPath: null,
+  tree: null,
+  currentFile: null,
+  page: null,
+  mtimeMs: null,
+  dirty: false,
+  rev: 0,
+  notice: null,
+
+  activeNotebook: null,
+  activeSection: null,
+
+  tool: 'select',
+  ribbonTab: 'start',
+  backstage: false,
+  ribbonCollapsed: localStorage.getItem('ui-ribbon-collapsed') === '1',
+  linkPicker: null,
+  penColor: '#1b1d22',
+  penSize: 3.2,
+  highlighterColor: '#ffe066',
+  shapeKind: 'rect',
+  shapeStroke: '#1b1d22',
+  shapeFill: null,
+  shapeWidth: 2,
+  selection: [],
+  selectedStrokes: [],
+  editingId: null,
+  viewport: { tx: 0, ty: 0, zoom: 1 },
+
+  undoStack: [],
+  redoStack: [],
+
+  async init() {
+    const vaultPath = await window.notes.getVaultPath()
+    set({ vaultPath })
+    if (vaultPath) await get().refreshTree()
+  },
+
+  async chooseVault() {
+    const vaultPath = await window.notes.chooseVault()
+    if (!vaultPath) return
+    set({ vaultPath, currentFile: null, page: null })
+    await get().refreshTree()
+  },
+
+  async refreshTree() {
+    set({ tree: await window.notes.readTree() })
+  },
+
+  async openPage(file) {
+    if (get().dirty) await get().save()
+    const loaded = await window.notes.readPage(file)
+    // Datenmodell ist immer <Notizbuch>/<Abschnitt>/<Seite>.page.json — daraus lassen sich die
+    // beiden übergeordneten Pfade ohne Baum-Lookup ableiten.
+    const parts = loaded.file.split('/')
+    set({
+      currentFile: loaded.file,
+      page: loaded.page,
+      mtimeMs: loaded.mtimeMs,
+      dirty: false,
+      undoStack: [],
+      redoStack: [],
+      selection: [],
+      selectedStrokes: [],
+      editingId: null,
+      viewport: { tx: 0, ty: 0, zoom: 1 },
+      activeNotebook: parts.slice(0, -2).join('/') || null,
+      activeSection: parts.slice(0, -1).join('/') || null
+    })
+  },
+
+  async reloadPage() {
+    const file = get().currentFile
+    if (!file) return
+    const loaded = await window.notes.readPage(file)
+    set({ page: loaded.page, mtimeMs: loaded.mtimeMs, dirty: false, undoStack: [], redoStack: [] })
+  },
+
+  async save() {
+    const { page, currentFile, mtimeMs, dirty, rev } = get()
+    if (!page || !currentFile || !dirty) return
+    if (saveTimer) {
+      clearTimeout(saveTimer)
+      saveTimer = null
+    }
+    const res = await window.notes.writePage(currentFile, page, mtimeMs)
+    // Während des Schreibens kann weitergetippt worden sein — dann bleibt "dirty" stehen.
+    set({
+      mtimeMs: res.mtimeMs,
+      dirty: get().rev !== rev,
+      notice: res.conflictFile
+        ? `Fremde Fassung gesichert als „${res.conflictFile}“ — deine Änderungen sind erhalten.`
+        : get().notice
+    })
+  },
+
+  commit(ops) {
+    const page = get().page
+    if (!page || !ops.length) return
+    set({
+      page: applyOps(page, ops),
+      undoStack: [...get().undoStack, ops].slice(-200),
+      redoStack: [],
+      dirty: true,
+      rev: get().rev + 1
+    })
+    if (saveTimer) clearTimeout(saveTimer)
+    saveTimer = setTimeout(() => void get().save(), 800)
+  },
+
+  applySilently(ops) {
+    const page = get().page
+    if (!page || !ops.length) return
+    set({ page: applyOps(page, ops), dirty: true, rev: get().rev + 1 })
+    if (saveTimer) clearTimeout(saveTimer)
+    saveTimer = setTimeout(() => void get().save(), 800)
+  },
+
+  patchEl(id, patch) {
+    const page = get().page
+    if (!page) return
+    set({
+      page: applyOps(page, [{ t: 'updEl', id, before: {}, after: patch }]),
+      dirty: true,
+      rev: get().rev + 1
+    })
+    if (saveTimer) clearTimeout(saveTimer)
+    saveTimer = setTimeout(() => void get().save(), 800)
+  },
+
+  patchMany(patches) {
+    const page = get().page
+    if (!page || !patches.length) return
+    set({
+      page: applyOps(
+        page,
+        patches.map((p) => ({ t: 'updEl', id: p.id, before: {}, after: p.patch }) as Op)
+      ),
+      dirty: true,
+      rev: get().rev + 1
+    })
+    if (saveTimer) clearTimeout(saveTimer)
+    saveTimer = setTimeout(() => void get().save(), 800)
+  },
+
+  patchStrokes(patches) {
+    const page = get().page
+    if (!page || !patches.length) return
+    set({
+      page: applyOps(
+        page,
+        patches.map((p) => ({ t: 'updStroke', id: p.id, before: {}, after: p.after }) as Op)
+      ),
+      dirty: true,
+      rev: get().rev + 1
+    })
+    if (saveTimer) clearTimeout(saveTimer)
+    saveTimer = setTimeout(() => void get().save(), 800)
+  },
+
+  undo() {
+    const { page, undoStack } = get()
+    const ops = undoStack.at(-1)
+    if (!page || !ops) return
+    const inverse = [...ops].reverse().map(invert)
+    set({
+      page: applyOps(page, inverse),
+      undoStack: undoStack.slice(0, -1),
+      redoStack: [...get().redoStack, ops],
+      dirty: true,
+      rev: get().rev + 1
+    })
+    if (saveTimer) clearTimeout(saveTimer)
+    saveTimer = setTimeout(() => void get().save(), 800)
+  },
+
+  redo() {
+    const { page, redoStack } = get()
+    const ops = redoStack.at(-1)
+    if (!page || !ops) return
+    set({
+      page: applyOps(page, ops),
+      redoStack: redoStack.slice(0, -1),
+      undoStack: [...get().undoStack, ops],
+      dirty: true,
+      rev: get().rev + 1
+    })
+    if (saveTimer) clearTimeout(saveTimer)
+    saveTimer = setTimeout(() => void get().save(), 800)
+  },
+
+  addTextAt(x, y) {
+    const page = get().page
+    const id = ulid()
+    if (!page) return id
+    const topZ = page.elements.reduce((max, el) => Math.max(max, el.z), 0) + 1
+    const el: TextElement = { kind: 'text', id, x, y, w: 380, z: topZ, html: '' }
+    get().commit([{ t: 'addEl', el }])
+    set({ selection: [id], editingId: id })
+    return id
+  },
+
+  addElements(elements) {
+    if (!elements.length) return
+    get().commit(elements.map((el) => ({ t: 'addEl', el }) as Op))
+    set({ selection: elements.map((el) => el.id), editingId: null })
+  },
+
+  sectionPath() {
+    const file = get().currentFile
+    return file ? file.split('/').slice(0, -1).join('/') : null
+  },
+
+  topZ() {
+    return (get().page?.elements ?? []).reduce((max, el) => Math.max(max, el.z), 0) + 1
+  },
+
+  removeSelected() {
+    const { page, selection, selectedStrokes } = get()
+    if (!page || (!selection.length && !selectedStrokes.length)) return
+    const els = page.elements.filter((e) => selection.includes(e.id))
+    const strokes = page.strokes.filter((s) => selectedStrokes.includes(s.id))
+    get().commit([
+      ...els.map((el) => ({ t: 'delEl', el }) as Op),
+      ...strokes.map((stroke) => ({ t: 'delStroke', stroke }) as Op)
+    ])
+    set({ selection: [], selectedStrokes: [], editingId: null })
+  },
+
+  duplicateSelected() {
+    const { page, selection, selectedStrokes } = get()
+    if (!page) return
+    const els = page.elements.filter((e) => selection.includes(e.id))
+    const strokes = page.strokes.filter((s) => selectedStrokes.includes(s.id))
+    if (!els.length && !strokes.length) return
+
+    // Versetzt einfügen, sonst liegt die Kopie unsichtbar exakt auf dem Original.
+    const offset = 24
+    let z = get().topZ()
+    const copies: PageElement[] = els.map((el) => ({ ...el, id: ulid(), x: el.x + offset, y: el.y + offset, z: z++ }))
+    const strokeCopies: Stroke[] = strokes.map((s) => ({
+      ...s,
+      id: ulid(),
+      points: translatePoints(s.points, offset, offset),
+      bbox: translateBbox(s.bbox, offset, offset)
+    }))
+
+    get().commit([
+      ...copies.map((el) => ({ t: 'addEl', el }) as Op),
+      ...strokeCopies.map((stroke) => ({ t: 'addStroke', stroke }) as Op)
+    ])
+    set({ selection: copies.map((el) => el.id), selectedStrokes: strokeCopies.map((s) => s.id), editingId: null })
+  },
+
+  raiseSelected(toFront) {
+    const { page, selection } = get()
+    if (!page || !selection.length) return
+    const zs = page.elements.map((el) => el.z)
+    const base = toFront ? Math.max(0, ...zs) + 1 : Math.min(0, ...zs) - selection.length
+    const ops = page.elements
+      .filter((el) => selection.includes(el.id))
+      .map((el, i) => ({ t: 'updEl', id: el.id, before: { z: el.z }, after: { z: base + i } }) as Op)
+    get().commit(ops)
+  },
+
+  setTool(tool) {
+    set({ tool, editingId: tool === 'select' ? get().editingId : null })
+  },
+  setRibbonTab(tab) {
+    set({ ribbonTab: tab, backstage: false })
+  },
+  setBackstage(open) {
+    set({ backstage: open })
+  },
+  setRibbonCollapsed(collapsed) {
+    localStorage.setItem('ui-ribbon-collapsed', collapsed ? '1' : '0')
+    set({ ribbonCollapsed: collapsed })
+  },
+  setLinkPicker(state) {
+    set({ linkPicker: state })
+  },
+  setPen(patch) {
+    set({
+      penColor: patch.color ?? get().penColor,
+      penSize: patch.size ?? get().penSize
+    })
+  },
+  setShapeStyle(patch) {
+    // fill darf bewusst null sein ("ohne Füllung") — ?? würde das mit "nicht gesetzt" verwechseln.
+    set({
+      shapeKind: patch.kind ?? get().shapeKind,
+      shapeStroke: patch.stroke ?? get().shapeStroke,
+      shapeFill: 'fill' in patch ? (patch.fill ?? null) : get().shapeFill,
+      shapeWidth: patch.width ?? get().shapeWidth
+    })
+  },
+  setSelection(ids) {
+    set({ selection: ids })
+  },
+  setSelectedStrokes(ids) {
+    set({ selectedStrokes: ids })
+  },
+  setEditing(id) {
+    set({ editingId: id })
+  },
+  setViewport(next) {
+    // Die Seite wächst wie bei OneNote nur nach unten/rechts — nach oben/links über den
+    // Ursprung (0,0) hinaus zu scrollen würde nur leere Fläche zeigen, die es nie geben kann.
+    set({ viewport: { ...next, tx: Math.min(next.tx, 0), ty: Math.min(next.ty, 0) } })
+  },
+  setNotice(text) {
+    set({ notice: text })
+  },
+  setBackground(background) {
+    const page = get().page
+    if (!page) return
+    set({ page: { ...page, background }, dirty: true, rev: get().rev + 1 })
+    if (saveTimer) clearTimeout(saveTimer)
+    saveTimer = setTimeout(() => void get().save(), 800)
+  },
+  setActiveNotebook(path) {
+    set({ activeNotebook: path, activeSection: null })
+  },
+  setActiveSection(path) {
+    set({ activeSection: path })
+  }
+}))

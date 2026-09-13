@@ -1,0 +1,138 @@
+import { useEffect, useRef } from 'react'
+import type { TextElement } from '@shared/types.js'
+import { useStore } from '../store.js'
+import { sanitizeHtml } from '../util/sanitize.js'
+import { startGroupDrag } from '../util/groupDrag.js'
+import { followNoteLink } from '../util/notelink.js'
+
+interface Props {
+  el: TextElement
+  selected: boolean
+  editing: boolean
+  zoom: number
+}
+
+export function TextBlock({ el, selected, editing, zoom }: Props): React.ReactElement {
+  const body = useRef<HTMLDivElement>(null)
+  const snapshot = useRef<string>(el.html)
+  const syncTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const commit = useStore((s) => s.commit)
+  const patchEl = useStore((s) => s.patchEl)
+  const setSelection = useStore((s) => s.setSelection)
+  const setEditing = useStore((s) => s.setEditing)
+  const setLinkPicker = useStore((s) => s.setLinkPicker)
+
+  // Uncontrolled: der Inhalt wird nur von außen gesetzt, wenn gerade nicht getippt wird —
+  // sonst würde der Cursor bei jedem Tastendruck springen.
+  useEffect(() => {
+    const node = body.current
+    if (!node || editing) return
+    const safe = sanitizeHtml(el.html)
+    if (node.innerHTML !== safe) node.innerHTML = safe
+  }, [el.html, editing])
+
+  useEffect(() => {
+    if (editing) body.current?.focus()
+  }, [editing])
+
+  const onFocus = (): void => {
+    snapshot.current = body.current?.innerHTML ?? ''
+    setEditing(el.id)
+    setSelection([el.id])
+  }
+
+  // Getipptes läuft laufend in den Store, sonst speichert das Autosave den Stand von vorher —
+  // beim Schließen mitten im Satz wäre der Text verloren. Der Undo-Eintrag entsteht erst bei blur.
+  const onInput = (e: React.FormEvent<HTMLDivElement>): void => {
+    // „@“ ist der Einstieg in eine Verknüpfung — wie eine Erwähnung in einem Chat.
+    if ((e.nativeEvent as InputEvent).data === '@') setLinkPicker({ fromAt: true })
+    if (syncTimer.current) clearTimeout(syncTimer.current)
+    syncTimer.current = setTimeout(() => {
+      const node = body.current
+      if (node) patchEl(el.id, { html: sanitizeHtml(node.innerHTML) })
+    }, 400)
+  }
+
+  const onBlur = (): void => {
+    if (syncTimer.current) clearTimeout(syncTimer.current)
+    const node = body.current
+    if (!node) return
+    const html = sanitizeHtml(node.innerHTML)
+    setEditing(null)
+
+    // Leere Blöcke verschwinden wieder — sonst sammelt jeder Fehlklick Müll an.
+    if (!node.textContent?.trim()) {
+      commit([{ t: 'delEl', el }])
+      return
+    }
+    if (html === snapshot.current) return
+    commit([{ t: 'updEl', id: el.id, before: { html: snapshot.current }, after: { html } }])
+  }
+
+  const onPaste = (e: React.ClipboardEvent): void => {
+    e.preventDefault()
+    const html = e.clipboardData.getData('text/html')
+    const text = e.clipboardData.getData('text/plain')
+    if (html) document.execCommand('insertHTML', false, sanitizeHtml(html))
+    else document.execCommand('insertText', false, text)
+  }
+
+  // Eine Verknüpfung soll sich anfühlen wie ein Link: ein Klick öffnet das Ziel, statt nur den
+  // Cursor hineinzusetzen. Zum Bearbeiten des Linktextes reicht der Cursor daneben.
+  const onClick = (e: React.MouseEvent): void => {
+    const anchor = (e.target as HTMLElement).closest('a')
+    const href = anchor?.getAttribute('href')
+    if (!href?.startsWith('note://')) return
+    e.preventDefault()
+    void followNoteLink(href)
+  }
+
+  const startDrag = (e: React.PointerEvent): void => {
+    if (e.pointerType === 'pen') return
+    e.stopPropagation()
+    startGroupDrag(e, el.id, zoom)
+  }
+
+  const startResize = (e: React.PointerEvent): void => {
+    if (e.pointerType === 'pen') return
+    e.stopPropagation()
+    const before = { w: el.w }
+    const originX = e.clientX
+    let latest = before
+
+    const move = (ev: PointerEvent): void => {
+      latest = { w: Math.max(120, before.w + (ev.clientX - originX) / zoom) }
+      patchEl(el.id, latest)
+    }
+    const up = (): void => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      if (latest.w !== before.w) commit([{ t: 'updEl', id: el.id, before, after: latest }])
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+  }
+
+  return (
+    <div
+      className={`text-block${selected ? ' is-selected' : ''}${editing ? ' is-editing' : ''}`}
+      style={{ left: el.x, top: el.y, width: el.w, zIndex: el.z }}
+      data-el-id={el.id}
+    >
+      <div className="text-block-handle" onPointerDown={startDrag} title="Verschieben" />
+      <div
+        ref={body}
+        className="text-block-body"
+        contentEditable
+        suppressContentEditableWarning
+        spellCheck
+        onFocus={onFocus}
+        onBlur={onBlur}
+        onInput={onInput}
+        onClick={onClick}
+        onPaste={onPaste}
+      />
+      <div className="text-block-resize" onPointerDown={startResize} title="Breite ändern" />
+    </div>
+  )
+}

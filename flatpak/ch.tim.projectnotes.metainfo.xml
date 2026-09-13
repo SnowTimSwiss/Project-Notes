@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>ch.tim.projectnotes</id>
+  <name>Project Notes</name>
+  <summary>OneNote-artige Notizapp mit freiem Canvas, Stift und PDF-Ausdrucken</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <description>
+    <p>
+      Project Notes ist eine Notizapp mit freiem Canvas, Stift-Unterstützung und
+      PDF-Ausdrucken, gedacht für Notizbücher in einem lokal synchronisierten Ordner
+      (z. B. Nextcloud).
+    </p>
+  </description>
+  <launchable type="desktop-id">ch.tim.projectnotes.desktop</launchable>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="26.1.0" date="2026-09-12"/>
+  </releases>
+</component>
