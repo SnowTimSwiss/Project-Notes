@@ -13,8 +13,13 @@ app.commandLine.appendSwitch('enable-wayland-ime')
 
 // Eingefügte Folien/Bilder werden über ein eigenes Schema ausgeliefert, statt sie als riesige
 // Base64-Strings durch den Renderer zu schleifen.
+// corsEnabled: pdf.js lädt PDFs per fetch() statt per <img src> — ohne CORS-Freigabe für dieses
+// Schema schlägt der Fetch fremdstämmig fehl, auch wenn <img>/<canvas> das Schema längst nutzen.
 protocol.registerSchemesAsPrivileged([
-  { scheme: 'notes-asset', privileges: { standard: true, secure: true, supportFetchAPI: true } }
+  {
+    scheme: 'notes-asset',
+    privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true }
+  }
 ])
 
 let win: BrowserWindow | null = null

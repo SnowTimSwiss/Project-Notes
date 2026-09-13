@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { ulid } from 'ulid'
 import { translateBbox, translatePoints } from './canvas/ink.js'
+import { filesToElements, type PdfImportMode } from './util/insert.js'
 import type { Page, PageElement, ShapeKind, Stroke, TextElement, VaultTree } from '@shared/types.js'
 import type { Viewport } from './canvas/ink.js'
 
@@ -86,6 +87,9 @@ interface State {
   ribbonCollapsed: boolean
   /** Offene Auswahl für „Verknüpfung einfügen“; true, wenn ein getipptes @ sie ausgelöst hat. */
   linkPicker: { fromAt: boolean } | null
+  /** Wartet auf die Wahl "Ausdruck / Ausdruck + Datei / nur Datei" — gesetzt, sobald unter den
+   *  eingefügten Dateien ein PDF ist; die eigentliche Verarbeitung folgt erst nach der Wahl. */
+  importPrompt: { files: File[]; sectionPath: string; x: number; y: number; z: number } | null
   penColor: string
   penSize: number
   highlighterColor: string
@@ -138,6 +142,10 @@ interface State {
   setBackstage(open: boolean): void
   setRibbonCollapsed(collapsed: boolean): void
   setLinkPicker(state: { fromAt: boolean } | null): void
+  /** Startet die PDF-Nachfrage; files() enthält alle eingefügten Dateien, nicht nur die PDFs. */
+  promptImport(files: File[], sectionPath: string, at: { x: number; y: number }, z: number): void
+  cancelImport(): void
+  resolveImport(mode: PdfImportMode): Promise<void>
   setPen(patch: { color?: string; size?: number }): void
   setShapeStyle(patch: { kind?: ShapeKind; stroke?: string; fill?: string | null; width?: number }): void
   setSelection(ids: string[]): void
@@ -151,6 +159,13 @@ interface State {
 }
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null
+
+/** Zählt jeden openPage()-Aufruf durch, damit eine spät zurückkommende (z. B. über einen
+ *  langsamen Netzwerk-Mount) Antwort auf einen älteren Klick nicht die Navigation eines
+ *  inzwischen ausgelösten neueren Klicks überschreibt. */
+let openSeq = 0
+/** Dasselbe Prinzip für refreshTree() — siehe dort. */
+let treeSeq = 0
 
 export const useStore = create<State>((set, get) => ({
   vaultPath: null,
@@ -170,6 +185,7 @@ export const useStore = create<State>((set, get) => ({
   backstage: false,
   ribbonCollapsed: localStorage.getItem('ui-ribbon-collapsed') === '1',
   linkPicker: null,
+  importPrompt: null,
   penColor: '#1b1d22',
   penSize: 3.2,
   highlighterColor: '#ffe066',
@@ -199,14 +215,27 @@ export const useStore = create<State>((set, get) => ({
   },
 
   async refreshTree() {
-    set({ tree: await window.notes.readTree() })
+    const seq = ++treeSeq
+    const tree = await window.notes.readTree()
+    // Mehrere Aufrufe können sich überlappen (Aktion löst sofort einen Refresh aus, der
+    // Datei-Watcher schickt kurz danach noch einen) — eine spät zurückkommende Antwort darf
+    // eine inzwischen frischere nie überschreiben, sonst flackert der Baum auf einen alten Stand.
+    if (seq !== treeSeq) return
+    set({ tree })
   },
 
   async openPage(file) {
+    const seq = ++openSeq
     if (get().dirty) await get().save()
     const loaded = await window.notes.readPage(file)
-    // Datenmodell ist immer <Notizbuch>/<Abschnitt>/<Seite>.page.json — daraus lassen sich die
-    // beiden übergeordneten Pfade ohne Baum-Lookup ableiten.
+    // Ein inzwischen ausgelöster neuerer Klick hat längst eine eigene openPage() gestartet —
+    // dann gehört diese späte Antwort weggeworfen statt die Navigation zurückzuspringen.
+    if (seq !== openSeq) return
+    // Pfad ist immer <Notizbuch>/<Abschnitt>[/<Unterabschnitt> …]/<Seite>.page.json — beliebig
+    // tief verschachtelt (siehe MAX_SECTION_DEPTH). Das Notizbuch ist deshalb immer das erste
+    // Segment, der Abschnitt der unmittelbare Elternordner — NIE "drittletztes"/"zweitletztes"
+    // Segment, sonst landet activeNotebook bei einer Unterabschnitts-Seite auf einem Pfad, den
+    // es gar nicht gibt, und die Navigation springt auf das erste Notizbuch zurück.
     const parts = loaded.file.split('/')
     set({
       currentFile: loaded.file,
@@ -219,7 +248,7 @@ export const useStore = create<State>((set, get) => ({
       selectedStrokes: [],
       editingId: null,
       viewport: { tx: 0, ty: 0, zoom: 1 },
-      activeNotebook: parts.slice(0, -2).join('/') || null,
+      activeNotebook: parts[0] ?? null,
       activeSection: parts.slice(0, -1).join('/') || null
     })
   },
@@ -433,6 +462,25 @@ export const useStore = create<State>((set, get) => ({
   },
   setLinkPicker(state) {
     set({ linkPicker: state })
+  },
+  promptImport(files, sectionPath, at, z) {
+    set({ importPrompt: { files, sectionPath, x: at.x, y: at.y, z } })
+  },
+  cancelImport() {
+    set({ importPrompt: null })
+  },
+  async resolveImport(mode) {
+    const prompt = get().importPrompt
+    if (!prompt) return
+    set({ importPrompt: null })
+    const elements = await filesToElements(
+      prompt.files,
+      prompt.sectionPath,
+      { x: prompt.x, y: prompt.y },
+      prompt.z,
+      mode
+    )
+    get().addElements(elements)
   },
   setPen(patch) {
     set({

@@ -1,15 +1,13 @@
 import * as pdfjs from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { ulid } from 'ulid'
-import type { FileElement, ImageElement } from '@shared/types.js'
+import type { FileElement, ImageElement, PdfPageElement } from '@shared/types.js'
 import { FILE_BOX } from './elements.js'
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
 
 /** Breite, auf die eingefügte Folien/Bilder skaliert werden (Seiteneinheiten). */
 const TARGET_WIDTH = 860
-/** Folien werden doppelt so groß gerastert, damit sie beim Reinzoomen scharf bleiben. */
-const PDF_SCALE = 2
 const PAGE_GAP = 28
 
 function extensionOf(file: File): string {
@@ -43,39 +41,33 @@ async function imageElement(
   }
 }
 
+/**
+ * Legt die PDF genau einmal als Ganzes im Vault ab und misst nur die Seitengrößen — gerastert
+ * wird erst zur Anzeigezeit (siehe PdfPageBlock), sonst bräuchte jede Seite ihre eigene Bilddatei
+ * und aus einer 100-seitigen Vorlesungsfolie würden allein 100 Dateien im Vault.
+ */
 async function pdfElements(
   file: File,
   sectionPath: string,
   x: number,
   y: number,
   z: number
-): Promise<ImageElement[]> {
+): Promise<PdfPageElement[]> {
   const bytes = new Uint8Array(await file.arrayBuffer())
+  // Reihenfolge wichtig: pdf.js übergibt den Buffer per Transfer an seinen Worker, danach ist
+  // `bytes` geleert (detached) — also erst ablegen, dann erst an pdf.js geben.
+  const asset = await window.notes.importAsset(sectionPath, bytes, 'pdf')
   const doc = await pdfjs.getDocument({ data: bytes }).promise
-  const elements: ImageElement[] = []
+  const elements: PdfPageElement[] = []
   let cursorY = y
 
   for (let pageNo = 1; pageNo <= doc.numPages; pageNo++) {
     const page = await doc.getPage(pageNo)
-    const viewport = page.getViewport({ scale: PDF_SCALE })
-    const canvas = document.createElement('canvas')
-    canvas.width = Math.ceil(viewport.width)
-    canvas.height = Math.ceil(viewport.height)
-    const context = canvas.getContext('2d')
-    if (!context) continue
-
-    await page.render({ canvas, canvasContext: context, viewport }).promise
-    const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, 'image/png'))
-    if (!blob) continue
-
-    const pngBytes = new Uint8Array(await blob.arrayBuffer())
-    const asset = await window.notes.importAsset(sectionPath, pngBytes, 'png')
-    const width = viewport.width / PDF_SCALE
-    const height = viewport.height / PDF_SCALE
+    const { width, height } = page.getViewport({ scale: 1 })
     const scale = Math.min(1, TARGET_WIDTH / width)
 
     elements.push({
-      kind: 'image',
+      kind: 'pdf',
       id: ulid(),
       x,
       y: cursorY,
@@ -83,8 +75,7 @@ async function pdfElements(
       h: Math.round(height * scale),
       z: z + pageNo,
       asset,
-      naturalW: canvas.width,
-      naturalH: canvas.height
+      page: pageNo
     })
     cursorY += Math.round(height * scale) + PAGE_GAP
   }
@@ -104,22 +95,46 @@ async function fileAttachment(
   return { kind: 'file', id: ulid(), x, y, z, asset, name: file.name, size: file.size }
 }
 
+/** Wie ein eingefügtes PDF auf der Seite landet — wie in OneNote fragt die App bei PDFs nach. */
+export type PdfImportMode = 'printout' | 'printout+link' | 'link'
+
+export function containsPdf(files: File[]): boolean {
+  return files.some((f) => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf'))
+}
+
 /**
- * Wandelt Dateien in Seiten-Elemente: PDFs seitenweise als beschreibbare Bilder, Bilder direkt.
- * Alles andere — und alles, was beim Rastern scheitert (kaputtes oder passwortgeschütztes PDF,
- * unbekanntes Bildformat) — landet als Anlage auf der Seite statt stillschweigend im Nichts.
+ * Wandelt Dateien in Seiten-Elemente: PDFs je nach `pdfMode` seitenweise als beschreibbare Bilder
+ * und/oder als Anlage, Bilder direkt. Alles andere — und alles, was beim Rastern scheitert
+ * (kaputtes oder passwortgeschütztes PDF, unbekanntes Bildformat) — landet als Anlage auf der
+ * Seite statt stillschweigend im Nichts.
  */
 export async function filesToElements(
   files: File[],
   sectionPath: string,
   at: { x: number; y: number },
-  startZ: number
-): Promise<(ImageElement | FileElement)[]> {
-  const result: (ImageElement | FileElement)[] = []
+  startZ: number,
+  pdfMode: PdfImportMode = 'printout'
+): Promise<(ImageElement | PdfPageElement | FileElement)[]> {
+  const result: (ImageElement | PdfPageElement | FileElement)[] = []
   let cursorY = at.y
+
+  const addAttachment = async (file: File, z: number): Promise<void> => {
+    result.push(await fileAttachment(file, sectionPath, at.x, cursorY, z))
+    cursorY += FILE_BOX.h + PAGE_GAP
+  }
 
   for (const file of files) {
     const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')
+
+    // "Nur Link" überspringt das Rastern ganz — die Datei bleibt nur eine Anlage zum Öffnen.
+    if (isPdf && pdfMode === 'link') {
+      await addAttachment(file, startZ + result.length)
+      continue
+    }
+
+    // Wie in OneNote steht die Anlage bei "Ausdruck + Link" oben, der Ausdruck folgt darunter.
+    if (isPdf && pdfMode === 'printout+link') await addAttachment(file, startZ + result.length)
+
     const z = startZ + result.length
     const drawn = isPdf
       ? await pdfElements(file, sectionPath, at.x, cursorY, z).catch(() => [])
@@ -133,9 +148,8 @@ export async function filesToElements(
     if (drawn.length) {
       result.push(...drawn)
       cursorY = (drawn.at(-1)?.y ?? cursorY) + (drawn.at(-1)?.h ?? 0) + PAGE_GAP
-    } else {
-      result.push(await fileAttachment(file, sectionPath, at.x, cursorY, z))
-      cursorY += FILE_BOX.h + PAGE_GAP
+    } else if (pdfMode !== 'printout+link') {
+      await addAttachment(file, z)
     }
   }
   return result

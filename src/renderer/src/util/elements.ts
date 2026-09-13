@@ -13,6 +13,7 @@ export function elementBox(el: PageElement): { w: number; h: number } {
     case 'table':
       return { w: el.colWidths.reduce((a, b) => a + b, 0), h: el.rows.length * 34 }
     case 'image':
+    case 'pdf':
     case 'shape':
       return { w: el.w, h: el.h }
     case 'text':
