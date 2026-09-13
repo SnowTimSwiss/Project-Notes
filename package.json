@@ -13,7 +13,7 @@
     "build": "electron-vite build",
     "start": "electron-vite preview",
     "typecheck": "tsc --noEmit",
-    "dist": "electron-vite build && electron-builder --linux rpm AppImage --publish never",
+    "dist": "electron-vite build && electron-builder --linux rpm deb AppImage --publish never",
     "dist:win": "electron-vite build && electron-builder --win nsis --publish never",
     "dist:linux-dir": "electron-vite build && electron-builder --linux dir --publish never"
   },
@@ -46,7 +46,7 @@
     "publish": [{ "provider": "github" }],
     "linux": {
       "category": "Office",
-      "target": ["rpm", "AppImage"]
+      "target": ["rpm", "deb", "AppImage"]
     },
     "win": {
       "target": ["nsis"]

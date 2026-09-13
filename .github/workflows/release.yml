@@ -34,6 +34,18 @@ jobs:
           path: release/linux-unpacked
           if-no-files-found: error
 
+      - name: Build rpm/deb packages
+        run: npm run dist
+
+      - name: Store Linux packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-packages
+          path: |
+            release/*.rpm
+            release/*.deb
+          if-no-files-found: error
+
   flatpak:
     name: Build Flatpak
     needs: linux-build
@@ -96,7 +108,7 @@ jobs:
 
   publish:
     name: Upload release artifacts
-    needs: [flatpak, windows]
+    needs: [linux-build, flatpak, windows]
     runs-on: ubuntu-latest
     steps:
       - name: Download Flatpak
@@ -104,6 +116,12 @@ jobs:
         with:
           name: project-notes-flatpak
           path: artifacts/flatpak
+
+      - name: Download Linux packages
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-packages
+          path: artifacts/linux-packages
 
       - name: Download Windows installer
         uses: actions/download-artifact@v4
@@ -114,4 +132,4 @@ jobs:
       - name: Upload assets to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ github.event.release.tag_name }}" artifacts/flatpak/project-notes.flatpak artifacts/windows/Project-Notes-Setup.exe --clobber --repo "${{ github.repository }}"
+        run: gh release upload "${{ github.event.release.tag_name }}" artifacts/flatpak/project-notes.flatpak artifacts/linux-packages/*.rpm artifacts/linux-packages/*.deb artifacts/windows/Project-Notes-Setup.exe --clobber --repo "${{ github.repository }}"
