@@ -39,18 +39,27 @@ function snippetAround(text: string, q: string): string {
  * MVP-Volltextsuche: läuft über jede Seite im Vault und vergleicht Titel + Textinhalt. Für ein
  * paar tausend Seiten schnell genug (siehe Plan) — SQLite-FTS5 ist für später vorgesehen, falls
  * der Vault deutlich größer wird.
+ *
+ * Alle Seiten parallel statt nacheinander lesen — sonst wird aus einem Netzwerk-Mount
+ * (Nextcloud/WebDAV via gvfs) eine Suche, die pro Seite einen eigenen Roundtrip wartet und bei
+ * ein paar hundert Seiten mehrere zehn Sekunden dauert.
  */
 export async function searchVault(query: string): Promise<SearchHit[]> {
   const q = query.trim().toLowerCase()
   if (!q) return []
 
   const tree = await readTree()
-  const hits: SearchHit[] = []
 
-  outer: for (const nb of tree.notebooks) {
+  const refs = tree.notebooks.flatMap((nb) =>
     // Flach durch alle Ebenen: ein Treffer in einer Untergruppe darf nicht unsichtbar bleiben.
-    for (const { section: sec, trail } of flattenSections(nb.sections)) {
-      for (const ref of sec.pages) {
+    flattenSections(nb.sections).flatMap(({ section: sec, trail }) =>
+      sec.pages.map((ref) => ({ ref, notebook: nb.name, trail }))
+    )
+  )
+
+  const hits = (
+    await Promise.all(
+      refs.map(async ({ ref, notebook, trail }): Promise<SearchHit | null> => {
         const titleMatch = ref.title.toLowerCase().includes(q)
         let bodyText = ''
         let bodyMatch = false
@@ -69,18 +78,17 @@ export async function searchVault(query: string): Promise<SearchHit[]> {
         } catch {
           // Seite kaputt/unlesbar — einfach überspringen statt die ganze Suche abzubrechen.
         }
-        if (!titleMatch && !bodyMatch) continue
-        hits.push({
+        if (!titleMatch && !bodyMatch) return null
+        return {
           file: ref.file,
           title: ref.title,
-          notebook: nb.name,
+          notebook,
           section: trail,
           snippet: bodyMatch ? snippetAround(bodyText, q) : ''
-        })
-        if (hits.length >= MAX_HITS * 2) break outer
-      }
-    }
-  }
+        }
+      })
+    )
+  ).filter((hit): hit is SearchHit => hit != null)
 
   hits.sort((a, b) => Number(b.title.toLowerCase().includes(q)) - Number(a.title.toLowerCase().includes(q)))
   return hits.slice(0, MAX_HITS)
