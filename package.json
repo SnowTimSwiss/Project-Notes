@@ -13,9 +13,9 @@
     "build": "electron-vite build",
     "start": "electron-vite preview",
     "typecheck": "tsc --noEmit",
-    "dist": "electron-vite build && electron-builder --linux rpm AppImage",
-    "dist:win": "electron-vite build && electron-builder --win nsis",
-    "dist:linux-dir": "electron-vite build && electron-builder --linux dir"
+    "dist": "electron-vite build && electron-builder --linux rpm AppImage --publish never",
+    "dist:win": "electron-vite build && electron-builder --win nsis --publish never",
+    "dist:linux-dir": "electron-vite build && electron-builder --linux dir --publish never"
   },
   "dependencies": {
     "chokidar": "5.0.0",
