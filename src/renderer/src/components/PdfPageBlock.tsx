@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react'
 import * as pdfjs from 'pdfjs-dist'
 import type { PdfPageElement } from '@shared/types.js'
 import { useStore } from '../store.js'
-import { assetUrl } from '../util/insert.js'
 import { startGroupDrag } from '../util/groupDrag.js'
 
 interface Props {
@@ -22,12 +21,21 @@ const RENDER_SCALE = 2
  */
 const docCache = new Map<string, Promise<pdfjs.PDFDocumentProxy>>()
 
-function loadDoc(url: string): Promise<pdfjs.PDFDocumentProxy> {
-  let doc = docCache.get(url)
+/**
+ * Die Bytes kommen bewusst per IPC statt per pdf.js-eigenem fetch() gegen notes-asset:// — pdf.js
+ * fetcht im Worker, und das gegen ein privilegiertes Custom-Schema per fetch() verlässlich
+ * CORS-frei zu bekommen, ist ein Fass ohne Boden. importAsset/readPage laufen längst so, hier
+ * also derselbe bewährte Weg statt eines neuen, wackligen.
+ */
+function loadDoc(sectionPath: string, asset: string): Promise<pdfjs.PDFDocumentProxy> {
+  const key = `${sectionPath}/${asset}`
+  let doc = docCache.get(key)
   if (!doc) {
-    doc = pdfjs.getDocument({ url }).promise
-    doc.catch(() => docCache.delete(url))
-    docCache.set(url, doc)
+    doc = window.notes
+      .readAsset(sectionPath, asset)
+      .then((bytes) => pdfjs.getDocument({ data: bytes }).promise)
+    doc.catch(() => docCache.delete(key))
+    docCache.set(key, doc)
   }
   return doc
 }
@@ -45,7 +53,7 @@ export function PdfPageBlock({ el, sectionPath, selected, zoom }: Props): React.
   useEffect(() => {
     let cancelled = false
     setFailed(false)
-    loadDoc(assetUrl(sectionPath, el.asset))
+    loadDoc(sectionPath, el.asset)
       .then((doc) => doc.getPage(el.page))
       .then(async (page) => {
         const canvas = canvasRef.current

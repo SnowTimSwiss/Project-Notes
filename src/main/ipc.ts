@@ -47,6 +47,10 @@ export function registerIpc(win: BrowserWindow): void {
     shell.openPath(vault.assetFile(sectionPath, asset))
   )
 
+  ipcMain.handle(CH.assetRead, (_e, sectionPath: string, asset: string) =>
+    vault.readAsset(sectionPath, asset)
+  )
+
   ipcMain.handle(CH.entryRename, (_e, path: string, name: string) => vault.renameEntry(path, name))
   ipcMain.handle(CH.entryTrash, (_e, path: string) => vault.trashEntry(path))
   ipcMain.handle(CH.entrySetColor, (_e, path: string, color: string | null) =>

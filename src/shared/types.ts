@@ -191,6 +191,8 @@ export interface PlatformApi {
   importAsset(sectionPath: string, bytes: Uint8Array, ext: string): Promise<string>
   /** Öffnet eine Anlage im Standardprogramm; liefert bei Misserfolg die Fehlermeldung. */
   openAsset(sectionPath: string, asset: string): Promise<string>
+  /** Liest die Rohbytes einer Anlage — z.B. damit pdf.js eine PDF-Seite rastern kann. */
+  readAsset(sectionPath: string, asset: string): Promise<Uint8Array>
 
   renameEntry(path: string, newName: string): Promise<string>
   /** Verschiebt in <Vault>/.trash statt zu löschen. */
