@@ -1,0 +1,117 @@
+name: Build release artifacts
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  linux-build:
+    name: Build Linux application
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out release
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build unpacked Linux application
+        run: npm run dist:linux-dir
+
+      - name: Store Linux application
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-unpacked
+          path: release/linux-unpacked
+          if-no-files-found: error
+
+  flatpak:
+    name: Build Flatpak
+    needs: linux-build
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-48
+      options: --privileged
+    steps:
+      - name: Check out release
+        uses: actions/checkout@v4
+
+      - name: Restore Linux application
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-unpacked
+          path: release/linux-unpacked
+
+      - name: Build Flatpak bundle
+        uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          bundle: project-notes.flatpak
+          manifest-path: flatpak/ch.tim.projectnotes.yml
+          artifact-name: project-notes-flatpak
+          cache-key: flatpak-builder-${{ github.sha }}
+
+  windows:
+    name: Build Windows installer
+    runs-on: windows-latest
+    steps:
+      - name: Check out release
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build NSIS installer
+        run: npm run dist:win
+
+      - name: Give installer a stable name
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem release -Filter '*Setup*.exe' | Select-Object -First 1
+          if (-not $installer) {
+            throw 'No Windows installer was created.'
+          }
+          Copy-Item $installer.FullName release/Project-Notes-Setup.exe
+
+      - name: Store Windows installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: release/Project-Notes-Setup.exe
+          if-no-files-found: error
+
+  publish:
+    name: Upload release artifacts
+    needs: [flatpak, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Flatpak
+        uses: actions/download-artifact@v4
+        with:
+          name: project-notes-flatpak
+          path: artifacts/flatpak
+
+      - name: Download Windows installer
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-installer
+          path: artifacts/windows
+
+      - name: Upload assets to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" artifacts/flatpak/project-notes.flatpak artifacts/windows/Project-Notes-Setup.exe --clobber
