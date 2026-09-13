@@ -114,4 +114,4 @@ jobs:
       - name: Upload assets to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ github.event.release.tag_name }}" artifacts/flatpak/project-notes.flatpak artifacts/windows/Project-Notes-Setup.exe --clobber
+        run: gh release upload "${{ github.event.release.tag_name }}" artifacts/flatpak/project-notes.flatpak artifacts/windows/Project-Notes-Setup.exe --clobber --repo "${{ github.repository }}"
