@@ -1,0 +1,115 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useStore } from '../store.js'
+import { insertHtmlAtCaret } from '../util/richtext.js'
+import { linkTargets, matchTargets, noteHref, type NoteTarget } from '../util/notelink.js'
+import { NotebookIcon, PageIcon, SectionIcon } from './icons.js'
+
+const MAX_HITS = 9
+
+function escapeHtml(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+}
+
+function iconFor(kind: NoteTarget['kind']): React.ReactElement {
+  if (kind === 'page') return <PageIcon size={15} />
+  if (kind === 'section') return <SectionIcon size={15} />
+  return <NotebookIcon size={15} />
+}
+
+/**
+ * Auswahl für Verknüpfungen: öffnet sich, sobald im Text ein „@“ getippt wird (oder über
+ * Strg+K). Gesucht wird über den ganzen Pfad, damit „schule/math/test1“ genauso funktioniert
+ * wie ein einzelnes Wort. Eingefügt wird ein Anker, den ein Klick später wieder öffnet.
+ */
+export function LinkPicker(): React.ReactElement | null {
+  const picker = useStore((s) => s.linkPicker)
+  const setPicker = useStore((s) => s.setLinkPicker)
+  const tree = useStore((s) => s.tree)
+  const setNotice = useStore((s) => s.setNotice)
+
+  const [query, setQuery] = useState('')
+  const [index, setIndex] = useState(0)
+  const input = useRef<HTMLInputElement>(null)
+
+  const targets = useMemo(() => linkTargets(tree), [tree])
+  const hits = useMemo(() => matchTargets(targets, query).slice(0, MAX_HITS), [targets, query])
+
+  useEffect(() => {
+    setQuery('')
+    setIndex(0)
+    if (picker) input.current?.focus()
+  }, [picker])
+
+  useEffect(() => {
+    setIndex(0)
+  }, [query])
+
+  if (!picker) return null
+
+  const insert = (target: NoteTarget): void => {
+    const html = `<a href="${noteHref(target.kind, target.path)}" title="${escapeHtml(target.trail)}">@${escapeHtml(
+      target.name
+    )}</a>`
+    // Das auslösende „@“ steht noch im Text und wird beim Einfügen verschluckt.
+    if (!insertHtmlAtCaret(html, picker.fromAt)) {
+      setNotice('Für eine Verknüpfung zuerst in einen Textblock klicken.')
+    }
+    setPicker(null)
+  }
+
+  const onKey = (e: React.KeyboardEvent): void => {
+    // Der globale Handler in App würde sonst zusätzlich das Werkzeug zurücksetzen.
+    e.stopPropagation()
+    if (e.key === 'Escape') {
+      setPicker(null)
+      return
+    }
+    if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      setIndex((i) => Math.min(i + 1, hits.length - 1))
+      return
+    }
+    if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      setIndex((i) => Math.max(i - 1, 0))
+      return
+    }
+    if (e.key === 'Enter' && hits[index]) {
+      e.preventDefault()
+      insert(hits[index])
+    }
+  }
+
+  return (
+    <div className="linkpicker-backdrop" onMouseDown={() => setPicker(null)}>
+      <div className="linkpicker" onMouseDown={(e) => e.stopPropagation()}>
+        <input
+          ref={input}
+          className="linkpicker-input"
+          placeholder="Verknüpfen mit … z. B. studium/analysis/vorlesung 12"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={onKey}
+        />
+        <div className="linkpicker-list">
+          {hits.length === 0 && <div className="linkpicker-empty">Nichts gefunden.</div>}
+          {hits.map((target, i) => (
+            <button
+              key={`${target.kind}:${target.path}`}
+              className={`linkpicker-hit${i === index ? ' is-active' : ''}`}
+              onMouseEnter={() => setIndex(i)}
+              onClick={() => insert(target)}
+            >
+              <span className="linkpicker-icon">{iconFor(target.kind)}</span>
+              <span className="linkpicker-text">
+                <span className="linkpicker-name">{target.name}</span>
+                <span className="linkpicker-trail">{target.trail}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+        <div className="linkpicker-hint">↑↓ wählen · Enter einfügen · Esc schliessen</div>
+      </div>
+    </div>
+  )
+}

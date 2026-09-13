@@ -1,0 +1,60 @@
+{
+  "name": "project-notes",
+  "version": "26.1.0",
+  "description": "OneNote-artige Notizapp mit freiem Canvas, Stift und PDF-Ausdrucken",
+  "author": "Tim <timbleuer6@gmail.com>",
+  "main": "./out/main/index.js",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "postinstall": "sh scripts/selinux-relabel.sh",
+    "app": "electron-vite build && electron .",
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "start": "electron-vite preview",
+    "typecheck": "tsc --noEmit",
+    "dist": "electron-vite build && electron-builder --linux rpm AppImage",
+    "dist:win": "electron-vite build && electron-builder --win nsis",
+    "dist:linux-dir": "electron-vite build && electron-builder --linux dir"
+  },
+  "dependencies": {
+    "chokidar": "5.0.0",
+    "pdfjs-dist": "6.3.289",
+    "perfect-freehand": "1.2.3",
+    "ulid": "3.0.2"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "5.2.0",
+    "electron": "44.3.0",
+    "electron-builder": "26.15.3",
+    "electron-vite": "5.0.0",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "typescript": "7.0.2",
+    "vite": "7.3.6",
+    "zustand": "5.0.15"
+  },
+  "build": {
+    "appId": "ch.tim.projectnotes",
+    "productName": "Project Notes",
+    "executableName": "project-notes",
+    "icon": "build/icon.png",
+    "directories": { "output": "release" },
+    "files": ["out/**/*", "resources/**/*"],
+    "publish": [{ "provider": "github" }],
+    "linux": {
+      "category": "Office",
+      "target": ["rpm", "AppImage"]
+    },
+    "win": {
+      "target": ["nsis"]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "${productName}-Setup-${version}.${ext}"
+    }
+  }
+}

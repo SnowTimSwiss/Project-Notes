@@ -1,0 +1,54 @@
+app-id: ch.tim.projectnotes
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+base: org.electronjs.Electron2.BaseApp
+base-version: '24.08'
+command: project-notes
+
+# Rechte bewusst knapp gehalten:
+# - wayland/fallback-x11 + ipc + dri: Chromium braucht das für jedes Fenster/GPU-Rendering,
+#   das setzt jede Electron-App in Flatpak so (zypak übernimmt den Rest des Sandbox-Umbaus).
+# - filesystem=home: das Notizbuch-Verzeichnis liegt normalerweise im lokal synchronisierten
+#   Nextcloud-Ordner unter $HOME (der Ordner wird beim ersten Start per Dialog gewählt).
+# - filesystem=xdg-run/gvfs: wählt man stattdessen ein per "Mit Server verbinden"
+#   (davs://…) eingehängtes WebDAV-Laufwerk, liegt das unter $XDG_RUNTIME_DIR/gvfs statt
+#   unter $HOME — ohne diese Freigabe sieht die sandboxed App das Verzeichnis nicht.
+# Kein --share=network und keine D-Bus talk-names: die App selbst spricht kein Netzwerk und
+# zeigt keine System-Benachrichtigungen; WebDAV läuft komplett über den GVfs-Mount des Hosts.
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --device=dri
+  - --filesystem=home
+  - --filesystem=xdg-run/gvfs
+
+modules:
+  - name: project-notes
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 project-notes-wrapper /app/bin/project-notes
+      - install -Dm644 ch.tim.projectnotes.desktop /app/share/applications/ch.tim.projectnotes.desktop
+      - install -Dm644 ch.tim.projectnotes.metainfo.xml /app/share/metainfo/ch.tim.projectnotes.metainfo.xml
+      - install -Dm644 icon.svg /app/share/icons/hicolor/scalable/apps/ch.tim.projectnotes.svg
+      - install -Dm644 icon-128.png /app/share/icons/hicolor/128x128/apps/ch.tim.projectnotes.png
+      - install -Dm644 icon-256.png /app/share/icons/hicolor/256x256/apps/ch.tim.projectnotes.png
+      - mkdir -p /app/project-notes
+      - cp -r linux-unpacked/. /app/project-notes/
+    sources:
+      - type: file
+        path: project-notes-wrapper
+      - type: file
+        path: ch.tim.projectnotes.desktop
+      - type: file
+        path: ch.tim.projectnotes.metainfo.xml
+      - type: file
+        path: ../build/icon.svg
+      - type: file
+        path: ../build/icon-128.png
+      - type: file
+        path: ../build/icon-256.png
+      - type: dir
+        path: ../release/linux-unpacked
+        dest: linux-unpacked
