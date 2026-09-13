@@ -18,6 +18,7 @@ const api: PlatformApi = {
   importAsset: (sectionPath, bytes, ext) =>
     ipcRenderer.invoke(CH.assetImport, sectionPath, bytes, ext),
   openAsset: (sectionPath, asset) => ipcRenderer.invoke(CH.assetOpen, sectionPath, asset),
+  readAsset: (sectionPath, asset) => ipcRenderer.invoke(CH.assetRead, sectionPath, asset),
 
   renameEntry: (path, newName) => ipcRenderer.invoke(CH.entryRename, path, newName),
   trashEntry: (path) => ipcRenderer.invoke(CH.entryTrash, path),

@@ -13,6 +13,7 @@ export const CH = {
   orderSet: 'order:set',
   assetImport: 'asset:import',
   assetOpen: 'asset:open',
+  assetRead: 'asset:read',
   searchQuery: 'search:query',
   vaultChanged: 'vault:changed',
   displayRestore: 'display:restore'
