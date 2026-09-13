@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useStore, type RibbonTab, type Tool } from '../store.js'
-import { filesToElements } from '../util/insert.js'
+import { containsPdf, filesToElements } from '../util/insert.js'
 import { newTable } from './TableBlock.js'
 import { ShapePreview } from './ShapeBlock.js'
 import {
@@ -212,6 +212,7 @@ export function Ribbon(): React.ReactElement {
   const commit = useStore((s) => s.commit)
   const sectionPath = useStore((s) => s.sectionPath())
   const topZ = useStore((s) => s.topZ)
+  const promptImport = useStore((s) => s.promptImport)
 
   const fileInput = useRef<HTMLInputElement>(null)
   const [inserting, setInserting] = useState(false)
@@ -246,11 +247,15 @@ export function Ribbon(): React.ReactElement {
     const files = [...(e.target.files ?? [])]
     e.target.value = ''
     if (!files.length || !sectionPath) return
+    // Oben links im sichtbaren Ausschnitt einfügen, nicht am Seitenursprung.
+    const x = (-viewport.tx + 60) / viewport.zoom
+    const y = (-viewport.ty + 60) / viewport.zoom
+    if (containsPdf(files)) {
+      promptImport(files, sectionPath, { x, y }, topZ())
+      return
+    }
     setInserting(true)
     try {
-      // Oben links im sichtbaren Ausschnitt einfügen, nicht am Seitenursprung.
-      const x = (-viewport.tx + 60) / viewport.zoom
-      const y = (-viewport.ty + 60) / viewport.zoom
       addElements(await filesToElements(files, sectionPath, { x, y }, topZ()))
     } finally {
       setInserting(false)

@@ -6,8 +6,9 @@ import { ResizablePane } from './components/ResizablePane.js'
 import { Ribbon } from './components/Ribbon.js'
 import { Backstage } from './components/Backstage.js'
 import { LinkPicker } from './components/LinkPicker.js'
+import { ImportDialog } from './components/ImportDialog.js'
 import { PageCanvas } from './components/PageCanvas.js'
-import { filesToElements } from './util/insert.js'
+import { containsPdf, filesToElements } from './util/insert.js'
 import { stepFontSize, watchSelection } from './util/richtext.js'
 
 function usePersisted(key: string, fallback: number): [number, (v: number) => void] {
@@ -191,9 +192,12 @@ export default function App(): React.ReactElement {
       if (!files.length || !section || !state.page) return
       e.preventDefault()
       const { tx, ty, zoom } = state.viewport
-      state.addElements(
-        await filesToElements(files, section, { x: (-tx + 80) / zoom, y: (-ty + 80) / zoom }, state.topZ())
-      )
+      const at = { x: (-tx + 80) / zoom, y: (-ty + 80) / zoom }
+      if (containsPdf(files)) {
+        state.promptImport(files, section, at, state.topZ())
+      } else {
+        state.addElements(await filesToElements(files, section, at, state.topZ()))
+      }
     }
     const listener = (e: ClipboardEvent): void => void onPaste(e)
     window.addEventListener('paste', listener)
@@ -270,6 +274,7 @@ export default function App(): React.ReactElement {
       </div>
       {backstage && <Backstage />}
       <LinkPicker />
+      <ImportDialog />
     </div>
   )
 }

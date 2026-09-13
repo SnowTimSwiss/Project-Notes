@@ -1,14 +1,15 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ulid } from 'ulid'
 import type { Stroke } from '@shared/types.js'
 import { useStore, type Op } from '../store.js'
 import { InkLayer, type InkHandle } from './InkLayer.js'
 import { TextBlock } from './TextBlock.js'
 import { ImageBlock } from './ImageBlock.js'
+import { PdfPageBlock } from './PdfPageBlock.js'
 import { TableBlock } from './TableBlock.js'
 import { MIN_SHAPE, ShapeBlock, ShapePreview, newShape } from './ShapeBlock.js'
 import { FileBlock } from './FileBlock.js'
-import { filesToElements } from '../util/insert.js'
+import { containsPdf, filesToElements } from '../util/insert.js'
 import { pointInPolygon, strokeHitsPoint, toPage, type Viewport } from '../canvas/ink.js'
 import { SelectionOverlay } from './SelectionOverlay.js'
 import { ContextMenu, type MenuState } from './ContextMenu.js'
@@ -90,6 +91,7 @@ export function PageCanvas(): React.ReactElement {
   const addElements = useStore((s) => s.addElements)
   const sectionPath = useStore((s) => s.sectionPath())
   const topZ = useStore((s) => s.topZ)
+  const promptImport = useStore((s) => s.promptImport)
 
   const stage = useRef<HTMLDivElement>(null)
   const ink = useRef<InkHandle>(null)
@@ -116,6 +118,19 @@ export function PageCanvas(): React.ReactElement {
       window.removeEventListener('keydown', down)
       window.removeEventListener('keyup', up)
     }
+  }, [])
+
+  // Größe des sichtbaren Ausschnitts in Bildschirmpixeln — für die Bildlaufleisten, die zeigen,
+  // wie weit der Inhalt (z.B. ein hoch gestapeltes PDF) über den Ausschnitt hinausreicht.
+  const [stageSize, setStageSize] = useState({ w: 0, h: 0 })
+  useLayoutEffect(() => {
+    const el = stage.current
+    if (!el) return
+    const update = (): void => setStageSize({ w: el.clientWidth, h: el.clientHeight })
+    update()
+    const ro = new ResizeObserver(update)
+    ro.observe(el)
+    return () => ro.disconnect()
   }, [])
 
   const bounds = useMemo(() => {
@@ -466,6 +481,10 @@ export function PageCanvas(): React.ReactElement {
     const files = [...e.dataTransfer.files]
     if (!files.length || !sectionPath) return
     const [px, py] = pagePoint(e)
+    if (containsPdf(files)) {
+      promptImport(files, sectionPath, { x: px, y: py }, topZ())
+      return
+    }
     addElements(await filesToElements(files, sectionPath, { x: px, y: py }, topZ()))
   }
 
@@ -546,6 +565,58 @@ export function PageCanvas(): React.ReactElement {
     backgroundSize: `${patternSize}px ${patternSize}px`
   }
 
+  // Bei einem unendlichen Canvas gibt es keine native Bildlaufleiste — ohne Feedback merkt man
+  // nicht, wie weit z.B. ein mehrseitig gestapeltes PDF nach unten reicht. Position/Größe der
+  // Balken spiegeln einfach das Verhältnis von bounds (Inhalt) zum sichtbaren Ausschnitt.
+  const viewW = stageSize.w / viewport.zoom
+  const viewH = stageSize.h / viewport.zoom
+  const scrollX = -viewport.tx / viewport.zoom
+  const scrollY = -viewport.ty / viewport.zoom
+  const totalW = Math.max(bounds.w, viewW)
+  const totalH = Math.max(bounds.h, viewH)
+  const showVScroll = stageSize.h > 0 && totalH > viewH + 1
+  const showHScroll = stageSize.w > 0 && totalW > viewW + 1
+  const vFrac = clamp(viewH / totalH, 0.04, 1)
+  const hFrac = clamp(viewW / totalW, 0.04, 1)
+  const vPos = totalH > viewH ? clamp(scrollY / (totalH - viewH), 0, 1) : 0
+  const hPos = totalW > viewW ? clamp(scrollX / (totalW - viewW), 0, 1) : 0
+
+  const dragVThumb = (e: React.PointerEvent): void => {
+    if (e.button !== 0) return
+    e.stopPropagation()
+    const trackLen = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect().height
+    const startY = e.clientY
+    const startTy = viewport.ty
+    const move = (ev: PointerEvent): void => {
+      const deltaPage = ((ev.clientY - startY) / trackLen) * totalH
+      setViewport({ ...viewport, ty: startTy - deltaPage * viewport.zoom })
+    }
+    const up = (): void => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+  }
+
+  const dragHThumb = (e: React.PointerEvent): void => {
+    if (e.button !== 0) return
+    e.stopPropagation()
+    const trackLen = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect().width
+    const startX = e.clientX
+    const startTx = viewport.tx
+    const move = (ev: PointerEvent): void => {
+      const deltaPage = ((ev.clientX - startX) / trackLen) * totalW
+      setViewport({ ...viewport, tx: startTx - deltaPage * viewport.zoom })
+    }
+    const up = (): void => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+  }
+
   return (
     <div
       ref={stage}
@@ -585,6 +656,17 @@ export function PageCanvas(): React.ReactElement {
           if (el.kind === 'image') {
             return sectionPath ? (
               <ImageBlock
+                key={el.id}
+                el={el}
+                sectionPath={sectionPath}
+                selected={selection.includes(el.id)}
+                zoom={viewport.zoom}
+              />
+            ) : null
+          }
+          if (el.kind === 'pdf') {
+            return sectionPath ? (
+              <PdfPageBlock
                 key={el.id}
                 el={el}
                 sectionPath={sectionPath}
@@ -639,6 +721,24 @@ export function PageCanvas(): React.ReactElement {
         )}
       </div>
       <InkLayer ref={ink} strokes={page.strokes} viewport={viewport as Viewport} />
+      {showVScroll && (
+        <div className="canvas-scrollbar canvas-scrollbar-v">
+          <div
+            className="canvas-scrollbar-thumb"
+            style={{ height: `${vFrac * 100}%`, top: `${vPos * (1 - vFrac) * 100}%` }}
+            onPointerDown={dragVThumb}
+          />
+        </div>
+      )}
+      {showHScroll && (
+        <div className="canvas-scrollbar canvas-scrollbar-h">
+          <div
+            className="canvas-scrollbar-thumb"
+            style={{ width: `${hFrac * 100}%`, left: `${hPos * (1 - hFrac) * 100}%` }}
+            onPointerDown={dragHThumb}
+          />
+        </div>
+      )}
       {menu && <ContextMenu state={menu} onClose={() => setMenu(null)} />}
       {marquee && (
         <div

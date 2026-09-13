@@ -27,6 +27,23 @@ export interface ImageElement {
   naturalH: number
 }
 
+/**
+ * Eine PDF-Seite, gerastert erst zur Anzeigezeit. `asset` zeigt auf die ganze Original-PDF (eine
+ * Datei fürs ganze Dokument), `page` auf die 1-basierte Seitenzahl darin — so braucht eine
+ * mehrseitige PDF nur eine Datei im Vault statt einer Bilddatei pro Seite.
+ */
+export interface PdfPageElement {
+  kind: 'pdf'
+  id: string
+  x: number
+  y: number
+  w: number
+  h: number
+  z: number
+  asset: string
+  page: number
+}
+
 export interface TableElement {
   kind: 'table'
   id: string
@@ -73,7 +90,13 @@ export interface FileElement {
   size: number
 }
 
-export type PageElement = TextElement | ImageElement | TableElement | ShapeElement | FileElement
+export type PageElement =
+  | TextElement
+  | ImageElement
+  | PdfPageElement
+  | TableElement
+  | ShapeElement
+  | FileElement
 
 export type InkTool = 'pen' | 'highlighter'
 

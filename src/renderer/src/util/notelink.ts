@@ -94,7 +94,8 @@ export async function followNoteLink(href: string): Promise<void> {
     return
   }
 
-  const parts = target.path.split('/')
-  state.setActiveNotebook(target.kind === 'section' ? parts.slice(0, -1).join('/') : target.path)
+  // Notizbuch ist immer das erste Pfadsegment — bei einem Notizbuch-Ziel ist path selbst schon
+  // nur dieses eine Segment, bei einem (beliebig tief verschachtelten) Abschnitt der Anfang davon.
+  state.setActiveNotebook(target.path.split('/')[0])
   if (target.kind === 'section') state.setActiveSection(target.path)
 }
