@@ -190,6 +190,48 @@ export function resetConversation(): void {
   clearJournal()
 }
 
+/**
+ * Bricht ein Lauf zwischen Werkzeugaufruf und Ergebnis ab, bleibt eine Assistant-Nachricht mit
+ * `toolCalls` im Verlauf stehen, auf die keine Antwort folgt. Strenge Anbieter (Cerebras, OpenAI)
+ * lehnen das mit 400 ab — und zwar bei jeder weiteren Anfrage, denn der Verlauf wird nie getrimmt.
+ * Also die Lücken schliessen statt den Aufruf zu löschen: so sieht das Modell, dass sein Aufruf
+ * abgebrochen wurde, statt sich zu wundern, warum er nie stattgefunden hat. Nebenbei rutschen die
+ * Bild-Nachrichten hinter den Ergebnisblock — zwischen Aufruf und Ergebnis darf nichts stehen.
+ */
+function repairHistory(reason: string): void {
+  const repaired: ChatMessage[] = []
+
+  for (let i = 0; i < history.length; i++) {
+    const msg = history[i]
+    repaired.push(msg)
+    if (msg.role !== 'assistant' || !msg.toolCalls?.length) continue
+
+    const answered = new Set<string>()
+    const results: ChatMessage[] = []
+    const trailing: ChatMessage[] = []
+    let j = i + 1
+    for (; j < history.length; j++) {
+      const next = history[j]
+      if (next.role === 'tool') {
+        answered.add(next.toolCallId ?? next.toolName ?? '')
+        results.push(next)
+      } else if (next.role === 'user' && next.images?.length) {
+        // Das Bild zu einem Werkzeugergebnis — gehört zum Block, aber ans Ende.
+        trailing.push(next)
+      } else break
+    }
+
+    for (const call of msg.toolCalls) {
+      if (answered.has(call.id)) continue
+      results.push({ role: 'tool', toolCallId: call.id, toolName: call.name, content: reason })
+    }
+    repaired.push(...results, ...trailing)
+    i = j - 1
+  }
+
+  history = repaired
+}
+
 export function cancelRun(): void {
   running?.abort()
   running = null
@@ -223,6 +265,8 @@ export async function ask(prompt: string, ctx: AskContext, deps: AgentDeps): Pro
 
     // Der Systemtext wird bei jedem Durchgang neu gesetzt: welche Seite offen ist, ändert sich.
     history = history.filter((m) => m.role !== 'system')
+    // Falls der letzte Lauf mitten in einem Werkzeugschritt endete: erst flicken, dann fragen.
+    repairHistory('Abgebrochen — das Werkzeug wurde nicht ausgeführt.')
     history.unshift({ role: 'system', content: systemPrompt(ctx) })
     history.push({ role: 'user', content: prompt })
 
@@ -353,6 +397,8 @@ export async function ask(prompt: string, ctx: AskContext, deps: AgentDeps): Pro
           : err instanceof Error
             ? err.message
             : String(err)
+    // Ein Abbruch kann eine Assistant-Nachricht mit offenen Werkzeugaufrufen hinterlassen haben.
+    repairHistory(`Abgebrochen: ${message}`)
     // Auch ein abgebrochener Lauf kann schon etwas geändert haben — das muss zurücknehmbar sein.
     finishTurn(deps)
     deps.emit({ t: 'error', message })
