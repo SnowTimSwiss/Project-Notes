@@ -8,6 +8,7 @@ export const CH = {
   pageRead: 'page:read',
   pageWrite: 'page:write',
   entryRename: 'entry:rename',
+  pageMove: 'page:move',
   entryTrash: 'entry:trash',
   entrySetColor: 'entry:setColor',
   orderSet: 'order:set',
@@ -16,5 +17,6 @@ export const CH = {
   assetRead: 'asset:read',
   searchQuery: 'search:query',
   vaultChanged: 'vault:changed',
-  displayRestore: 'display:restore'
+  displayRestore: 'display:restore',
+  recordingActive: 'recording:active'
 } as const

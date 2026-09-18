@@ -37,6 +37,8 @@ export function NotebookRail({ onCollapse }: { onCollapse?: () => void }): React
   const setActiveNotebook = useStore((s) => s.setActiveNotebook)
   const setActiveSection = useStore((s) => s.setActiveSection)
   const openPage = useStore((s) => s.openPage)
+  const movePage = useStore((s) => s.movePage)
+  const setJustCreatedPage = useStore((s) => s.setJustCreatedPage)
 
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [renaming, setRenaming] = useState<string | null>(null)
@@ -115,6 +117,8 @@ export function NotebookRail({ onCollapse }: { onCollapse?: () => void }): React
     const file = await window.notes.createPage(sectionPath, 'Neue Seite')
     await refreshTree()
     await openPage(file)
+    // Öffnet in der Seitenliste einmalig das Namensfeld — wie bei einem neuen Abschnitt.
+    setJustCreatedPage(file)
   }
 
   const rename = async (path: string, name: string | null): Promise<void> => {
@@ -153,6 +157,17 @@ export function NotebookRail({ onCollapse }: { onCollapse?: () => void }): React
     if (!from) return
     await reorder(notebookPath, sections, from, targetPath)
     await refreshTree()
+  }
+
+  /** Eine aus der Seitenliste hierher gezogene Seite in diesen Abschnitt verschieben — auch aus
+   *  einem anderen Notizbuch, die Ordnerstruktur macht da keinen Unterschied. */
+  const dropPageOnSection = async (e: React.DragEvent, targetSectionPath: string): Promise<void> => {
+    setDragOverSec(null)
+    const file = e.dataTransfer.getData('application/x-note-page')
+    if (!file) return
+    const sourceSection = file.split('/').slice(0, -1).join('/')
+    if (sourceSection === targetSectionPath) return
+    await movePage(file, targetSectionPath)
   }
 
   const notebookMenu = (
@@ -255,6 +270,10 @@ export function NotebookRail({ onCollapse }: { onCollapse?: () => void }): React
             onDragLeave={() => setDragOverSec((d) => (d === sec.path ? null : d))}
             onDrop={(e) => {
               e.preventDefault()
+              if (e.dataTransfer.types.includes('application/x-note-page')) {
+                void dropPageOnSection(e, sec.path)
+                return
+              }
               void dropSection(
                 parentPath,
                 siblings.map((sib) => sib.path),

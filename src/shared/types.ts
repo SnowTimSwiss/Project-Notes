@@ -90,6 +90,22 @@ export interface FileElement {
   size: number
 }
 
+/**
+ * Tonaufnahme, direkt in der App aufgenommen (siehe util/recording.ts) — nicht zu verwechseln
+ * mit einer importierten Audiodatei, die als FileElement landet. `duration` ist nur eine
+ * Anzeige-Schätzung aus der Aufnahmezeit; die Wahrheit steht in der Datei.
+ */
+export interface AudioElement {
+  kind: 'audio'
+  id: string
+  x: number
+  y: number
+  z: number
+  asset: string
+  duration: number
+  created: string
+}
+
 export type PageElement =
   | TextElement
   | ImageElement
@@ -97,6 +113,7 @@ export type PageElement =
   | TableElement
   | ShapeElement
   | FileElement
+  | AudioElement
 
 export type InkTool = 'pen' | 'highlighter'
 
@@ -189,12 +206,18 @@ export interface PlatformApi {
 
   /** Legt Bytes inhaltsadressiert unter <Abschnitt>/assets ab und liefert den Dateinamen. */
   importAsset(sectionPath: string, bytes: Uint8Array, ext: string): Promise<string>
+  /** Meldet dem Hauptprozess, ob gerade eine Tonaufnahme läuft — der fragt beim Fensterschliessen
+   *  nach, statt eine laufende Aufnahme kommentarlos zu verwerfen. */
+  notifyRecording(active: boolean): void
   /** Öffnet eine Anlage im Standardprogramm; liefert bei Misserfolg die Fehlermeldung. */
   openAsset(sectionPath: string, asset: string): Promise<string>
   /** Liest die Rohbytes einer Anlage — z.B. damit pdf.js eine PDF-Seite rastern kann. */
   readAsset(sectionPath: string, asset: string): Promise<Uint8Array>
 
   renameEntry(path: string, newName: string): Promise<string>
+  /** Verschiebt eine Seite in einen anderen Abschnitt (auch über Notizbücher hinweg) — nimmt
+   *  ihre referenzierten Anlagen mit. */
+  movePage(file: string, targetSectionPath: string): Promise<string>
   /** Verschiebt in <Vault>/.trash statt zu löschen. */
   trashEntry(path: string): Promise<void>
   setOrder(containerPath: string, order: string[]): Promise<void>
