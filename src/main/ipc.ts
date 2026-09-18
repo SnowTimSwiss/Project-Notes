@@ -7,6 +7,14 @@ import * as settings from './settings.js'
 import { searchVault } from './search.js'
 import { markSelfWrite, startWatching } from './watcher.js'
 
+/** Vom Renderer per notifyRecording() gemeldet — index.ts fragt beim Fensterschliessen nach,
+ *  statt eine laufende Tonaufnahme kommentarlos zu verwerfen. */
+let recordingActive = false
+
+export function isRecordingActive(): boolean {
+  return recordingActive
+}
+
 export function registerIpc(win: BrowserWindow): void {
   ipcMain.handle(CH.vaultPath, () => vault.getRoot())
 
@@ -52,6 +60,9 @@ export function registerIpc(win: BrowserWindow): void {
   )
 
   ipcMain.handle(CH.entryRename, (_e, path: string, name: string) => vault.renameEntry(path, name))
+  ipcMain.handle(CH.pageMove, (_e, file: string, targetSectionPath: string) =>
+    vault.movePage(file, targetSectionPath)
+  )
   ipcMain.handle(CH.entryTrash, (_e, path: string) => vault.trashEntry(path))
   ipcMain.handle(CH.entrySetColor, (_e, path: string, color: string | null) =>
     vault.setColor(path, color)
@@ -59,4 +70,8 @@ export function registerIpc(win: BrowserWindow): void {
   ipcMain.handle(CH.orderSet, (_e, path: string, order: string[]) => vault.setOrder(path, order))
 
   ipcMain.handle(CH.searchQuery, (_e, query: string) => (vault.getRoot() ? searchVault(query) : []))
+
+  ipcMain.on(CH.recordingActive, (_e, active: boolean) => {
+    recordingActive = active
+  })
 }

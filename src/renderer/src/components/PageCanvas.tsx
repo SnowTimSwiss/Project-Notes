@@ -9,12 +9,14 @@ import { PdfPageBlock } from './PdfPageBlock.js'
 import { TableBlock } from './TableBlock.js'
 import { MIN_SHAPE, ShapeBlock, ShapePreview, newShape } from './ShapeBlock.js'
 import { FileBlock } from './FileBlock.js'
+import { AudioBlock } from './AudioBlock.js'
 import { containsPdf, filesToElements } from '../util/insert.js'
 import { pointInPolygon, strokeHitsPoint, toPage, type Viewport } from '../canvas/ink.js'
 import { SelectionOverlay } from './SelectionOverlay.js'
 import { ContextMenu, type MenuState } from './ContextMenu.js'
 import { TrashIcon } from './icons.js'
 import { elementBox } from '../util/elements.js'
+import { startStrokeDrag } from '../util/groupDrag.js'
 
 type Gesture =
   | { kind: 'ink' }
@@ -51,9 +53,12 @@ const MAX_ZOOM = 6
 const PALM_GRACE_MS = 700
 /** Ab dieser Bewegung (px) wird aus dem Klick ein Marquee statt eines neuen Textblocks. */
 const MARQUEE_THRESHOLD = 4
+/** Fangradius (Seitenpixel bei Zoom 1) für den direkten Klick auf einen Strich mit der Maus. */
+const STROKE_PICK_RADIUS = 10
 
-function rectsIntersect(a: Rect, b: Rect): boolean {
-  return !(a.x1 < b.x0 || a.x0 > b.x1 || a.y1 < b.y0 || a.y0 > b.y1)
+/** Liegt b vollständig innerhalb von a? Marquee wählt nur, was komplett umrandet ist — wie in Office. */
+function rectContains(a: Rect, b: Rect): boolean {
+  return b.x0 >= a.x0 && b.y0 >= a.y0 && b.x1 <= a.x1 && b.y1 <= a.y1
 }
 
 function clamp(n: number, min: number, max: number): number {
@@ -72,6 +77,7 @@ export function PageCanvas(): React.ReactElement {
   const penSize = useStore((s) => s.penSize)
   const highlighterColor = useStore((s) => s.highlighterColor)
   const selection = useStore((s) => s.selection)
+  const selectedStrokes = useStore((s) => s.selectedStrokes)
   const editingId = useStore((s) => s.editingId)
   const shapeKind = useStore((s) => s.shapeKind)
   const shapeStroke = useStore((s) => s.shapeStroke)
@@ -349,6 +355,24 @@ export function PageCanvas(): React.ReactElement {
 
     // Klick auf den freien Hintergrund: Cursor setzen und lostippen — der OneNote-Kern.
     if ((e.target as HTMLElement).dataset.background === 'true') {
+      // Striche haben kein eigenes DOM-Element zum Anklicken (sie leben auf dem Ink-Canvas
+      // darunter, das pointer-events:none hat) — also hier per Hand testen, ob der Klick einen
+      // trifft, bevor er als Hintergrundklick (→ Textblock/Marquee) durchgeht.
+      const [px, py] = pagePoint(e)
+      const radius = STROKE_PICK_RADIUS / viewport.zoom
+      const hitStroke = [...page.strokes].reverse().find((s) => strokeHitsPoint(s, px, py, radius))
+
+      if (hitStroke) {
+        e.preventDefault()
+        stage.current?.setPointerCapture(e.pointerId)
+        if (!selectedStrokes.includes(hitStroke.id)) {
+          setSelection([])
+          setSelectedStrokes([hitStroke.id])
+        }
+        startStrokeDrag(e, hitStroke.id, viewport.zoom)
+        return
+      }
+
       // Ohne preventDefault zieht die Standardaktion des Mousedown den Fokus wieder auf die
       // Seite, der frische Block gilt als leer und löscht sich sofort selbst.
       e.preventDefault()
@@ -426,9 +450,20 @@ export function PageCanvas(): React.ReactElement {
           x1: r.right - stageRect.left,
           y1: r.bottom - stageRect.top
         }
-        if (rectsIntersect(rect, box)) ids.push(node.dataset.elId as string)
+        if (rectContains(rect, box)) ids.push(node.dataset.elId as string)
       })
       setSelection(ids)
+
+      // Striche liegen in Seitenkoordinaten, nicht in Bildschirmpixeln der Stage — das Marquee
+      // dafür erst durch die Viewport-Transformation schicken.
+      const [px0, py0] = toPage(viewport, rect.x0, rect.y0)
+      const [px1, py1] = toPage(viewport, rect.x1, rect.y1)
+      const pageRect: Rect = { x0: px0, y0: py0, x1: px1, y1: py1 }
+      setSelectedStrokes(
+        page.strokes
+          .filter((s) => rectContains(pageRect, { x0: s.bbox[0], y0: s.bbox[1], x1: s.bbox[2], y1: s.bbox[3] }))
+          .map((s) => s.id)
+      )
       return
     }
 
@@ -554,16 +589,7 @@ export function PageCanvas(): React.ReactElement {
         ? 'cell'
         : 'text'
 
-  // Die Lineatur/das Raster lebt jetzt auf der Stage selbst statt auf einem begrenzten
-  // "Blatt" — dadurch wirkt der Canvas wie bei OneNote unendlich in jede Richtung, statt an
-  // einer sichtbaren Kante mit Schlagschatten aufzuhören. Position/Größe folgen Pan und Zoom,
-  // damit das Muster weiter exakt mit den Seitenkoordinaten übereinstimmt.
-  const patternSize = 28 * viewport.zoom
-  const stageStyle: React.CSSProperties = {
-    cursor,
-    backgroundPosition: `${viewport.tx}px ${viewport.ty}px`,
-    backgroundSize: `${patternSize}px ${patternSize}px`
-  }
+  const stageStyle: React.CSSProperties = { cursor }
 
   // Bei einem unendlichen Canvas gibt es keine native Bildlaufleiste — ohne Feedback merkt man
   // nicht, wie weit z.B. ein mehrseitig gestapeltes PDF nach unten reicht. Position/Größe der
@@ -572,6 +598,23 @@ export function PageCanvas(): React.ReactElement {
   const viewH = stageSize.h / viewport.zoom
   const scrollX = -viewport.tx / viewport.zoom
   const scrollY = -viewport.ty / viewport.zoom
+
+  // Das Raster lebt auf einem eigenen Backdrop statt auf einem begrenzten "Blatt" — dadurch
+  // wirkt der Canvas wie bei OneNote unendlich in jede Richtung, statt an einer sichtbaren
+  // Kante mit Schlagschatten aufzuhören. Er bekommt exakt denselben transform-String wie
+  // .page-content statt Position/Größe des CSS-Musters separat aus dem Viewport nachzurechnen —
+  // sonst rundet der Browser Backdrop und Seiteninhalt beim Skalieren unterschiedlich: die
+  // Linien werden beim Rauszoomen subpixelbreit und verschwinden, und beim Reinzoomen driftet
+  // das Muster sichtbar gegen den Seiteninhalt.
+  const pageTransform = `translate(${viewport.tx}px, ${viewport.ty}px) scale(${viewport.zoom})`
+  // Großzügig über den sichtbaren Ausschnitt hinaus, damit beim Pannen (das erst im nächsten
+  // Render nachzieht) keine Lücke am Rand aufblitzt.
+  const gridPad = 112
+  const gridLeft = scrollX - gridPad
+  const gridTop = scrollY - gridPad
+  const gridW = viewW + gridPad * 2
+  const gridH = viewH + gridPad * 2
+
   const totalW = Math.max(bounds.w, viewW)
   const totalH = Math.max(bounds.h, viewH)
   const showVScroll = stageSize.h > 0 && totalH > viewH + 1
@@ -620,7 +663,7 @@ export function PageCanvas(): React.ReactElement {
   return (
     <div
       ref={stage}
-      className={`stage bg-${page.background}`}
+      className="stage"
       data-background="true"
       style={stageStyle}
       onPointerDownCapture={onPointerDownCapture}
@@ -633,12 +676,22 @@ export function PageCanvas(): React.ReactElement {
       onContextMenu={onContextMenu}
     >
       <div
+        className={`grid-backdrop bg-${page.background}`}
+        style={{
+          left: gridLeft,
+          top: gridTop,
+          width: gridW,
+          height: gridH,
+          transform: pageTransform
+        }}
+      />
+      <div
         className="page-content"
         data-background="true"
         style={{
           width: bounds.w,
           height: bounds.h,
-          transform: `translate(${viewport.tx}px, ${viewport.ty}px) scale(${viewport.zoom})`
+          transform: pageTransform
         }}
       >
         {page.elements.map((el) => {
@@ -678,6 +731,17 @@ export function PageCanvas(): React.ReactElement {
           if (el.kind === 'file') {
             return sectionPath ? (
               <FileBlock
+                key={el.id}
+                el={el}
+                sectionPath={sectionPath}
+                selected={selection.includes(el.id)}
+                zoom={viewport.zoom}
+              />
+            ) : null
+          }
+          if (el.kind === 'audio') {
+            return sectionPath ? (
+              <AudioBlock
                 key={el.id}
                 el={el}
                 sectionPath={sectionPath}

@@ -210,6 +210,16 @@ export const NumberListIcon = (p: IconProps = {}): React.ReactElement =>
 export const PaperclipIcon = (p: IconProps = {}): React.ReactElement =>
   svg(<path d="M10.5 4.2 5.6 9.1a1.7 1.7 0 0 0 2.4 2.4l4.9-4.9a3 3 0 0 0-4.3-4.3L3.9 7.2a4.4 4.4 0 0 0 6.2 6.2l2.6-2.6" />, p)
 
+export const MicIcon = (p: IconProps = {}): React.ReactElement =>
+  svg(
+    <>
+      <path d="M8 2.5a2 2 0 0 1 2 2v3.5a2 2 0 0 1-4 0V4.5a2 2 0 0 1 2-2z" />
+      <path d="M4.5 7.5a3.5 3.5 0 0 0 7 0" />
+      <path d="M8 11v2.5M6 13.5h4" />
+    </>,
+    p
+  )
+
 export const ShapeGlyph = ({
   shape,
   size = 18

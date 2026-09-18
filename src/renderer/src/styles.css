@@ -232,6 +232,46 @@ button:disabled {
   padding: 4px 0;
 }
 
+/* Bleibt in der Registerleiste sichtbar, egal welches Register offen ist — genau dann wichtig,
+   wenn man während der Aufnahme auf eine andere Seite wechselt. */
+.recording-badge {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid color-mix(in srgb, #dc2626 35%, transparent);
+  background: color-mix(in srgb, #dc2626 10%, transparent);
+  color: #dc2626;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 4px 10px;
+  margin: 4px 0 4px 8px;
+  flex: none;
+  white-space: nowrap;
+}
+
+.recording-badge:hover {
+  background: color-mix(in srgb, #dc2626 18%, transparent);
+}
+
+.recording-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: #dc2626;
+  animation: recording-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes recording-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.3;
+  }
+}
+
 .rb-icon {
   display: inline-flex;
   align-items: center;
@@ -1483,10 +1523,20 @@ button:disabled {
   flex: 1;
   overflow: hidden;
   /* Papierweiß, nicht die App-Hintergrundfarbe: der Canvas soll wie bei OneNote keine sichtbare
-     Kante haben, an der das "Blatt" aufhört — das Muster darunter läuft mit Pan/Zoom mit
-     (backgroundPosition/-size werden inline aus dem Viewport berechnet). */
+     Kante haben, an der das "Blatt" aufhört — das Muster darunter (.grid-backdrop) läuft mit
+     Pan/Zoom mit, weil es denselben transform bekommt wie .page-content. */
   background-color: var(--color-paper);
   touch-action: none;
+}
+
+/* Rastert/liniert den unendlichen Canvas. Bekommt denselben transform wie .page-content (aus
+   PageCanvas), statt Position/Größe des Musters separat aus dem Viewport zu berechnen — so
+   skaliert der Browser das Muster exakt wie den Seiteninhalt, ohne Rundungsdrift oder
+   subpixelbreite (und damit unsichtbare) Linien beim Rauszoomen. */
+.grid-backdrop {
+  position: absolute;
+  transform-origin: 0 0;
+  pointer-events: none;
 }
 
 /* Bildlaufleisten für den unendlichen Canvas — rein visuelles Feedback + Ziehgriff, kein
@@ -1739,6 +1789,48 @@ button:disabled {
   color: var(--dim);
 }
 
+.audio-block {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--color-paper);
+  border: 1px solid var(--color-divider);
+  box-shadow: var(--shadow-sm);
+  cursor: default;
+  user-select: none;
+}
+
+.audio-block:hover {
+  border-color: var(--color-text);
+}
+
+.audio-block.is-selected {
+  border-color: var(--color-accent);
+}
+
+.audio-block-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.audio-block-head svg {
+  flex: none;
+  color: var(--color-accent);
+}
+
+.audio-block audio {
+  width: 100%;
+  height: 32px;
+}
+
 .image-block {
   position: absolute;
   border: 1px solid transparent;
@@ -1921,4 +2013,17 @@ button:disabled {
 .text-block:hover .text-block-resize {
   opacity: 1;
   background: linear-gradient(to right, transparent, color-mix(in srgb, var(--color-accent) 25%, transparent));
+}
+
+/* Frisch per Klick angelegt, noch kein Buchstaben getippt: nur der native Cursor blinkt, keine
+   Kastenoptik — sonst sähe jeder Fehlklick schon wie ein Textfeld aus (siehe TextBlock.tsx). */
+.text-block.is-pending,
+.text-block.is-pending:hover {
+  border-color: transparent;
+  background: none;
+}
+
+.text-block.is-pending .text-block-handle,
+.text-block.is-pending .text-block-resize {
+  opacity: 0;
 }

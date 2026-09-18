@@ -2,7 +2,9 @@ import { create } from 'zustand'
 import { ulid } from 'ulid'
 import { translateBbox, translatePoints } from './canvas/ink.js'
 import { filesToElements, type PdfImportMode } from './util/insert.js'
-import type { Page, PageElement, ShapeKind, Stroke, TextElement, VaultTree } from '@shared/types.js'
+import { bottomEdge } from './util/elements.js'
+import { beginRecording, type RecordingHandle } from './util/recording.js'
+import type { AudioElement, Page, PageElement, ShapeKind, Stroke, TextElement, VaultTree } from '@shared/types.js'
 import type { Viewport } from './canvas/ink.js'
 
 export type Tool = 'select' | 'pen' | 'highlighter' | 'eraser' | 'lasso' | 'shape'
@@ -78,6 +80,9 @@ interface State {
    *  unabhängig davon, ob überhaupt eine Seite offen ist. */
   activeNotebook: string | null
   activeSection: string | null
+  /** Eben erst angelegte Seite — die Seitenliste öffnet dafür einmalig das Namensfeld, genau wie
+   *  bei einem neuen Abschnitt. Egal ob die Erstellung von dort oder aus dem Kontextmenü kam. */
+  justCreatedPage: string | null
 
   tool: Tool
   ribbonTab: RibbonTab
@@ -107,10 +112,17 @@ interface State {
   undoStack: Op[][]
   redoStack: Op[][]
 
+  /** Läuft gerade eine Tonaufnahme — welche Seite sie startete, und seit wann. Bleibt gesetzt,
+   *  auch wenn man inzwischen auf eine andere Seite navigiert (siehe util/recording.ts). */
+  recording: { file: string; sectionPath: string; pageTitle: string; startedAt: number } | null
+
   init(): Promise<void>
   chooseVault(): Promise<void>
   refreshTree(): Promise<void>
   openPage(file: string): Promise<void>
+  /** Verschiebt eine Seite in einen anderen Abschnitt (per Drag&Drop aus der Seitenliste) — bleibt
+   *  sie gerade geöffnet, wird sie unter dem neuen Pfad nahtlos weitergeführt. */
+  movePage(file: string, targetSectionPath: string): Promise<void>
   reloadPage(): Promise<void>
   save(): Promise<void>
 
@@ -147,6 +159,7 @@ interface State {
   cancelImport(): void
   resolveImport(mode: PdfImportMode): Promise<void>
   setPen(patch: { color?: string; size?: number }): void
+  setHighlighterColor(color: string): void
   setShapeStyle(patch: { kind?: ShapeKind; stroke?: string; fill?: string | null; width?: number }): void
   setSelection(ids: string[]): void
   setSelectedStrokes(ids: string[]): void
@@ -156,9 +169,19 @@ interface State {
   setBackground(background: Page['background']): void
   setActiveNotebook(path: string | null): void
   setActiveSection(path: string | null): void
+  setJustCreatedPage(file: string | null): void
+
+  /** Startet die Mikrofonaufnahme auf der gerade offenen Seite. */
+  startRecording(): Promise<void>
+  /** Stoppt sie und hängt das Ergebnis an die Seite an, auf der sie gestartet wurde — auch wenn
+   *  inzwischen eine andere Seite offen ist. */
+  stopRecording(): Promise<void>
 }
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null
+/** Die eigentliche Aufnahme lebt ausserhalb des reaktiven States (wie saveTimer) — nur ihr
+ *  Vorhandensein und ihre Startzeit müssen die UI erreichen, das Handle selbst nicht. */
+let activeRecording: { handle: RecordingHandle; file: string; sectionPath: string } | null = null
 
 /** Zählt jeden openPage()-Aufruf durch, damit eine spät zurückkommende (z. B. über einen
  *  langsamen Netzwerk-Mount) Antwort auf einen älteren Klick nicht die Navigation eines
@@ -179,6 +202,7 @@ export const useStore = create<State>((set, get) => ({
 
   activeNotebook: null,
   activeSection: null,
+  justCreatedPage: null,
 
   tool: 'select',
   ribbonTab: 'start',
@@ -200,6 +224,8 @@ export const useStore = create<State>((set, get) => ({
 
   undoStack: [],
   redoStack: [],
+
+  recording: null,
 
   async init() {
     const vaultPath = await window.notes.getVaultPath()
@@ -251,6 +277,12 @@ export const useStore = create<State>((set, get) => ({
       activeNotebook: parts[0] ?? null,
       activeSection: parts.slice(0, -1).join('/') || null
     })
+  },
+
+  async movePage(file, targetSectionPath) {
+    const next = await window.notes.movePage(file, targetSectionPath)
+    await get().refreshTree()
+    if (get().currentFile === file) await get().openPage(next)
   },
 
   async reloadPage() {
@@ -488,6 +520,9 @@ export const useStore = create<State>((set, get) => ({
       penSize: patch.size ?? get().penSize
     })
   },
+  setHighlighterColor(color) {
+    set({ highlighterColor: color })
+  },
   setShapeStyle(patch) {
     // fill darf bewusst null sein ("ohne Füllung") — ?? würde das mit "nicht gesetzt" verwechseln.
     set({
@@ -526,5 +561,81 @@ export const useStore = create<State>((set, get) => ({
   },
   setActiveSection(path) {
     set({ activeSection: path })
+  },
+  setJustCreatedPage(file) {
+    set({ justCreatedPage: file })
+  },
+
+  async startRecording() {
+    if (get().recording || activeRecording) return
+    const file = get().currentFile
+    const section = get().sectionPath()
+    const page = get().page
+    if (!file || !section || !page) {
+      get().setNotice('Erst eine Seite öffnen, bevor eine Aufnahme starten kann.')
+      return
+    }
+    let handle: RecordingHandle
+    try {
+      handle = await beginRecording()
+    } catch {
+      get().setNotice('Kein Zugriff aufs Mikrofon möglich.')
+      return
+    }
+    activeRecording = { handle, file, sectionPath: section }
+    window.notes.notifyRecording(true)
+    set({ recording: { file, sectionPath: section, pageTitle: page.title, startedAt: Date.now() } })
+  },
+
+  async stopRecording() {
+    const rec = get().recording
+    const current = activeRecording
+    if (!rec || !current) return
+    activeRecording = null
+    set({ recording: null })
+    window.notes.notifyRecording(false)
+
+    const { bytes, ext } = await current.handle.stop()
+    if (!bytes.length) return
+    const durationSec = Math.round((Date.now() - rec.startedAt) / 1000)
+
+    const asset = await window.notes.importAsset(current.sectionPath, bytes, ext).catch(() => null)
+    if (!asset) {
+      get().setNotice('Aufnahme konnte nicht gespeichert werden.')
+      return
+    }
+
+    const el: AudioElement = {
+      kind: 'audio',
+      id: ulid(),
+      x: 40,
+      y: 40,
+      z: 1,
+      asset,
+      duration: durationSec,
+      created: new Date().toISOString()
+    }
+
+    // Ist die Seite, auf der die Aufnahme startete, noch dieselbe, die gerade offen ist, geht
+    // es über den normalen Store-Weg (Undo, sofortige Anzeige). Sonst — inzwischen ist eine
+    // andere Seite offen — wird direkt auf der Datei ergänzt, ohne die offene Seite anzurühren.
+    const state = get()
+    if (state.currentFile === current.file && state.page) {
+      el.z = state.topZ()
+      el.y = bottomEdge(state.page.elements) + 28
+      state.addElements([el])
+      return
+    }
+
+    try {
+      const loaded = await window.notes.readPage(current.file)
+      el.z = loaded.page.elements.reduce((max, e) => Math.max(max, e.z), 0) + 1
+      el.y = bottomEdge(loaded.page.elements) + 28
+      loaded.page.elements.push(el)
+      await window.notes.writePage(current.file, loaded.page, loaded.mtimeMs)
+      get().setNotice(`Aufnahme zu „${loaded.page.title}“ hinzugefügt.`)
+    } catch {
+      get().setNotice('Aufnahme aufgenommen, liess sich aber nicht auf der Seite speichern.')
+    }
   }
 }))

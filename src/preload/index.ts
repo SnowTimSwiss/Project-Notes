@@ -19,8 +19,10 @@ const api: PlatformApi = {
     ipcRenderer.invoke(CH.assetImport, sectionPath, bytes, ext),
   openAsset: (sectionPath, asset) => ipcRenderer.invoke(CH.assetOpen, sectionPath, asset),
   readAsset: (sectionPath, asset) => ipcRenderer.invoke(CH.assetRead, sectionPath, asset),
+  notifyRecording: (active) => ipcRenderer.send(CH.recordingActive, active),
 
   renameEntry: (path, newName) => ipcRenderer.invoke(CH.entryRename, path, newName),
+  movePage: (file, targetSectionPath) => ipcRenderer.invoke(CH.pageMove, file, targetSectionPath),
   trashEntry: (path) => ipcRenderer.invoke(CH.entryTrash, path),
   setColor: (path, color) => ipcRenderer.invoke(CH.entrySetColor, path, color),
   setOrder: (containerPath, order) => ipcRenderer.invoke(CH.orderSet, containerPath, order),
