@@ -47,7 +47,9 @@ export function SearchBox(): React.ReactElement {
   return (
     <div className="rb-search" ref={boxRef}>
       <SearchIcon size={14} className="rb-search-icon" />
+      {/* Feste id, damit Strg+F von überall hierher springen kann. */}
       <input
+        id="notes-search-input"
         type="text"
         placeholder="Notizen durchsuchen …"
         value={query}

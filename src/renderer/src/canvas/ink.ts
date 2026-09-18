@@ -78,9 +78,32 @@ function outlineToPath(outline: number[][]): Path2D {
 }
 
 /**
- * Rendert in Bildschirmkoordinaten: Punkte werden durch die Viewport-Transformation geschoben und
- * die Strichbreite mit dem Zoom skaliert. So bleiben Striche beim Zoomen scharf, ohne dass wir
- * eine riesige Seiten-Canvas vorhalten müssten.
+ * Der Umriss eines Strichs in Bildschirmkoordinaten: Punkte durch die Viewport-Transformation
+ * geschoben, Breite mit dem Zoom skaliert. Getrennt von drawStroke(), weil ihn zwei Ziele
+ * brauchen — die Canvas beim Zeichnen und der SVG-Rasterer für den Assistenten.
+ */
+export function strokeOutline(
+  stroke: Stroke,
+  v: Viewport,
+  opts: { simulatePressure?: boolean; last?: boolean } = {}
+): number[][] {
+  const pts: number[][] = []
+  for (let i = 0; i < stroke.points.length; i += 3) {
+    const [sx, sy] = toScreen(v, stroke.points[i], stroke.points[i + 1])
+    pts.push([sx, sy, stroke.points[i + 2]])
+  }
+  if (!pts.length) return []
+
+  const simulate = opts.simulatePressure ?? !hasPressureVariance(pts)
+  return getStroke(
+    pts,
+    options(stroke.size * v.zoom, stroke.tool, simulate, opts.last ?? true)
+  ) as number[][]
+}
+
+/**
+ * Rendert in Bildschirmkoordinaten. So bleiben Striche beim Zoomen scharf, ohne dass wir eine
+ * riesige Seiten-Canvas vorhalten müssten.
  */
 export function drawStroke(
   ctx: CanvasRenderingContext2D,
@@ -88,18 +111,8 @@ export function drawStroke(
   v: Viewport,
   opts: { simulatePressure?: boolean; last?: boolean } = {}
 ): void {
-  const pts: number[][] = []
-  for (let i = 0; i < stroke.points.length; i += 3) {
-    const [sx, sy] = toScreen(v, stroke.points[i], stroke.points[i + 1])
-    pts.push([sx, sy, stroke.points[i + 2]])
-  }
-  if (!pts.length) return
-
-  const simulate = opts.simulatePressure ?? !hasPressureVariance(pts)
-  const outline = getStroke(
-    pts,
-    options(stroke.size * v.zoom, stroke.tool, simulate, opts.last ?? true)
-  )
+  const outline = strokeOutline(stroke, v, opts)
+  if (!outline.length) return
 
   ctx.save()
   if (stroke.tool === 'highlighter') {
@@ -107,7 +120,7 @@ export function drawStroke(
     ctx.globalAlpha = 0.38
   }
   ctx.fillStyle = stroke.color
-  ctx.fill(outlineToPath(outline as number[][]))
+  ctx.fill(outlineToPath(outline))
   ctx.restore()
 }
 

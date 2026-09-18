@@ -220,6 +220,16 @@ export const MicIcon = (p: IconProps = {}): React.ReactElement =>
     p
   )
 
+/** Funkeln — das übliche Zeichen für „hier hilft ein Modell mit". */
+export const SparkIcon = (p: IconProps = {}): React.ReactElement =>
+  svg(
+    <>
+      <path d="M6.5 2.5 7.6 5.4 10.5 6.5 7.6 7.6 6.5 10.5 5.4 7.6 2.5 6.5 5.4 5.4z" />
+      <path d="M11.5 9 12.2 10.8 14 11.5 12.2 12.2 11.5 14 10.8 12.2 9 11.5 10.8 10.8z" />
+    </>,
+    p
+  )
+
 export const ShapeGlyph = ({
   shape,
   size = 18

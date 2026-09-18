@@ -1,5 +1,7 @@
 import { readPage, readTree } from './vault.js'
 import { flattenSections } from '../shared/tree.js'
+import { stripHtml } from '../shared/digest.js'
+import { cachedTranscripts } from './ai/ink.js'
 
 export interface SearchHit {
   file: string
@@ -12,22 +14,8 @@ export interface SearchHit {
 
 const MAX_HITS = 40
 
-/** Kein DOM im Main-Prozess verfügbar — reicht für unsere kleine erlaubte Tag-Menge. */
-function stripHtml(html: string): string {
-  return html
-    .replace(/<(script|style)[^>]*>[\s\S]*?<\/\1>/gi, ' ')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;/gi, "'")
-    .replace(/\s+/g, ' ')
-    .trim()
-}
-
 function snippetAround(text: string, q: string): string {
+  text = text.replace(/\s+/g, ' ')
   const idx = text.toLowerCase().indexOf(q)
   if (idx < 0) return text.slice(0, 90)
   const start = Math.max(0, idx - 30)
@@ -65,7 +53,7 @@ export async function searchVault(query: string): Promise<SearchHit[]> {
         let bodyMatch = false
         try {
           const loaded = await readPage(ref.file)
-          bodyText = loaded.page.elements
+          const elementText = loaded.page.elements
             .map((e) =>
               e.kind === 'text'
                 ? stripHtml(e.html)
@@ -74,6 +62,10 @@ export async function searchVault(query: string): Promise<SearchHit[]> {
                   : ''
             )
             .join(' ')
+          // Handschrift zählt mit, soweit sie schon transkribiert ist — dieselbe Sidecar-Datei,
+          // die auch der Assistent füllt. Ohne Modellaufruf: die Suche soll schnell bleiben.
+          const inkText = [...(await cachedTranscripts(ref.file, loaded.page)).values()].join(' ')
+          bodyText = inkText ? `${elementText} ${inkText}` : elementText
           bodyMatch = bodyText.toLowerCase().includes(q)
         } catch {
           // Seite kaputt/unlesbar — einfach überspringen statt die ganze Suche abzubrechen.

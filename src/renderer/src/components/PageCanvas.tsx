@@ -15,7 +15,7 @@ import { pointInPolygon, strokeHitsPoint, toPage, type Viewport } from '../canva
 import { SelectionOverlay } from './SelectionOverlay.js'
 import { ContextMenu, type MenuState } from './ContextMenu.js'
 import { TrashIcon } from './icons.js'
-import { elementBox } from '../util/elements.js'
+import { elementBox } from '@shared/elements.js'
 import { startStrokeDrag } from '../util/groupDrag.js'
 
 type Gesture =
@@ -55,6 +55,9 @@ const PALM_GRACE_MS = 700
 const MARQUEE_THRESHOLD = 4
 /** Fangradius (Seitenpixel bei Zoom 1) für den direkten Klick auf einen Strich mit der Maus. */
 const STROKE_PICK_RADIUS = 10
+/** Kachelgröße des Seitenhintergrunds in Seitenpixeln — muss zu .bg-lines/.bg-grid/.bg-dots in
+ *  styles.css passen und zur Zeilenhöhe von .text-block-body, damit Text auf den Linien sitzt. */
+const BG_TILE = 28
 
 /** Liegt b vollständig innerhalb von a? Marquee wählt nur, was komplett umrandet ist — wie in Office. */
 function rectContains(a: Rect, b: Rect): boolean {
@@ -609,11 +612,20 @@ export function PageCanvas(): React.ReactElement {
   const pageTransform = `translate(${viewport.tx}px, ${viewport.ty}px) scale(${viewport.zoom})`
   // Großzügig über den sichtbaren Ausschnitt hinaus, damit beim Pannen (das erst im nächsten
   // Render nachzieht) keine Lücke am Rand aufblitzt.
-  const gridPad = 112
-  const gridLeft = scrollX - gridPad
-  const gridTop = scrollY - gridPad
-  const gridW = viewW + gridPad * 2
-  const gridH = viewH + gridPad * 2
+  // Der Zuschlag ist in Bildschirmpixeln gedacht (deshalb /zoom) — beim Rauszoomen deckt derselbe
+  // Seiten-Zuschlag sonst kaum noch sichtbare Fläche ab und am Rand blitzt eine Lücke auf.
+  const gridPad = 112 / viewport.zoom
+  // Der Backdrop wandert mit dem Ausschnitt mit, aber in SEITEN-Koordinaten: die Verschiebung
+  // gehört deshalb hinter scale() in denselben transform und nicht in left/top — left/top wären
+  // unskalierte Stage-Pixel, wodurch das Muster bei jedem Zoom ≠ 1 um gridLeft*(zoom-1) gegen
+  // den Seiteninhalt verrutscht.
+  // Auf ganze Kacheln gerundet, weil das CSS-Muster an der Ecke des Backdrops beginnt: ohne das
+  // Runden wandert seine Phase beim Pannen mit und die Linien driften unter dem Text weg.
+  const gridLeft = Math.floor((scrollX - gridPad) / BG_TILE) * BG_TILE
+  const gridTop = Math.floor((scrollY - gridPad) / BG_TILE) * BG_TILE
+  const gridW = Math.ceil((scrollX + viewW + gridPad - gridLeft) / BG_TILE) * BG_TILE
+  const gridH = Math.ceil((scrollY + viewH + gridPad - gridTop) / BG_TILE) * BG_TILE
+  const gridTransform = `${pageTransform} translate(${gridLeft}px, ${gridTop}px)`
 
   const totalW = Math.max(bounds.w, viewW)
   const totalH = Math.max(bounds.h, viewH)
@@ -678,11 +690,9 @@ export function PageCanvas(): React.ReactElement {
       <div
         className={`grid-backdrop bg-${page.background}`}
         style={{
-          left: gridLeft,
-          top: gridTop,
           width: gridW,
           height: gridH,
-          transform: pageTransform
+          transform: gridTransform
         }}
       />
       <div

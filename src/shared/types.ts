@@ -192,6 +192,116 @@ export interface SearchHit {
   snippet: string
 }
 
+/* ---------- KI-Assistent ---------- */
+
+/**
+ * Transkription eines Handschrift-Blocks. Liegt als Sidecar `<Seite>.ink.json` neben der Seite,
+ * damit sie über Nextcloud mitsynchronisiert (jedes Gerät transkribiert nur einmal) und die
+ * Seitendatei selbst frei von abgeleiteten Daten bleibt.
+ */
+export interface InkTranscript {
+  /** Kürzel aus groupInk() — nur zur Orientierung, entscheidend ist der Hash. */
+  handle: string
+  /** Über die beteiligten Striche gebildet; stimmt er nicht mehr, ist die Tinte verändert. */
+  hash: string
+  bbox: [number, number, number, number]
+  /** Lesbare Schrift oder eine Zeichnung? Bei 'drawing' steht in text eine kurze Beschreibung. */
+  kind: 'text' | 'drawing'
+  text: string
+  model: string
+  at: string
+}
+
+export interface InkCache {
+  v: number
+  blocks: InkTranscript[]
+}
+
+export const INK_SUFFIX = '.ink.json'
+
+
+/**
+ * Ein eingerichtetes Modell. Man legt sich mehrere an — „gemma4 hier", „Ollama Cloud",
+ * „Groq" — und schaltet im Chat zwischen ihnen um, statt in den Einstellungen Adresse und
+ * Modellnamen umzuschreiben, nur weil der Laptop gerade am Strom hängt oder nicht.
+ *
+ * `provider` bestimmt allein das Protokoll: Ollama lokal und Ollama Cloud sind beide 'ollama'
+ * und unterscheiden sich nur in baseUrl und Schlüssel.
+ */
+export interface AiProfile {
+  id: string
+  label: string
+  provider: 'ollama' | 'openai'
+  baseUrl: string
+  model: string
+  /** Leer = `model` liest auch Handschrift und Skizzen. */
+  visionModel?: string
+  /**
+   * Nur im Hauptprozess belegt. Was in den Renderer geht, hat hier immer `undefined` — wer einen
+   * Schlüssel hinterlegt hat, erkennt das an `hasKey`. So liegt der Schlüssel nie im Fenster.
+   */
+  apiKey?: string
+  hasKey?: boolean
+}
+
+/** Einstellungen des Assistenten; die Wahrheit liegt in settings.json im Hauptprozess. */
+export interface AiSettings {
+  profiles: AiProfile[]
+  /** id des Profils, mit dem gefragt wird. */
+  activeId: string
+}
+
+/**
+ * Was während eines Laufs vom Hauptprozess ins Panel gestreamt wird. `tool`/`toolDone` sind
+ * absichtlich sichtbar: man soll sehen, welche Seiten das Modell angefasst hat.
+ */
+export type AiEvent =
+  | { t: 'delta'; text: string }
+  | { t: 'tool'; id: string; name: string; label: string; detail: string }
+  | { t: 'toolDone'; id: string; ok: boolean; summary: string; detail: string }
+  /** Der Lauf hat etwas im Vault verändert — das Panel bietet daraufhin „zurücknehmen" an. */
+  | { t: 'changed'; count: number }
+  | { t: 'done' }
+  | { t: 'error'; message: string }
+
+/** Anfrage des Hauptprozesses an den Renderer (Rastern, Ändern der offenen Seite). */
+export interface AiInvokeRequest {
+  id: number
+  kind: string
+  payload: Record<string, unknown>
+}
+
+export interface AiInvokeResult {
+  id: number
+  ok: boolean
+  value?: unknown
+  error?: string
+}
+
+/**
+ * Was bei jeder Frage aus dem Panel mitgeht. Mehr als nur die offene Datei: ohne den sichtbaren
+ * Ausschnitt, die Auswahl und das seit der letzten Frage Geänderte müsste das Modell bei „was ist
+ * das hier?" und „und jetzt?" erst raten, dass es nachsehen soll — und wüsste dann immer noch
+ * nicht, worauf.
+ */
+export interface AskContext {
+  file?: string
+  title?: string
+  /** Sichtbarer Bereich in Seitenkoordinaten, direkt als view_page-region verwendbar. */
+  view?: [number, number, number, number]
+  zoom?: number
+  tool?: string
+  /** Kürzel dessen, was im sichtbaren Bereich liegt, und wie viel ausserhalb davon liegt. */
+  visibleHandles?: string[]
+  hidden?: number
+  /** Ausgewählte Elemente als Kürzel (t1, ink2 …). */
+  selection?: string[]
+  selectedStrokes?: number
+  editing?: string | null
+  /** Was sich seit der vorigen Frage auf dieser Seite getan hat. */
+  changes?: { added: string[]; changed: string[]; removed: string[] }
+}
+
 export interface PlatformApi {
   getVaultPath(): Promise<string | null>
   chooseVault(): Promise<string | null>
@@ -231,6 +341,32 @@ export interface PlatformApi {
    * Fensterinhalt neu aufgebaut werden muss. Canvas-Inhalte sind dann verloren.
    */
   onDisplayRestore(cb: () => void): () => void
+
+  /* ---------- KI ---------- */
+
+  aiAsk(prompt: string, context: AskContext): Promise<void>
+  aiCancel(): void
+  /** Verwirft den Gesprächsverlauf im Hauptprozess — und damit auch das Rücknahme-Protokoll. */
+  aiReset(): void
+  /** Nimmt alles zurück, was die letzte Antwort im Vault verändert hat. Liefert Stichworte dazu. */
+  aiUndo(): Promise<string[]>
+  onAiEvent(cb: (event: AiEvent) => void): () => void
+  /**
+   * Meldet den Handler an, mit dem der Hauptprozess Dinge im Renderer erledigen lässt — rastern
+   * und Änderungen an der offenen Seite. Gibt eine Abmeldefunktion zurück.
+   */
+  onAiInvoke(handler: (kind: string, payload: Record<string, unknown>) => Promise<unknown>): () => void
+  /** Ohne Schlüssel — siehe AiProfile.apiKey. */
+  aiGetSettings(): Promise<AiSettings>
+  /**
+   * Schreibt die Profile zurück. Ein Profil, dessen `apiKey` `undefined` ist, behält den
+   * gespeicherten Schlüssel; '' löscht ihn.
+   */
+  aiSetSettings(next: AiSettings): Promise<void>
+  /** Schaltet das aktive Modell um — der kurze Weg aus dem Chat heraus. */
+  aiSetActive(id: string): Promise<void>
+  /** Modellnamen, die der Dienst anbietet; ohne id für das aktive Profil. */
+  aiListModels(profileId?: string): Promise<string[]>
 }
 
 export function newPage(title: string): Page {

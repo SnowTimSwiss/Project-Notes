@@ -32,6 +32,23 @@ export function watchSelection(): () => void {
   return () => document.removeEventListener('selectionchange', onChange)
 }
 
+/**
+ * Merkt die Auswahl sofort statt über das (in Chromium verzögerte) selectionchange. Nötig überall
+ * dort, wo im selben Augenblick der Fokus weggeht — etwa beim „@", das die Verknüpfungssuche
+ * öffnet.
+ */
+export function saveSelectionNow(): void {
+  const sel = window.getSelection()
+  if (!sel?.rangeCount) return
+  const range = sel.getRangeAt(0)
+  if (bodyOf(range.startContainer)) saved = range.cloneRange()
+}
+
+/** Setzt den Cursor zurück in den zuletzt bearbeiteten Textblock. */
+export function restoreTextFocus(): void {
+  focusSaved()
+}
+
 /** Gibt es überhaupt einen Textblock, auf den sich ein Befehl beziehen kann? */
 export function hasTextTarget(): boolean {
   return saved !== null && document.contains(saved.startContainer)
@@ -104,9 +121,30 @@ export function applyFontSize(px: number): void {
  */
 export function insertHtmlAtCaret(html: string, consumeTrigger = false): boolean {
   if (!focusSaved()) return false
-  if (consumeTrigger) document.execCommand('delete')
+  if (consumeTrigger) removeTriggerAt()
   document.execCommand('insertHTML', false, `${html}&nbsp;`)
   return true
+}
+
+/**
+ * Löscht das „@" unmittelbar vor der Schreibmarke — und nur dieses. Vorher stand hier ein blindes
+ * execCommand('delete'): steht an der Stelle etwas anderes, frisst das ein fremdes Zeichen, statt
+ * den Auslöser zu entfernen.
+ */
+function removeTriggerAt(): void {
+  const sel = window.getSelection()
+  if (!sel?.rangeCount) return
+  const range = sel.getRangeAt(0)
+  const node = range.startContainer
+  if (!range.collapsed || node.nodeType !== Node.TEXT_NODE || range.startOffset === 0) return
+  if (node.textContent?.[range.startOffset - 1] !== '@') return
+
+  const back = document.createRange()
+  back.setStart(node, range.startOffset - 1)
+  back.setEnd(node, range.startOffset)
+  sel.removeAllRanges()
+  sel.addRange(back)
+  document.execCommand('delete')
 }
 
 /** Bereich, auf den sich ein Befehl gerade beziehen würde — lebende Auswahl vor gemerkter. */

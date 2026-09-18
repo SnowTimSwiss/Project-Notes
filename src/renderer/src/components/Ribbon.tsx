@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useStore, type RibbonTab, type Tool } from '../store.js'
+import { useAi } from '../aiStore.js'
 import { containsPdf, filesToElements } from '../util/insert.js'
 import { newTable } from './TableBlock.js'
 import { ShapePreview } from './ShapeBlock.js'
@@ -26,6 +27,7 @@ import {
   PenIcon,
   LinkIcon,
   RedoIcon,
+  SparkIcon,
   TableIcon,
   UndoIcon
 } from './icons.js'
@@ -233,6 +235,8 @@ export function Ribbon(): React.ReactElement {
   const recording = useStore((s) => s.recording)
   const startRecording = useStore((s) => s.startRecording)
   const stopRecording = useStore((s) => s.stopRecording)
+  const aiOpen = useAi((s) => s.open)
+  const setAiOpen = useAi((s) => s.setOpen)
   const page = useStore((s) => s.page)
   const setBackground = useStore((s) => s.setBackground)
   const viewport = useStore((s) => s.viewport)
@@ -602,6 +606,17 @@ export function Ribbon(): React.ReactElement {
                   />
                 ))}
               </span>
+            </Group>
+
+            <Group label="Assistent">
+              <button
+                className={`rb-btn rb-btn-wide${aiOpen ? ' is-active' : ''}`}
+                onClick={() => setAiOpen(!aiOpen)}
+                title="Fragen zu den Notizen stellen — der Assistent sucht, liest Seiten und sieht sich Handschrift und Skizzen an"
+              >
+                <SparkIcon size={18} />
+                <span>{aiOpen ? 'Assistent zu' : 'Assistent'}</span>
+              </button>
             </Group>
           </>
         )}

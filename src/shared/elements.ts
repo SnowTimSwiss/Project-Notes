@@ -1,4 +1,4 @@
-import type { PageElement } from '@shared/types.js'
+import type { PageElement } from './types.js'
 
 /** Anlagen haben keine eigene Größe — sie sind ein Etikett, kein Bild. */
 export const FILE_BOX = { w: 250, h: 52 }
