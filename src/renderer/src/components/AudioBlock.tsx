@@ -1,7 +1,8 @@
+import { useRef } from 'react'
 import type { AudioElement } from '@shared/types.js'
 import { useStore } from '../store.js'
 import { assetUrl } from '../util/insert.js'
-import { AUDIO_BOX } from '../util/elements.js'
+import { AUDIO_BOX } from '@shared/elements.js'
 import { startGroupDrag } from '../util/groupDrag.js'
 import { MicIcon } from './icons.js'
 
@@ -35,6 +36,23 @@ function formatDuration(seconds: number): string {
 export function AudioBlock({ el, sectionPath, selected, zoom }: Props): React.ReactElement {
   const selection = useStore((s) => s.selection)
   const setSelection = useStore((s) => s.setSelection)
+  const player = useRef<HTMLAudioElement>(null)
+
+  // MediaRecorder schreibt WebM ohne Dauer im Header (die steht erst fest, wenn die Aufnahme
+  // vorbei ist — geschrieben wird aber von vorne). Chromium meldet deshalb duration = Infinity:
+  // die Zeitanzeige bleibt leer und die Fortschrittsleiste lässt sich nicht ziehen. Einmal ans
+  // (unbekannte) Ende springen zwingt den Decoder, die Datei bis zum letzten Cluster zu lesen
+  // und die echte Dauer zu bestimmen; danach zurück auf Anfang.
+  const fixDuration = (): void => {
+    const audio = player.current
+    if (!audio || Number.isFinite(audio.duration)) return
+    const onSeeked = (): void => {
+      audio.removeEventListener('seeked', onSeeked)
+      audio.currentTime = 0
+    }
+    audio.addEventListener('seeked', onSeeked)
+    audio.currentTime = 1e101
+  }
 
   const drag = (e: React.PointerEvent): void => {
     // Der Player selbst (Play-Knopf, Fortschrittsleiste) braucht seine eigenen Klicks.
@@ -58,7 +76,15 @@ export function AudioBlock({ el, sectionPath, selected, zoom }: Props): React.Re
           Aufnahme · {formatDuration(el.duration)} · {formatDate(el.created)}
         </span>
       </div>
-      <audio controls preload="none" src={assetUrl(sectionPath, el.asset)} />
+      {/* preload="metadata" statt "none": sonst läuft die Dauer-Korrektur erst, wenn jemand auf
+          Play drückt — und bis dahin zeigt der Player eine kaputte Leiste. */}
+      <audio
+        ref={player}
+        controls
+        preload="metadata"
+        src={assetUrl(sectionPath, el.asset)}
+        onLoadedMetadata={fixDuration}
+      />
     </div>
   )
 }

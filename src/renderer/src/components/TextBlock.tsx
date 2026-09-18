@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { TextElement } from '@shared/types.js'
 import { useStore } from '../store.js'
 import { sanitizeHtml } from '../util/sanitize.js'
+import { saveSelectionNow } from '../util/richtext.js'
 import { startGroupDrag } from '../util/groupDrag.js'
 import { followNoteLink } from '../util/notelink.js'
 
@@ -50,7 +51,13 @@ export function TextBlock({ el, selected, editing, zoom }: Props): React.ReactEl
   const onInput = (e: React.FormEvent<HTMLDivElement>): void => {
     if (pending && body.current?.textContent) setPending(false)
     // „@“ ist der Einstieg in eine Verknüpfung — wie eine Erwähnung in einem Chat.
-    if ((e.nativeEvent as InputEvent).data === '@') setLinkPicker({ fromAt: true })
+    if ((e.nativeEvent as InputEvent).data === '@') {
+      // Die Schreibmarke jetzt merken, nicht später: selectionchange feuert in Chromium erst am
+      // Ende der Aufgabe — bis dahin hat der Picker den Fokus, und gemerkt wäre die Stelle VOR
+      // dem @. Genau daher blieb das @ stehen (und ein Zeichen davor verschwand).
+      saveSelectionNow()
+      setLinkPicker({ fromAt: true })
+    }
     if (syncTimer.current) clearTimeout(syncTimer.current)
     syncTimer.current = setTimeout(() => {
       const node = body.current
@@ -72,6 +79,15 @@ export function TextBlock({ el, selected, editing, zoom }: Props): React.ReactEl
     }
     if (html === snapshot.current) return
     commit([{ t: 'updEl', id: el.id, before: { html: snapshot.current }, after: { html } }])
+  }
+
+  // Tab rückt ein statt den Fokus weiterzureichen — im Text erwartet man das so, und ohne
+  // eigenen Griff springt der Fokus aus dem Block heraus.
+  const onKeyDown = (e: React.KeyboardEvent): void => {
+    if (e.key !== 'Tab') return
+    e.preventDefault()
+    e.stopPropagation()
+    document.execCommand(e.shiftKey ? 'outdent' : 'indent')
   }
 
   const onPaste = (e: React.ClipboardEvent): void => {
@@ -134,6 +150,7 @@ export function TextBlock({ el, selected, editing, zoom }: Props): React.ReactEl
         onFocus={onFocus}
         onBlur={onBlur}
         onInput={onInput}
+        onKeyDown={onKeyDown}
         onClick={onClick}
         onPaste={onPaste}
       />

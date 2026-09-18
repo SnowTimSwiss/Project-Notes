@@ -1,7 +1,7 @@
 import { relative, sep } from 'node:path'
 import { watch, type FSWatcher } from 'chokidar'
 import type { BrowserWindow } from 'electron'
-import { PAGE_SUFFIX, type VaultChange } from '../shared/types.js'
+import { INK_SUFFIX, PAGE_SUFFIX, type VaultChange } from '../shared/types.js'
 import { CH } from '../shared/ipc.js'
 
 let watcher: FSWatcher | null = null
@@ -38,7 +38,12 @@ export async function startWatching(root: string, win: BrowserWindow): Promise<v
 
   watcher = watch(root, {
     ignoreInitial: true,
-    ignored: (path) => /(^|[\\/])\.|\.tmp-\d+/.test(relative(root, path)),
+    // Der Transkriptions-Cache (<Seite>.ink.json) wird von der App selbst geschrieben und ist
+    // kein Inhalt — sonst löste jede Handschrift-Erkennung einen Baum-Refresh aus.
+    ignored: (path) => {
+      const relPath = relative(root, path)
+      return /(^|[\\/])\.|\.tmp-\d+/.test(relPath) || relPath.endsWith(INK_SUFFIX)
+    },
     awaitWriteFinish: { stabilityThreshold: 400, pollInterval: 100 }
   })
 

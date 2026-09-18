@@ -2,68 +2,18 @@ import { create } from 'zustand'
 import { ulid } from 'ulid'
 import { translateBbox, translatePoints } from './canvas/ink.js'
 import { filesToElements, type PdfImportMode } from './util/insert.js'
-import { bottomEdge } from './util/elements.js'
+import { bottomEdge } from '@shared/elements.js'
 import { beginRecording, type RecordingHandle } from './util/recording.js'
 import type { AudioElement, Page, PageElement, ShapeKind, Stroke, TextElement, VaultTree } from '@shared/types.js'
 import type { Viewport } from './canvas/ink.js'
+import { applyOps, invert, type Op } from '@shared/ops.js'
+
+export type { Op }
 
 export type Tool = 'select' | 'pen' | 'highlighter' | 'eraser' | 'lasso' | 'shape'
 
 /** Menüband-Register wie in Office. 'file' ist kein Register, sondern die Backstage-Ansicht. */
 export type RibbonTab = 'start' | 'draw' | 'insert' | 'view'
-
-export type Op =
-  | { t: 'addStroke'; stroke: Stroke }
-  | { t: 'delStroke'; stroke: Stroke }
-  | { t: 'updStroke'; id: string; before: Partial<Stroke>; after: Partial<Stroke> }
-  | { t: 'addEl'; el: PageElement }
-  | { t: 'delEl'; el: PageElement }
-  | { t: 'updEl'; id: string; before: Partial<PageElement>; after: Partial<PageElement> }
-
-function invert(op: Op): Op {
-  switch (op.t) {
-    case 'addStroke':
-      return { t: 'delStroke', stroke: op.stroke }
-    case 'delStroke':
-      return { t: 'addStroke', stroke: op.stroke }
-    case 'updStroke':
-      return { t: 'updStroke', id: op.id, before: op.after, after: op.before }
-    case 'addEl':
-      return { t: 'delEl', el: op.el }
-    case 'delEl':
-      return { t: 'addEl', el: op.el }
-    case 'updEl':
-      return { t: 'updEl', id: op.id, before: op.after, after: op.before }
-  }
-}
-
-function applyOps(page: Page, ops: Op[]): Page {
-  let elements = page.elements
-  let strokes = page.strokes
-  for (const op of ops) {
-    switch (op.t) {
-      case 'addStroke':
-        strokes = [...strokes, op.stroke]
-        break
-      case 'delStroke':
-        strokes = strokes.filter((s) => s.id !== op.stroke.id)
-        break
-      case 'updStroke':
-        strokes = strokes.map((s) => (s.id === op.id ? { ...s, ...op.after } : s))
-        break
-      case 'addEl':
-        elements = [...elements, op.el]
-        break
-      case 'delEl':
-        elements = elements.filter((e) => e.id !== op.el.id)
-        break
-      case 'updEl':
-        elements = elements.map((e) => (e.id === op.id ? ({ ...e, ...op.after } as PageElement) : e))
-        break
-    }
-  }
-  return { ...page, elements, strokes }
-}
 
 interface State {
   vaultPath: string | null
@@ -75,6 +25,8 @@ interface State {
   dirty: boolean
   rev: number
   notice: string | null
+  /** Kennung der aktuellen Meldung, falls sie sich dauerhaft abschalten lässt. */
+  noticeKey: string | null
 
   /** Welches Notizbuch/welcher Abschnitt gerade in der Navigation aufgeklappt ist —
    *  unabhängig davon, ob überhaupt eine Seite offen ist. */
@@ -165,7 +117,10 @@ interface State {
   setSelectedStrokes(ids: string[]): void
   setEditing(id: string | null): void
   setViewport(next: Viewport): void
-  setNotice(text: string | null): void
+  /** `key` macht die Meldung abschaltbar („nicht mehr anzeigen"). */
+  setNotice(text: string | null, key?: string): void
+  /** Blendet diese Art Meldung künftig aus; gemerkt im Browserspeicher dieses Rechners. */
+  muteNotice(key: string): void
   setBackground(background: Page['background']): void
   setActiveNotebook(path: string | null): void
   setActiveSection(path: string | null): void
@@ -183,6 +138,18 @@ let saveTimer: ReturnType<typeof setTimeout> | null = null
  *  Vorhandensein und ihre Startzeit müssen die UI erreichen, das Handle selbst nicht. */
 let activeRecording: { handle: RecordingHandle; file: string; sectionPath: string } | null = null
 
+const MUTED_NOTICES = 'ui-muted-notices'
+
+/** Welche Meldungsarten der Benutzer dauerhaft weggeklickt hat. */
+function mutedNotices(): string[] {
+  try {
+    const raw = localStorage.getItem(MUTED_NOTICES)
+    return raw ? (JSON.parse(raw) as string[]) : []
+  } catch {
+    return []
+  }
+}
+
 /** Zählt jeden openPage()-Aufruf durch, damit eine spät zurückkommende (z. B. über einen
  *  langsamen Netzwerk-Mount) Antwort auf einen älteren Klick nicht die Navigation eines
  *  inzwischen ausgelösten neueren Klicks überschreibt. */
@@ -199,6 +166,7 @@ export const useStore = create<State>((set, get) => ({
   dirty: false,
   rev: 0,
   notice: null,
+  noticeKey: null,
 
   activeNotebook: null,
   activeSection: null,
@@ -546,8 +514,21 @@ export const useStore = create<State>((set, get) => ({
     // Ursprung (0,0) hinaus zu scrollen würde nur leere Fläche zeigen, die es nie geben kann.
     set({ viewport: { ...next, tx: Math.min(next.tx, 0), ty: Math.min(next.ty, 0) } })
   },
-  setNotice(text) {
-    set({ notice: text })
+  setNotice(text, key) {
+    // Abgeschaltete Meldungen gar nicht erst zeigen — der Hinweis auf Strg+Z ist beim ersten Mal
+    // nützlich und beim zwanzigsten nur noch im Weg.
+    if (text && key && mutedNotices().includes(key)) return
+    set({ notice: text, noticeKey: text ? (key ?? null) : null })
+  },
+
+  muteNotice(key) {
+    const next = [...new Set([...mutedNotices(), key])]
+    try {
+      localStorage.setItem(MUTED_NOTICES, JSON.stringify(next))
+    } catch {
+      // Privater Modus o. ä. — dann bleibt die Meldung eben sichtbar.
+    }
+    set({ notice: null, noticeKey: null })
   },
   setBackground(background) {
     const page = get().page
@@ -578,8 +559,19 @@ export const useStore = create<State>((set, get) => ({
     let handle: RecordingHandle
     try {
       handle = await beginRecording()
-    } catch {
-      get().setNotice('Kein Zugriff aufs Mikrofon möglich.')
+    } catch (err) {
+      // Der Grund gehört in die Meldung: eine abgelehnte Freigabe, ein fehlendes Mikrofon und
+      // ein von PulseAudio belegtes Gerät sehen sonst identisch aus und man sucht am falschen Ende.
+      const name = err instanceof Error ? err.name : ''
+      get().setNotice(
+        name === 'NotAllowedError'
+          ? 'Mikrofon-Freigabe verweigert.'
+          : name === 'NotFoundError'
+            ? 'Kein Mikrofon gefunden.'
+            : name === 'NotReadableError'
+              ? 'Mikrofon ist belegt — eine andere App greift darauf zu.'
+              : `Mikrofon liess sich nicht starten (${err instanceof Error ? err.message : String(err)}).`
+      )
       return
     }
     activeRecording = { handle, file, sectionPath: section }
@@ -595,8 +587,18 @@ export const useStore = create<State>((set, get) => ({
     set({ recording: null })
     window.notes.notifyRecording(false)
 
-    const { bytes, ext } = await current.handle.stop()
-    if (!bytes.length) return
+    let bytes: Uint8Array
+    let ext: string
+    try {
+      ;({ bytes, ext } = await current.handle.stop())
+    } catch {
+      get().setNotice('Aufnahme liess sich nicht beenden — der Ton ist verloren.')
+      return
+    }
+    if (!bytes.length) {
+      get().setNotice('Die Aufnahme ist leer geblieben — vom Mikrofon kam kein Ton.')
+      return
+    }
     const durationSec = Math.round((Date.now() - rec.startedAt) / 1000)
 
     const asset = await window.notes.importAsset(current.sectionPath, bytes, ext).catch(() => null)

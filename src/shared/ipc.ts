@@ -18,5 +18,19 @@ export const CH = {
   searchQuery: 'search:query',
   vaultChanged: 'vault:changed',
   displayRestore: 'display:restore',
-  recordingActive: 'recording:active'
+  recordingActive: 'recording:active',
+
+  /* KI-Assistent. `aiInvoke`/`aiInvokeResult` laufen andersherum als alles andere hier: der
+     Hauptprozess fragt den Renderer, weil nur der rastern und die offene Seite ändern kann. */
+  aiAsk: 'ai:ask',
+  aiCancel: 'ai:cancel',
+  aiReset: 'ai:reset',
+  aiUndo: 'ai:undo',
+  aiEvent: 'ai:event',
+  aiInvoke: 'ai:invoke',
+  aiInvokeResult: 'ai:invokeResult',
+  aiSettingsGet: 'ai:settings:get',
+  aiSettingsSet: 'ai:settings:set',
+  aiActiveSet: 'ai:settings:active',
+  aiModels: 'ai:models'
 } as const
