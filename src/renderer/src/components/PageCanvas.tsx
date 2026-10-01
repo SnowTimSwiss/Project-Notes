@@ -585,8 +585,13 @@ export function PageCanvas(): React.ReactElement {
     })
   }
 
+  // Beim Schreiben ersetzt ein kleiner schwarzer Punkt den Mauszeiger.
+  const dotCursor =
+    "url(\"data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'><circle cx='4' cy='4' r='3' fill='black'/></svg>\") 4 4, crosshair"
   const cursor =
-    tool === 'pen' || tool === 'highlighter' || tool === 'lasso' || tool === 'shape'
+    tool === 'pen' || tool === 'highlighter'
+      ? dotCursor
+      : tool === 'lasso' || tool === 'shape'
       ? 'crosshair'
       : tool === 'eraser'
         ? 'cell'
