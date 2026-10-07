@@ -4,7 +4,7 @@ import type { BrowserWindow } from 'electron'
 import { INK_SUFFIX, PAGE_SUFFIX, type VaultChange } from '../shared/types.js'
 import { CH } from '../shared/ipc.js'
 
-let watcher: FSWatcher | null = null
+let watchers: FSWatcher[] = []
 
 /** Eigene Schreibvorgänge kurz ausblenden, damit Autosave keinen Reload auslöst. */
 const selfWrites = new Map<string, number>()
@@ -24,8 +24,15 @@ function isSelfWrite(absPath: string): boolean {
   return true
 }
 
-export async function startWatching(root: string, win: BrowserWindow): Promise<void> {
-  await watcher?.close()
+/**
+ * Ein Beobachter je Speicherort. Die Ereignisse tragen den Vault-Pfad (mit Kennung), damit der
+ * Renderer sie ohne Umrechnen zuordnen kann.
+ */
+export async function startWatching(
+  targets: { id: string; root: string }[],
+  win: BrowserWindow
+): Promise<void> {
+  await stopWatching()
 
   let treeTimer: NodeJS.Timeout | null = null
   const send = (change: VaultChange): void => {
@@ -36,29 +43,37 @@ export async function startWatching(root: string, win: BrowserWindow): Promise<v
     treeTimer = setTimeout(() => send({ kind: 'tree' }), 250)
   }
 
-  watcher = watch(root, {
-    ignoreInitial: true,
-    // Der Transkriptions-Cache (<Seite>.ink.json) wird von der App selbst geschrieben und ist
-    // kein Inhalt — sonst löste jede Handschrift-Erkennung einen Baum-Refresh aus.
-    ignored: (path) => {
-      const relPath = relative(root, path)
-      return /(^|[\\/])\.|\.tmp-\d+/.test(relPath) || relPath.endsWith(INK_SUFFIX)
-    },
-    awaitWriteFinish: { stabilityThreshold: 400, pollInterval: 100 }
-  })
+  for (const { id, root } of targets) {
+    const toVaultPath = (absPath: string): string =>
+      [id, ...relative(root, absPath).split(sep)].join('/')
 
-  watcher
-    .on('add', scheduleTree)
-    .on('unlink', scheduleTree)
-    .on('addDir', scheduleTree)
-    .on('unlinkDir', scheduleTree)
-    .on('change', (path) => {
-      if (!path.endsWith(PAGE_SUFFIX) || isSelfWrite(path)) return
-      send({ kind: 'page', file: relative(root, path).split(sep).join('/') })
+    const instance = watch(root, {
+      ignoreInitial: true,
+      // Der Transkriptions-Cache (<Seite>.ink.json) wird von der App selbst geschrieben und ist
+      // kein Inhalt — sonst löste jede Handschrift-Erkennung einen Baum-Refresh aus.
+      ignored: (path) => {
+        const relPath = relative(root, path)
+        return /(^|[\\/])\.|\.tmp-\d+/.test(relPath) || relPath.endsWith(INK_SUFFIX)
+      },
+      awaitWriteFinish: { stabilityThreshold: 400, pollInterval: 100 }
     })
+
+    instance
+      .on('add', scheduleTree)
+      .on('unlink', scheduleTree)
+      .on('addDir', scheduleTree)
+      .on('unlinkDir', scheduleTree)
+      // Ein Speicherort, der während der Beobachtung verschwindet, soll den Baum nicht stören.
+      .on('error', scheduleTree)
+      .on('change', (path) => {
+        if (!path.endsWith(PAGE_SUFFIX) || isSelfWrite(path)) return
+        send({ kind: 'page', file: toVaultPath(path) })
+      })
+    watchers.push(instance)
+  }
 }
 
 export async function stopWatching(): Promise<void> {
-  await watcher?.close()
-  watcher = null
+  const closing = watchers.splice(0)
+  await Promise.all(closing.map((w) => w.close()))
 }

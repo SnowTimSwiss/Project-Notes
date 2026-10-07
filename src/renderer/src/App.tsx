@@ -36,7 +36,7 @@ function usePersistedFlag(key: string): [boolean, (v: boolean) => void] {
 export default function App(): React.ReactElement {
   const init = useStore((s) => s.init)
   const page = useStore((s) => s.page)
-  const vaultPath = useStore((s) => s.vaultPath)
+  const spaces = useStore((s) => s.spaces)
   const notice = useStore((s) => s.notice)
   const noticeKey = useStore((s) => s.noticeKey)
   const muteNotice = useStore((s) => s.muteNotice)
@@ -289,9 +289,9 @@ export default function App(): React.ReactElement {
             <div className="welcome">
               <h1>Project Notes</h1>
               <p>
-                {vaultPath
+                {spaces.length
                   ? 'Links ein Notizbuch und einen Abschnitt anlegen, dann eine Seite öffnen.'
-                  : 'Zuerst einen Notiz-Ordner wählen — am besten in der Nextcloud, dann synchronisiert sich alles von selbst.'}
+                  : 'Zuerst einen Speicherort wählen — am besten einen Ordner in der Nextcloud, dann synchronisiert sich alles von selbst.'}
               </p>
               <ul className="welcome-hints">
                 <li>Irgendwo auf die Seite klicken und lostippen.</li>

@@ -260,7 +260,7 @@ const listPages: Tool = {
         ({ section }) => !filter || section.path === filter || section.path.startsWith(`${filter}/`)
       )
       if (filter && !sections.length) continue
-      if (!filter) lines.push(`# ${nb.name}  (${nb.path})`)
+      if (!filter) lines.push(`# ${nb.name}  (Speicherort „${nb.spaceName}“, ${nb.path})`)
 
       for (const { section, trail } of sections) {
         lines.push(`## ${trail}  (${section.path})  — ${section.pages.length} Seiten`)
@@ -943,23 +943,51 @@ const editOffice: Tool = {
 
 /* ---------- Ordnen ---------- */
 
+/**
+ * Der Speicherort für ein neues Notizbuch: der genannte, sonst der erste erreichbare. Ein Name
+ * oder eine Kennung, die es nicht gibt, ist ein Fehler — lieber nachfragen als still woanders
+ * anlegen.
+ */
+async function pickSpace(wanted: string | undefined): Promise<{ id: string; name: string }> {
+  const spaces = (await vault.readTree()).spaces.filter((s) => s.available)
+  if (!spaces.length) throw new Error('Kein Speicherort ist gerade erreichbar.')
+  if (!wanted) return spaces[0]
+  const match = spaces.find(
+    (s) => s.id === wanted || s.name.toLowerCase() === wanted.toLowerCase()
+  )
+  if (!match) {
+    throw new Error(
+      `Speicherort „${wanted}" kenne ich nicht. Erreichbar sind: ${spaces.map((s) => s.name).join(', ')}.`
+    )
+  }
+  return match
+}
+
 const createNotebook: Tool = {
   spec: {
     name: 'create_notebook',
     description:
       'Legt ein neues Notizbuch an. Seiten passen nicht direkt hinein — dafür braucht es darin ' +
-      'mindestens einen Abschnitt (create_section).',
+      'mindestens einen Abschnitt (create_section). Ist mehr als ein Speicherort eingerichtet, ' +
+      'den gewünschten mit `space` nennen.',
     parameters: {
       type: 'object',
-      properties: { name: { type: 'string', description: 'Name des Notizbuchs.' } },
+      properties: {
+        name: { type: 'string', description: 'Name des Notizbuchs.' },
+        space: {
+          type: 'string',
+          description: 'Name des Speicherorts, z. B. „Nextcloud“. Ohne Angabe der erste erreichbare.'
+        }
+      },
       required: ['name']
     }
   },
   describe: (args) => `legt Notizbuch „${optStr(args, 'name') ?? ''}" an`,
   async run(args) {
-    const path = await vault.createNotebook(str(args, 'name'))
+    const space = await pickSpace(optStr(args, 'space'))
+    const path = await vault.createNotebook(str(args, 'name'), space.id)
     record({ kind: 'created', path, label: `Notizbuch „${str(args, 'name')}"` })
-    return { text: `Notizbuch angelegt: ${path}` }
+    return { text: `Notizbuch angelegt: ${path} (Speicherort „${space.name}“)` }
   }
 }
 

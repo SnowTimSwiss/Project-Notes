@@ -38,6 +38,13 @@ Seiten **müssen** in einem Abschnitt liegen; eine Datei direkt im Notizbuch-Ord
 Fenster nicht auf. Geschrieben wird atomar, und wenn dieselbe Seite auf zwei Geräten verändert
 wurde, legt das Programm eine Konfliktkopie an, statt etwas zu überschreiben.
 
+Ein **Speicherort** ist ein solcher `Vault/`-Ordner. Man kann mehrere hinterlegen, z. B. einen in
+der Nextcloud und einen auf dem Firmenserver (*Datei → Speicherorte*). Die Notizbücher aller
+Speicherorte stehen zusammen in der Liste, jeweils unter dem Namen ihres Speicherorts. Seiten
+lassen sich über Speicherorte hinweg verschieben. Ein Ordner, der gerade nicht erreichbar ist,
+wird als *nicht erreichbar* angezeigt und nie still neu angelegt. Einen Speicherort entfernen
+heisst nur, ihn aus der Liste nehmen — die Dateien bleiben liegen.
+
 ## Entwicklung
 
 Voraussetzung: Node 20 oder neuer.

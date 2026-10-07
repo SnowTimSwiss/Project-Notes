@@ -12,38 +12,100 @@ import {
   type Page,
   type SaveResult,
   type SectionNode,
+  type SpaceInfo,
   type VaultTree
 } from '../shared/types.js'
 
 const TRASH_DIR = '.trash'
 
-let root: string | null = null
+/* ---------- Speicherorte ----------
+ *
+ * Ein Vault ist kein einzelner Ordner mehr, sondern eine Liste von Speicherorten (Nextcloud,
+ * Firmenserver, lokal …). Jeder Vault-Pfad beginnt mit der Kennung des Speicherorts:
+ *
+ *   01J8…/Mathe/Analysis/Ableitungen.page.json
+ *
+ * Die Kennung ist eine ULID aus den Einstellungen und existiert nur im Vault-Pfad, nicht auf der
+ * Platte. Auf der Platte liegt weiter genau dieselbe Struktur wie früher — Notizbuch, Abschnitt,
+ * Seite — innerhalb des Ordners des Speicherorts. Dadurch bleibt jede Seite auch ohne Programm
+ * lesbar, und ein bestehender Ordner wird ein einzelner Speicherort, ohne dass sich etwas ändert.
+ */
 
-export function getRoot(): string | null {
-  return root
+export interface SpaceEntry {
+  id: string
+  name: string
+  path: string
 }
 
-export function setRoot(path: string): void {
-  root = resolve(path)
+interface Space extends SpaceEntry {
+  available: boolean
 }
 
-function requireRoot(): string {
-  if (!root) throw new Error('Kein Vault geöffnet')
-  return root
+/** In der Reihenfolge der Einstellungen — so erscheinen die Notizbücher gruppiert. */
+let spaces: Space[] = []
+
+async function isDir(path: string): Promise<boolean> {
+  try {
+    return (await fs.stat(path)).isDirectory()
+  } catch {
+    return false
+  }
 }
 
-/** Wandelt einen vault-relativen Pfad in einen absoluten um und verhindert Ausbrüche. */
+/** Setzt die bekannten Speicherorte. Nicht erreichbare bleiben in der Liste, werden aber übergangen. */
+export async function configureSpaces(entries: SpaceEntry[]): Promise<void> {
+  spaces = await Promise.all(
+    entries.map(async (entry) => {
+      const path = resolve(entry.path)
+      return { ...entry, path, available: await isDir(path) }
+    })
+  )
+}
+
+/** Aktueller Stand aller Speicherorte. Prüft die Erreichbarkeit neu, weil ein Mount jederzeit kommt oder geht. */
+export async function spaceInfos(): Promise<SpaceInfo[]> {
+  await Promise.all(spaces.map(async (s) => (s.available = await isDir(s.path))))
+  return spaces.map(({ id, name, path, available }) => ({ id, name, path, available }))
+}
+
+/** Ordner der erreichbaren Speicherorte — damit der Dateiwächter jeden einzeln beobachtet. */
+export function reachableSpaces(): { id: string; root: string }[] {
+  return spaces.filter((s) => s.available).map((s) => ({ id: s.id, root: s.path }))
+}
+
+/**
+ * Zerlegt einen Vault-Pfad in Speicherort und Rest. Ein Speicherort, der gerade fehlt, wird mit
+ * einer klaren Meldung abgewiesen — statt still einen Ordner an der falschen Stelle anzulegen.
+ */
+function locate(relPath: string): { space: Space; rest: string } {
+  const [id, ...parts] = relPath.split('/')
+  const space = spaces.find((s) => s.id === id)
+  if (!space) throw new Error(`Unbekannter Speicherort: ${relPath}`)
+  if (!space.available) throw new Error(`Der Speicherort „${space.name}“ ist gerade nicht erreichbar.`)
+  return { space, rest: parts.join('/') }
+}
+
+/** Wandelt einen Vault-Pfad in einen absoluten um und verhindert Ausbrüche aus dem Speicherort. */
 function abs(relPath: string): string {
-  const base = requireRoot()
-  const target = resolve(base, relPath)
-  if (target !== base && !target.startsWith(base + sep)) {
-    throw new Error(`Pfad liegt außerhalb des Vaults: ${relPath}`)
+  const { space, rest } = locate(relPath)
+  const target = resolve(space.path, rest)
+  if (target !== space.path && !target.startsWith(space.path + sep)) {
+    throw new Error(`Pfad liegt außerhalb des Speicherorts: ${relPath}`)
   }
   return target
 }
 
-function rel(absPath: string): string {
-  return relative(requireRoot(), absPath).split(sep).join('/')
+/** Absoluter Pfad zu einer Vault-Datei — für den Dateiwächter und das Anlage-Protokoll. */
+export function absPath(relPath: string): string {
+  return abs(relPath)
+}
+
+/** Vault-Pfad zu einem absoluten Pfad; der Speicherort wird über den längsten Ordner-Präfix gefunden. */
+function rel(absolute: string): string {
+  const space = spaces.find((s) => absolute === s.path || absolute.startsWith(s.path + sep))
+  if (!space) throw new Error(`Pfad liegt in keinem Speicherort: ${absolute}`)
+  const inside = relative(space.path, absolute).split(sep).filter(Boolean)
+  return [space.id, ...inside].join('/')
 }
 
 function sanitizeName(name: string): string {
@@ -104,10 +166,13 @@ async function subdirs(dir: string): Promise<string[]> {
     .map((e) => e.name)
 }
 
-export async function ensureVault(path: string): Promise<void> {
-  setRoot(path)
-  await fs.mkdir(requireRoot(), { recursive: true })
-  const meta = join(requireRoot(), 'vault.json')
+/**
+ * Richtet einen Ordner als Speicherort ein. Ein fehlender Ordner bleibt fehlend: wäre ein
+ * Nextcloud-Mount gerade nicht da, würde mkdir sonst einen leeren Ordner an dieser Stelle anlegen.
+ */
+export async function initSpace(path: string): Promise<void> {
+  if (!(await isDir(path))) return
+  const meta = join(path, 'vault.json')
   if (!(await exists(meta))) {
     await writeAtomic(meta, JSON.stringify({ v: SCHEMA_VERSION, notebookOrder: [] }, null, 2))
   }
@@ -156,14 +221,18 @@ async function readSection(dir: string, depth: number): Promise<SectionNode> {
   return { name: basename(dir), path: rel(dir), color: meta?.color, pages, sections }
 }
 
-export async function readTree(): Promise<VaultTree> {
-  const base = requireRoot()
-  const vaultMeta = await readJson<{ notebookOrder?: string[] }>(join(base, 'vault.json'))
-  const notebookNames = orderBy(await subdirs(base), vaultMeta?.notebookOrder)
+/** Die Notizbücher eines Speicherorts, in der dort gespeicherten Reihenfolge. */
+async function readSpaceNotebooks(space: Space): Promise<NotebookNode[]> {
+  const vaultMeta = await readJson<{ notebookOrder?: string[] }>(join(space.path, 'vault.json'))
+  // Ein Speicherort, der beim Lesen plötzlich wegbricht, soll die anderen nicht mitreissen.
+  const notebookNames = orderBy(
+    await subdirs(space.path).catch(() => []),
+    vaultMeta?.notebookOrder
+  )
 
-  const notebooks: NotebookNode[] = await Promise.all(
+  return Promise.all(
     notebookNames.map(async (nbName) => {
-      const nbDir = join(base, nbName)
+      const nbDir = join(space.path, nbName)
       const nbMeta = await readJson<{ sectionOrder?: string[]; color?: string }>(
         join(nbDir, '.notebook.json')
       )
@@ -171,14 +240,29 @@ export async function readTree(): Promise<VaultTree> {
       const sections = await Promise.all(
         sectionNames.map((secName) => readSection(join(nbDir, secName), 1))
       )
-      return { name: nbName, path: rel(nbDir), color: nbMeta?.color, sections }
+      return {
+        name: nbName,
+        path: rel(nbDir),
+        color: nbMeta?.color,
+        spaceId: space.id,
+        spaceName: space.name,
+        sections
+      }
     })
   )
-  return { root: base, notebooks }
 }
 
-export async function createNotebook(name: string): Promise<string> {
-  const dir = await uniquePath(requireRoot(), sanitizeName(name), '')
+export async function readTree(): Promise<VaultTree> {
+  const infos = await spaceInfos()
+  const reachable = spaces.filter((s) => s.available)
+  const perSpace = await Promise.all(reachable.map(readSpaceNotebooks))
+  return { spaces: infos, notebooks: perSpace.flat() }
+}
+
+/** Legt ein Notizbuch im gewählten Speicherort an. */
+export async function createNotebook(name: string, spaceId: string): Promise<string> {
+  const { space } = locate(spaceId)
+  const dir = await uniquePath(space.path, sanitizeName(name), '')
   await fs.mkdir(dir, { recursive: true })
   await writeAtomic(
     join(dir, '.notebook.json'),
@@ -283,7 +367,21 @@ async function moveInkBeside(fromPage: string, toPage: string | null): Promise<v
     await fs.rm(from, { force: true })
     return
   }
-  await fs.rename(from, `${toPage.slice(0, -PAGE_SUFFIX.length)}${INK_SUFFIX}`).catch(() => undefined)
+  await moveFile(from, `${toPage.slice(0, -PAGE_SUFFIX.length)}${INK_SUFFIX}`).catch(() => undefined)
+}
+
+/**
+ * rename() scheitert über Dateisystemgrenzen hinweg (lokaler Ordner ↔ Nextcloud-Mount, EXDEV).
+ * Dann bleibt nur kopieren und das Original entfernen.
+ */
+async function moveFile(from: string, to: string): Promise<void> {
+  try {
+    await fs.rename(from, to)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EXDEV') throw err
+    await fs.copyFile(from, to)
+    await fs.rm(from)
+  }
 }
 
 export async function renameEntry(relPath: string, newName: string): Promise<string> {
@@ -332,7 +430,7 @@ export async function movePage(relFile: string, targetSectionPath: string): Prom
   }
 
   const target = await uniquePath(targetDir, basename(from).slice(0, -PAGE_SUFFIX.length), PAGE_SUFFIX)
-  await fs.rename(from, target)
+  await moveFile(from, target)
   await moveInkBeside(from, target)
   return rel(target)
 }
@@ -341,8 +439,10 @@ export async function movePage(relFile: string, targetSectionPath: string): Prom
 /** Liefert den Ort im Papierkorb zurück — damit sich das Wegwerfen rückgängig machen lässt. */
 export async function trashEntry(relPath: string): Promise<string> {
   const from = abs(relPath)
+  const { space } = locate(relPath)
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
-  const trashDir = join(requireRoot(), TRASH_DIR, stamp)
+  // Der Papierkorb liegt im Speicherort der Sache — ein Löschen darf nie über die Grenze wandern.
+  const trashDir = join(space.path, TRASH_DIR, stamp)
   await fs.mkdir(trashDir, { recursive: true })
   const target = join(trashDir, basename(from))
   await fs.rename(from, target)
@@ -414,7 +514,8 @@ export async function setColor(relPath: string, color: string | null): Promise<v
 
 export async function setOrder(containerPath: string, order: string[]): Promise<void> {
   const dir = abs(containerPath)
-  const isVaultRoot = dir === requireRoot()
+  // Die Wurzel eines Speicherorts hat nur die Kennung als Pfad, ohne „/“ dahinter.
+  const isVaultRoot = !containerPath.includes('/')
   const metaFile = isVaultRoot
     ? join(dir, 'vault.json')
     : (await exists(join(dir, '.section.json')))

@@ -4,7 +4,16 @@ import { translateBbox, translatePoints } from './canvas/ink.js'
 import { filesToElements, type PdfImportMode } from './util/insert.js'
 import { bottomEdge } from '@shared/elements.js'
 import { beginRecording, type RecordingHandle } from './util/recording.js'
-import type { AudioElement, Page, PageElement, ShapeKind, Stroke, TextElement, VaultTree } from '@shared/types.js'
+import type {
+  AudioElement,
+  Page,
+  PageElement,
+  ShapeKind,
+  SpaceInfo,
+  Stroke,
+  TextElement,
+  VaultTree
+} from '@shared/types.js'
 import type { Viewport } from './canvas/ink.js'
 import { applyOps, invert, type Op } from '@shared/ops.js'
 
@@ -16,7 +25,8 @@ export type Tool = 'select' | 'pen' | 'highlighter' | 'eraser' | 'lasso' | 'shap
 export type RibbonTab = 'start' | 'draw' | 'insert' | 'view'
 
 interface State {
-  vaultPath: string | null
+  /** Die Speicherorte, in ihrer Reihenfolge. Leer, solange noch keiner eingerichtet ist. */
+  spaces: SpaceInfo[]
   tree: VaultTree | null
 
   currentFile: string | null
@@ -69,7 +79,11 @@ interface State {
   recording: { file: string; sectionPath: string; pageTitle: string; startedAt: number } | null
 
   init(): Promise<void>
-  chooseVault(): Promise<void>
+  /** Fügt einen Ordner als Speicherort hinzu — die Notizbücher erscheinen danach in der Liste. */
+  addSpace(): Promise<void>
+  renameSpace(id: string, name: string): Promise<void>
+  /** Nimmt den Speicherort nur aus der Liste; die Dateien bleiben liegen. */
+  removeSpace(id: string): Promise<void>
   refreshTree(): Promise<void>
   openPage(file: string): Promise<void>
   /** Verschiebt eine Seite in einen anderen Abschnitt (per Drag&Drop aus der Seitenliste) — bleibt
@@ -158,7 +172,7 @@ let openSeq = 0
 let treeSeq = 0
 
 export const useStore = create<State>((set, get) => ({
-  vaultPath: null,
+  spaces: [],
   tree: null,
   currentFile: null,
   page: null,
@@ -196,15 +210,34 @@ export const useStore = create<State>((set, get) => ({
   recording: null,
 
   async init() {
-    const vaultPath = await window.notes.getVaultPath()
-    set({ vaultPath })
-    if (vaultPath) await get().refreshTree()
+    await get().refreshTree()
   },
 
-  async chooseVault() {
-    const vaultPath = await window.notes.chooseVault()
-    if (!vaultPath) return
-    set({ vaultPath, currentFile: null, page: null })
+  async addSpace() {
+    const added = await window.notes.addSpace()
+    if (!added) return
+    await get().refreshTree()
+  },
+
+  async renameSpace(id, name) {
+    await window.notes.renameSpace(id, name)
+    await get().refreshTree()
+  },
+
+  async removeSpace(id) {
+    const state = get()
+    const belongs = (file: string | null): boolean => !!file && file.startsWith(`${id}/`)
+    // Eine laufende Aufnahme schreibt beim Stoppen in ihren Speicherort — dann lieber nichts tun.
+    if (state.recording && belongs(state.recording.file)) {
+      state.setNotice('Diese Aufnahme läuft gerade. Bitte zuerst stoppen, dann den Speicherort entfernen.')
+      return
+    }
+    if (state.dirty && belongs(state.currentFile)) await state.save()
+    await window.notes.removeSpace(id)
+    if (belongs(state.currentFile)) {
+      set({ currentFile: null, page: null, mtimeMs: null, dirty: false, undoStack: [], redoStack: [] })
+    }
+    if (belongs(state.activeNotebook)) set({ activeNotebook: null, activeSection: null })
     await get().refreshTree()
   },
 
@@ -215,7 +248,7 @@ export const useStore = create<State>((set, get) => ({
     // Datei-Watcher schickt kurz danach noch einen) — eine spät zurückkommende Antwort darf
     // eine inzwischen frischere nie überschreiben, sonst flackert der Baum auf einen alten Stand.
     if (seq !== treeSeq) return
-    set({ tree })
+    set({ tree, spaces: tree.spaces })
   },
 
   async openPage(file) {
@@ -225,11 +258,12 @@ export const useStore = create<State>((set, get) => ({
     // Ein inzwischen ausgelöster neuerer Klick hat längst eine eigene openPage() gestartet —
     // dann gehört diese späte Antwort weggeworfen statt die Navigation zurückzuspringen.
     if (seq !== openSeq) return
-    // Pfad ist immer <Notizbuch>/<Abschnitt>[/<Unterabschnitt> …]/<Seite>.page.json — beliebig
-    // tief verschachtelt (siehe MAX_SECTION_DEPTH). Das Notizbuch ist deshalb immer das erste
-    // Segment, der Abschnitt der unmittelbare Elternordner — NIE "drittletztes"/"zweitletztes"
-    // Segment, sonst landet activeNotebook bei einer Unterabschnitts-Seite auf einem Pfad, den
-    // es gar nicht gibt, und die Navigation springt auf das erste Notizbuch zurück.
+    // Pfad ist immer <Speicherort>/<Notizbuch>/<Abschnitt>[/<Unterabschnitt> …]/<Seite>.page.json —
+    // beliebig tief verschachtelt (siehe MAX_SECTION_DEPTH). Speicherort und Notizbuch sind deshalb
+    // immer die ersten zwei Segmente, der Abschnitt der unmittelbare Elternordner — NIE
+    // "drittletztes"/"zweitletztes" Segment, sonst landet activeNotebook bei einer
+    // Unterabschnitts-Seite auf einem Pfad, den es gar nicht gibt, und die Navigation springt
+    // auf das erste Notizbuch zurück.
     const parts = loaded.file.split('/')
     set({
       currentFile: loaded.file,
@@ -242,7 +276,7 @@ export const useStore = create<State>((set, get) => ({
       selectedStrokes: [],
       editingId: null,
       viewport: { tx: 0, ty: 0, zoom: 1 },
-      activeNotebook: parts[0] ?? null,
+      activeNotebook: parts.slice(0, 2).join('/') || null,
       activeSection: parts.slice(0, -1).join('/') || null
     })
   },
