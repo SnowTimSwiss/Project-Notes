@@ -16,7 +16,11 @@ function ancestorsOf(path: string): string[] {
   return parts.slice(0, -1).map((_, i) => parts.slice(0, i + 1).join('/'))
 }
 
-const COLORS = ['#e11d48', '#f59e0b', '#16a34a', '#0891b2', '#2563eb', '#7c3aed', '#db2777', '#64748b']
+/** Auch für Abschnitte im Menü — ein gemeinsames Set, damit beide Ebenen gleich aussehen. */
+const COLORS = [
+  '#e11d48', '#f59e0b', '#16a34a', '#0891b2', '#2563eb', '#7c3aed', '#db2777', '#64748b',
+  '#ea580c', '#65a30d', '#0d9488', '#0284c7', '#4f46e5', '#c026d3', '#92400e', '#1e293b'
+]
 
 /**
  * Linke Spalte: Notizbücher und ihre Abschnitte. Die beiden Ebenen sind bewusst unterschiedlich
@@ -45,6 +49,8 @@ export function NotebookRail({ onCollapse }: { onCollapse?: () => void }): React
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [renaming, setRenaming] = useState<string | null>(null)
   const [renamingSpace, setRenamingSpace] = useState<string | null>(null)
+  /** Speicherorte sind standardmässig offen; hier stehen nur die eingeklappten. */
+  const [collapsedSpaces, setCollapsedSpaces] = useState<Set<string>>(new Set())
   const [menu, setMenu] = useState<MenuState | null>(null)
   const [dragOverNb, setDragOverNb] = useState<string | null>(null)
   const [dragOverSec, setDragOverSec] = useState<string | null>(null)
@@ -63,7 +69,24 @@ export function NotebookRail({ onCollapse }: { onCollapse?: () => void }): React
   useEffect(() => {
     if (!activeNotebook) return
     setExpanded((prev) => (prev.has(activeNotebook) ? prev : new Set(prev).add(activeNotebook)))
+    // Ein Notizbuch in einem eingeklappten Speicherort soll sichtbar werden, wenn es aktiv ist.
+    const spaceId = activeNotebook.split('/')[0]
+    setCollapsedSpaces((prev) => {
+      if (!prev.has(spaceId)) return prev
+      const next = new Set(prev)
+      next.delete(spaceId)
+      return next
+    })
   }, [activeNotebook])
+
+  const toggleSpace = (id: string): void => {
+    setCollapsedSpaces((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
 
   useEffect(() => {
     const notebook = tree?.notebooks.find((nb) => nb.path === activeNotebook) ?? null
@@ -104,6 +127,12 @@ export function NotebookRail({ onCollapse }: { onCollapse?: () => void }): React
     const target = spaceId ?? spaces.find((sp) => sp.available)?.id
     if (!target) return
     const path = await window.notes.createNotebook('Neues Notizbuch', target)
+    setCollapsedSpaces((prev) => {
+      if (!prev.has(target)) return prev
+      const next = new Set(prev)
+      next.delete(target)
+      return next
+    })
     await refreshTree()
     selectNotebook(path)
     setRenaming(path)
@@ -487,6 +516,7 @@ export function NotebookRail({ onCollapse }: { onCollapse?: () => void }): React
       >
         {spaces.map((sp) => {
           const notebooks = tree?.notebooks.filter((nb) => nb.spaceId === sp.id) ?? []
+          const open = !collapsedSpaces.has(sp.id)
           return (
             <div key={sp.id} className={`space-group${sp.available ? '' : ' is-missing'}`}>
               <div
@@ -494,6 +524,13 @@ export function NotebookRail({ onCollapse }: { onCollapse?: () => void }): React
                 title={`Speicherort „${sp.name}“ — ${sp.path}`}
                 onContextMenu={(e) => spaceMenu(e, sp)}
               >
+                <button
+                  className="space-twisty"
+                  onClick={() => toggleSpace(sp.id)}
+                  title={open ? 'Einklappen' : 'Aufklappen'}
+                >
+                  {open ? '▾' : '▸'}
+                </button>
                 <span className="space-icon">
                   <FolderIcon size={14} />
                 </span>
@@ -506,8 +543,10 @@ export function NotebookRail({ onCollapse }: { onCollapse?: () => void }): React
                 )}
                 {!sp.available && <span className="space-missing">nicht erreichbar</span>}
               </div>
-              {sp.available && notebooks.map((nb) => notebookRow(nb))}
-              {sp.available && notebooks.length === 0 && <div className="space-empty">noch kein Notizbuch</div>}
+              {sp.available && open && notebooks.map((nb) => notebookRow(nb))}
+              {sp.available && open && notebooks.length === 0 && (
+                <div className="space-empty">noch kein Notizbuch</div>
+              )}
             </div>
           )
         })}
