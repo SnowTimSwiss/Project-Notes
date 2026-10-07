@@ -11,11 +11,12 @@ import type {
 } from '../shared/types.js'
 
 const api: PlatformApi = {
-  getVaultPath: () => ipcRenderer.invoke(CH.vaultPath),
-  chooseVault: () => ipcRenderer.invoke(CH.vaultChoose),
   readTree: () => ipcRenderer.invoke(CH.treeRead),
+  addSpace: () => ipcRenderer.invoke(CH.spaceAdd),
+  renameSpace: (id, name) => ipcRenderer.invoke(CH.spaceRename, id, name),
+  removeSpace: (id) => ipcRenderer.invoke(CH.spaceRemove, id),
 
-  createNotebook: (name) => ipcRenderer.invoke(CH.notebookCreate, name),
+  createNotebook: (name, spaceId) => ipcRenderer.invoke(CH.notebookCreate, name, spaceId),
   createSection: (notebookPath, name) => ipcRenderer.invoke(CH.sectionCreate, notebookPath, name),
   createPage: (sectionPath, title) => ipcRenderer.invoke(CH.pageCreate, sectionPath, title),
 

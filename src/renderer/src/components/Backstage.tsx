@@ -3,6 +3,7 @@ import { useStore } from '../store.js'
 import { useAi } from '../aiStore.js'
 import { APP_VERSION } from '@shared/version.js'
 import { flattenSections } from '@shared/tree.js'
+import { InlineRename } from './InlineRename.js'
 import {
   ArrowLeftIcon,
   FolderIcon,
@@ -53,8 +54,10 @@ function formatTime(ms: number): string {
  */
 export function Backstage(): React.ReactElement {
   const close = useStore((s) => s.setBackstage)
-  const vaultPath = useStore((s) => s.vaultPath)
-  const chooseVault = useStore((s) => s.chooseVault)
+  const spaces = useStore((s) => s.spaces)
+  const addSpace = useStore((s) => s.addSpace)
+  const renameSpace = useStore((s) => s.renameSpace)
+  const removeSpace = useStore((s) => s.removeSpace)
   const tree = useStore((s) => s.tree)
   const currentFile = useStore((s) => s.currentFile)
   const page = useStore((s) => s.page)
@@ -63,6 +66,7 @@ export function Backstage(): React.ReactElement {
   const save = useStore((s) => s.save)
 
   const [panel, setPanel] = useState<Panel>('info')
+  const [renaming, setRenaming] = useState<string | null>(null)
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
@@ -95,7 +99,7 @@ export function Backstage(): React.ReactElement {
           onClick={() => setPanel('vault')}
         >
           <FolderIcon />
-          <span>Notiz-Ordner</span>
+          <span>Speicherorte</span>
         </button>
         <button
           className={`backstage-navitem${panel === 'ai' ? ' is-active' : ''}`}
@@ -149,7 +153,7 @@ export function Backstage(): React.ReactElement {
             <div className="backstage-card">
               <div className="backstage-card-head">
                 <NotebookIcon size={18} />
-                <span>Dieser Notiz-Ordner</span>
+                <span>Alle Speicherorte</span>
               </div>
               <dl className="backstage-facts">
                 <dt>Notizbücher</dt>
@@ -183,25 +187,60 @@ export function Backstage(): React.ReactElement {
 
         {panel === 'vault' && (
           <>
-            <h1 className="backstage-title">Notiz-Ordner</h1>
+            <h1 className="backstage-title">Speicherorte</h1>
             <div className="backstage-card">
               <div className="backstage-card-head">
                 <FolderIcon size={18} />
-                <span>Aktueller Ordner</span>
+                <span>Eingerichtete Ordner</span>
               </div>
-              <p className="backstage-path">{vaultPath ?? 'Kein Ordner gewählt'}</p>
-              <button
-                className="primary"
-                onClick={() => {
-                  close(false)
-                  void chooseVault()
-                }}
-              >
-                Anderen Ordner wählen …
+              {spaces.length === 0 && <p className="backstage-hint">Noch kein Speicherort.</p>}
+              {spaces.map((sp) => (
+                <div key={sp.id} className="space-row">
+                  <div className="space-row-main">
+                    {renaming === sp.id ? (
+                      <InlineRename
+                        initial={sp.name}
+                        onDone={(name) => {
+                          setRenaming(null)
+                          if (name) void renameSpace(sp.id, name)
+                        }}
+                      />
+                    ) : (
+                      <span className="space-row-name">
+                        {sp.name}
+                        {!sp.available && <span className="space-missing">nicht erreichbar</span>}
+                      </span>
+                    )}
+                    <p className="backstage-path">{sp.path}</p>
+                  </div>
+                  <div className="space-row-actions">
+                    <button className="ghost small" onClick={() => setRenaming(sp.id)}>
+                      Umbenennen
+                    </button>
+                    <button
+                      className="ghost small"
+                      onClick={() => {
+                        if (
+                          confirm(
+                            `„${sp.name}“ aus der Liste entfernen?\n\nDie Notizen bleiben im Ordner ${sp.path} liegen.`
+                          )
+                        ) {
+                          void removeSpace(sp.id)
+                        }
+                      }}
+                    >
+                      Entfernen
+                    </button>
+                  </div>
+                </div>
+              ))}
+              <button className="primary" onClick={() => void addSpace()}>
+                Ordner hinzufügen …
               </button>
               <p className="backstage-hint">
-                Am besten einen Ordner in der Nextcloud nehmen — dann synchronisiert sich alles von selbst.
-                Notizbücher sind Ordner, Abschnitte Unterordner, Seiten einzelne Dateien.
+                Jeder Ordner ist ein Speicherort. Die Notizbücher aller Speicherorte erscheinen zusammen
+                in der Liste, jeweils unter dem Namen ihres Speicherorts. Am besten Ordner in der Nextcloud
+                oder auf dem Firmenserver nehmen — dann synchronisiert sich alles von selbst.
               </p>
             </div>
           </>
