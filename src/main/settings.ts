@@ -1,7 +1,9 @@
 import { promises as fs } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { app } from 'electron'
+import { ulid } from 'ulid'
 import type { AiProfile, AiSettings } from '../shared/types.js'
+import type { SpaceEntry } from './vault.js'
 
 /**
  * Vorbelegung: ein Profil für ein lokal laufendes Ollama. Wer keinen Schlüssel und keine
@@ -31,6 +33,9 @@ interface LegacyAi {
 }
 
 interface Settings {
+  /** Speicherorte in der Reihenfolge, wie sie erscheinen. */
+  spaces?: SpaceEntry[]
+  /** Die Form vor den Speicherorten: ein einziger Ordner. Nur noch zum Übernehmen gelesen. */
   vaultPath?: string
   ai?: Partial<AiSettings> & LegacyAi
 }
@@ -49,6 +54,27 @@ export async function load(): Promise<Settings> {
     cache = {}
   }
   return cache
+}
+
+/**
+ * Die Speicherorte. Eine Datei aus der Zeit vor den Speicherorten hat genau einen Ordner — daraus
+ * wird hier ein Speicherort, der sofort gespeichert wird, damit seine Kennung stabil bleibt.
+ */
+export async function spaceEntries(): Promise<SpaceEntry[]> {
+  const current = await load()
+  if (current.spaces) return current.spaces
+  if (!current.vaultPath) return []
+  const migrated: SpaceEntry = {
+    id: ulid(),
+    name: basename(current.vaultPath),
+    path: current.vaultPath
+  }
+  await patch({ spaces: [migrated], vaultPath: undefined })
+  return [migrated]
+}
+
+export async function setSpaceEntries(spaces: SpaceEntry[]): Promise<void> {
+  await patch({ spaces })
 }
 
 export async function patch(next: Partial<Settings>): Promise<void> {

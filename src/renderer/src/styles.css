@@ -978,6 +978,72 @@ button:disabled {
 
 /* Abschnitte liegen in einem abgesetzten, eingerückten Block — die Einrückung allein wäre zu
    schwach, um sie von Notizbüchern zu unterscheiden. */
+/* Speicherorte: jede Gruppe trägt ihren Namen als Kopfzeile über ihren Notizbüchern. Die Zeile
+   ist bewusst flach und klein, damit sie nicht mit den Notizbuch-Namen konkurriert. */
+.space-group {
+  border-bottom: 1px solid var(--color-divider);
+}
+
+.space-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px var(--rail-r) 7px var(--rail-x0);
+  background: var(--color-surface);
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-weight: 700;
+  color: var(--dim);
+  cursor: default;
+}
+
+/* Dreieck zum Auf- und Zuklappen, wie bei den Notizbüchern */
+.space-twisty {
+  border: 0;
+  background: transparent;
+  color: var(--dim);
+  width: 12px;
+  flex: none;
+  padding: 0;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.space-icon {
+  display: inline-flex;
+  flex: none;
+}
+
+.space-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.space-missing {
+  font-size: 11px;
+  font-weight: 500;
+  font-style: italic;
+  text-transform: none;
+  letter-spacing: 0;
+  color: #b45309;
+}
+
+.space-group.is-missing .space-head,
+.space-group.is-missing .space-empty {
+  opacity: 0.6;
+}
+
+.space-empty {
+  font-size: 12px;
+  color: var(--dim);
+  padding: 4px var(--rail-r) 6px var(--rail-x1);
+  font-style: italic;
+}
+
 .nb-sections {
   background: var(--color-surface-2);
   padding: 4px 0 6px;
@@ -2483,4 +2549,41 @@ button:disabled {
 .ai-input:focus {
   outline: none;
   border-color: var(--color-accent);
+}
+
+/* Speicherort-Zeilen in den Einstellungen */
+.space-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--color-divider-soft);
+}
+
+.space-row-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.space-row-name {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-family: var(--font-heading);
+  font-weight: 700;
+  font-size: 14px;
+}
+
+.space-row .backstage-path {
+  margin: 4px 0 0;
+  padding: 0;
+  background: none;
+  font-size: 12px;
+}
+
+.space-row-actions {
+  display: flex;
+  gap: 6px;
+  flex: none;
 }

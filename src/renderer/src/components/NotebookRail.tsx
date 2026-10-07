@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
-import type { SectionNode } from '@shared/types.js'
+import type { NotebookNode, SectionNode, SpaceInfo } from '@shared/types.js'
 import { flattenSections } from '@shared/tree.js'
 import { useStore } from '../store.js'
 import { InlineRename } from './InlineRename.js'
@@ -16,7 +16,11 @@ function ancestorsOf(path: string): string[] {
   return parts.slice(0, -1).map((_, i) => parts.slice(0, i + 1).join('/'))
 }
 
-const COLORS = ['#e11d48', '#f59e0b', '#16a34a', '#0891b2', '#2563eb', '#7c3aed', '#db2777', '#64748b']
+/** Auch für Abschnitte im Menü — ein gemeinsames Set, damit beide Ebenen gleich aussehen. */
+const COLORS = [
+  '#e11d48', '#f59e0b', '#16a34a', '#0891b2', '#2563eb', '#7c3aed', '#db2777', '#64748b',
+  '#ea580c', '#65a30d', '#0d9488', '#0284c7', '#4f46e5', '#c026d3', '#92400e', '#1e293b'
+]
 
 /**
  * Linke Spalte: Notizbücher und ihre Abschnitte. Die beiden Ebenen sind bewusst unterschiedlich
@@ -29,8 +33,10 @@ const COLORS = ['#e11d48', '#f59e0b', '#16a34a', '#0891b2', '#2563eb', '#7c3aed'
  */
 export function NotebookRail({ onCollapse }: { onCollapse?: () => void }): React.ReactElement {
   const tree = useStore((s) => s.tree)
-  const vaultPath = useStore((s) => s.vaultPath)
-  const chooseVault = useStore((s) => s.chooseVault)
+  const spaces = useStore((s) => s.spaces)
+  const addSpace = useStore((s) => s.addSpace)
+  const renameSpace = useStore((s) => s.renameSpace)
+  const removeSpace = useStore((s) => s.removeSpace)
   const refreshTree = useStore((s) => s.refreshTree)
   const activeNotebook = useStore((s) => s.activeNotebook)
   const activeSection = useStore((s) => s.activeSection)
@@ -42,6 +48,9 @@ export function NotebookRail({ onCollapse }: { onCollapse?: () => void }): React
 
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [renaming, setRenaming] = useState<string | null>(null)
+  const [renamingSpace, setRenamingSpace] = useState<string | null>(null)
+  /** Speicherorte sind standardmässig offen; hier stehen nur die eingeklappten. */
+  const [collapsedSpaces, setCollapsedSpaces] = useState<Set<string>>(new Set())
   const [menu, setMenu] = useState<MenuState | null>(null)
   const [dragOverNb, setDragOverNb] = useState<string | null>(null)
   const [dragOverSec, setDragOverSec] = useState<string | null>(null)
@@ -60,7 +69,24 @@ export function NotebookRail({ onCollapse }: { onCollapse?: () => void }): React
   useEffect(() => {
     if (!activeNotebook) return
     setExpanded((prev) => (prev.has(activeNotebook) ? prev : new Set(prev).add(activeNotebook)))
+    // Ein Notizbuch in einem eingeklappten Speicherort soll sichtbar werden, wenn es aktiv ist.
+    const spaceId = activeNotebook.split('/')[0]
+    setCollapsedSpaces((prev) => {
+      if (!prev.has(spaceId)) return prev
+      const next = new Set(prev)
+      next.delete(spaceId)
+      return next
+    })
   }, [activeNotebook])
+
+  const toggleSpace = (id: string): void => {
+    setCollapsedSpaces((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
 
   useEffect(() => {
     const notebook = tree?.notebooks.find((nb) => nb.path === activeNotebook) ?? null
@@ -96,8 +122,17 @@ export function NotebookRail({ onCollapse }: { onCollapse?: () => void }): React
     setExpanded((prev) => (prev.has(path) ? prev : new Set(prev).add(path)))
   }
 
-  const addNotebook = async (): Promise<void> => {
-    const path = await window.notes.createNotebook('Neues Notizbuch')
+  /** Ohne Speicherort landet das Notizbuch im ersten erreichbaren — die Gruppe zeigt, wo es liegt. */
+  const addNotebook = async (spaceId?: string): Promise<void> => {
+    const target = spaceId ?? spaces.find((sp) => sp.available)?.id
+    if (!target) return
+    const path = await window.notes.createNotebook('Neues Notizbuch', target)
+    setCollapsedSpaces((prev) => {
+      if (!prev.has(target)) return prev
+      const next = new Set(prev)
+      next.delete(target)
+      return next
+    })
     await refreshTree()
     selectNotebook(path)
     setRenaming(path)
@@ -129,7 +164,7 @@ export function NotebookRail({ onCollapse }: { onCollapse?: () => void }): React
   }
 
   const trash = async (path: string, label: string, isNotebook: boolean): Promise<void> => {
-    if (!confirm(`„${label}“ in den Papierkorb des Vaults verschieben?`)) return
+    if (!confirm(`„${label}“ in den Papierkorb seines Speicherorts verschieben?`)) return
     await window.notes.trashEntry(path)
     if (isNotebook && activeNotebook === path) setActiveNotebook(null)
     if (!isNotebook && activeSection === path) setActiveSection(null)
@@ -141,13 +176,56 @@ export function NotebookRail({ onCollapse }: { onCollapse?: () => void }): React
     await refreshTree()
   }
 
+  /** Die Reihenfolge gilt je Speicherort — ein Zug über die Grenze eines Speicherorts tut nichts. */
   const dropNotebook = async (targetPath: string): Promise<void> => {
     setDragOverNb(null)
     const from = dragNb.current
     dragNb.current = null
     if (!from || !tree) return
-    await reorder('', tree.notebooks.map((nb) => nb.path), from, targetPath)
+    const target = tree.notebooks.find((nb) => nb.path === targetPath)
+    const source = tree.notebooks.find((nb) => nb.path === from)
+    if (!target || !source || target.spaceId !== source.spaceId) return
+    const siblings = tree.notebooks.filter((nb) => nb.spaceId === target.spaceId).map((nb) => nb.path)
+    await reorder(target.spaceId, siblings, from, targetPath)
     await refreshTree()
+  }
+
+  const renameSpaceNow = async (id: string, name: string | null): Promise<void> => {
+    setRenamingSpace(null)
+    if (!name) return
+    await renameSpace(id, name)
+  }
+
+  /** Nimmt den Speicherort nur aus der Liste. Die Dateien bleiben im Ordner. */
+  const removeSpaceNow = async (sp: SpaceInfo): Promise<void> => {
+    if (!confirm(`„${sp.name}“ aus der Liste entfernen?\n\nDie Notizen bleiben im Ordner ${sp.path} liegen.`)) return
+    await removeSpace(sp.id)
+  }
+
+  const spaceMenu = (e: React.MouseEvent, sp: SpaceInfo): void => {
+    e.preventDefault()
+    e.stopPropagation()
+    const entries: MenuState['entries'] = []
+    if (sp.available) {
+      entries.push({
+        kind: 'item',
+        label: 'Neues Notizbuch hier',
+        icon: <PlusIcon size={14} />,
+        onSelect: () => void addNotebook(sp.id)
+      })
+    }
+    entries.push(
+      { kind: 'item', label: 'Umbenennen', onSelect: () => setRenamingSpace(sp.id) },
+      { kind: 'sep' },
+      {
+        kind: 'item',
+        label: 'Aus der Liste entfernen',
+        icon: <TrashIcon size={14} />,
+        danger: true,
+        onSelect: () => void removeSpaceNow(sp)
+      }
+    )
+    setMenu({ x: e.clientX, y: e.clientY, title: sp.name, entries })
   }
 
   const dropSection = async (notebookPath: string, sections: string[], targetPath: string): Promise<void> => {
@@ -327,15 +405,86 @@ export function NotebookRail({ onCollapse }: { onCollapse?: () => void }): React
       )
     })
 
-  if (!vaultPath) {
+  /** Eine Notizbuch-Zeile samt aufgeklappter Abschnitte. */
+  const notebookRow = (nb: NotebookNode): React.ReactElement => {
+    const open = expanded.has(nb.path)
+    const color = nb.color ?? '#94a3b8'
+    return (
+      <div key={nb.path} className={`nb-group${nb.path === activeNotebook ? ' is-active' : ''}`}>
+        <div
+          className={`nb-row${nb.path === activeNotebook ? ' is-active' : ''}${
+            dragOverNb === nb.path ? ' is-drag-over' : ''
+          }`}
+          draggable={renaming !== nb.path}
+          onDragStart={() => {
+            dragNb.current = nb.path
+          }}
+          onDragOver={(e) => {
+            e.preventDefault()
+            if (dragOverNb !== nb.path) setDragOverNb(nb.path)
+          }}
+          onDragLeave={() => setDragOverNb((d) => (d === nb.path ? null : d))}
+          onDrop={(e) => {
+            e.preventDefault()
+            void dropNotebook(nb.path)
+          }}
+          onDragEnd={() => {
+            dragNb.current = null
+            setDragOverNb(null)
+          }}
+          onClick={() => selectNotebook(nb.path)}
+          onContextMenu={(e) => notebookMenu(e, nb)}
+          title={`Notizbuch „${nb.name}“ — Rechtsklick für Farbe, Umbenennen, Papierkorb`}
+        >
+          <span className="nb-spine" style={{ background: color }} />
+          <button
+            className="nb-twisty"
+            onClick={(e) => {
+              e.stopPropagation()
+              toggleExpand(nb.path)
+            }}
+            title={open ? 'Einklappen' : 'Aufklappen'}
+          >
+            {open ? '▾' : '▸'}
+          </button>
+          <span className="nb-icon" style={{ color }}>
+            <NotebookIcon size={17} />
+          </span>
+          {renaming === nb.path ? (
+            <InlineRename initial={nb.name} onDone={(n) => void rename(nb.path, n)} />
+          ) : (
+            <span className="nb-name" onDoubleClick={() => setRenaming(nb.path)}>
+              {nb.name}
+            </span>
+          )}
+        </div>
+
+        {open && (
+          <div className="nb-sections">
+            {nb.sections.length === 0 && <div className="nb-sections-empty">noch keine</div>}
+            {sectionRows(nb.path, nb.path, nb.sections, color, 0)}
+            <button className="section-add" onClick={() => void addSection(nb.path, nb.path)}>
+              <PlusIcon size={13} />
+              <span>Abschnitt</span>
+            </button>
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  if (!spaces.length) {
     return (
       <aside className="nav-notebooks">
         <div className="sidebar-empty">
-          <p>Noch kein Notiz-Ordner gewählt.</p>
-          <button className="primary" onClick={() => void chooseVault()}>
-            Ordner wählen
+          <p>Noch kein Speicherort eingerichtet.</p>
+          <button className="primary" onClick={() => void addSpace()}>
+            Ordner hinzufügen
           </button>
-          <p className="hint">Tipp: einen Ordner in deiner Nextcloud nehmen — dann synct alles von selbst.</p>
+          <p className="hint">
+            Tipp: einen Ordner in deiner Nextcloud nehmen — dann synct alles von selbst. Mehrere Orte
+            gehen auch, z. B. Nextcloud und Firmenserver.
+          </p>
         </div>
       </aside>
     )
@@ -365,68 +514,38 @@ export function NotebookRail({ onCollapse }: { onCollapse?: () => void }): React
           })
         }}
       >
-        {tree?.notebooks.map((nb) => {
-          const open = expanded.has(nb.path)
-          const color = nb.color ?? '#94a3b8'
+        {spaces.map((sp) => {
+          const notebooks = tree?.notebooks.filter((nb) => nb.spaceId === sp.id) ?? []
+          const open = !collapsedSpaces.has(sp.id)
           return (
-            <div key={nb.path} className={`nb-group${nb.path === activeNotebook ? ' is-active' : ''}`}>
+            <div key={sp.id} className={`space-group${sp.available ? '' : ' is-missing'}`}>
               <div
-                className={`nb-row${nb.path === activeNotebook ? ' is-active' : ''}${
-                  dragOverNb === nb.path ? ' is-drag-over' : ''
-                }`}
-                draggable={renaming !== nb.path}
-                onDragStart={() => {
-                  dragNb.current = nb.path
-                }}
-                onDragOver={(e) => {
-                  e.preventDefault()
-                  if (dragOverNb !== nb.path) setDragOverNb(nb.path)
-                }}
-                onDragLeave={() => setDragOverNb((d) => (d === nb.path ? null : d))}
-                onDrop={(e) => {
-                  e.preventDefault()
-                  void dropNotebook(nb.path)
-                }}
-                onDragEnd={() => {
-                  dragNb.current = null
-                  setDragOverNb(null)
-                }}
-                onClick={() => selectNotebook(nb.path)}
-                onContextMenu={(e) => notebookMenu(e, nb)}
-                title={`Notizbuch „${nb.name}“ — Rechtsklick für Farbe, Umbenennen, Papierkorb`}
+                className="space-head"
+                title={`Speicherort „${sp.name}“ — ${sp.path}`}
+                onContextMenu={(e) => spaceMenu(e, sp)}
               >
-                <span className="nb-spine" style={{ background: color }} />
                 <button
-                  className="nb-twisty"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    toggleExpand(nb.path)
-                  }}
+                  className="space-twisty"
+                  onClick={() => toggleSpace(sp.id)}
                   title={open ? 'Einklappen' : 'Aufklappen'}
                 >
                   {open ? '▾' : '▸'}
                 </button>
-                <span className="nb-icon" style={{ color }}>
-                  <NotebookIcon size={17} />
+                <span className="space-icon">
+                  <FolderIcon size={14} />
                 </span>
-                {renaming === nb.path ? (
-                  <InlineRename initial={nb.name} onDone={(n) => void rename(nb.path, n)} />
+                {renamingSpace === sp.id ? (
+                  <InlineRename initial={sp.name} onDone={(n) => void renameSpaceNow(sp.id, n)} />
                 ) : (
-                  <span className="nb-name" onDoubleClick={() => setRenaming(nb.path)}>
-                    {nb.name}
+                  <span className="space-name" onDoubleClick={() => setRenamingSpace(sp.id)}>
+                    {sp.name}
                   </span>
                 )}
+                {!sp.available && <span className="space-missing">nicht erreichbar</span>}
               </div>
-
-              {open && (
-                <div className="nb-sections">
-                  {nb.sections.length === 0 && <div className="nb-sections-empty">noch keine</div>}
-                  {sectionRows(nb.path, nb.path, nb.sections, color, 0)}
-                  <button className="section-add" onClick={() => void addSection(nb.path, nb.path)}>
-                    <PlusIcon size={13} />
-                    <span>Abschnitt</span>
-                  </button>
-                </div>
+              {sp.available && open && notebooks.map((nb) => notebookRow(nb))}
+              {sp.available && open && notebooks.length === 0 && (
+                <div className="space-empty">noch kein Notizbuch</div>
               )}
             </div>
           )
@@ -434,7 +553,7 @@ export function NotebookRail({ onCollapse }: { onCollapse?: () => void }): React
       </div>
 
       <div className="pane-footer">
-        <button className="pane-add" onClick={() => void addNotebook()}>
+        <button className="pane-add" onClick={() => void addNotebook()} title="Im ersten erreichbaren Speicherort">
           <PlusIcon size={15} />
           <span>Notizbuch</span>
         </button>

@@ -6,6 +6,8 @@ import { cachedTranscripts } from './ai/ink.js'
 export interface SearchHit {
   file: string
   title: string
+  /** Speicherort, zu dem das Notizbuch gehört — Notizbücher dürfen in mehreren Orten gleich heissen. */
+  space: string
   notebook: string
   section: string
   /** Leer, wenn nur der Titel getroffen hat. */
@@ -41,13 +43,13 @@ export async function searchVault(query: string): Promise<SearchHit[]> {
   const refs = tree.notebooks.flatMap((nb) =>
     // Flach durch alle Ebenen: ein Treffer in einer Untergruppe darf nicht unsichtbar bleiben.
     flattenSections(nb.sections).flatMap(({ section: sec, trail }) =>
-      sec.pages.map((ref) => ({ ref, notebook: nb.name, trail }))
+      sec.pages.map((ref) => ({ ref, space: nb.spaceName, notebook: nb.name, trail }))
     )
   )
 
   const hits = (
     await Promise.all(
-      refs.map(async ({ ref, notebook, trail }): Promise<SearchHit | null> => {
+      refs.map(async ({ ref, space, notebook, trail }): Promise<SearchHit | null> => {
         const titleMatch = ref.title.toLowerCase().includes(q)
         let bodyText = ''
         let bodyMatch = false
@@ -74,6 +76,7 @@ export async function searchVault(query: string): Promise<SearchHit[]> {
         return {
           file: ref.file,
           title: ref.title,
+          space,
           notebook,
           section: trail,
           snippet: bodyMatch ? snippetAround(bodyText, q) : ''

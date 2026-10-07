@@ -1,6 +1,7 @@
-import { resolve } from 'node:path'
+import { basename, resolve } from 'node:path'
 import { dialog, ipcMain, shell, type BrowserWindow } from 'electron'
-import type { AiInvokeResult, AiSettings, AskContext, Page } from '../shared/types.js'
+import { ulid } from 'ulid'
+import type { AiInvokeResult, AiSettings, AskContext, Page, SpaceInfo } from '../shared/types.js'
 import { CH } from '../shared/ipc.js'
 import * as vault from './vault.js'
 import * as settings from './settings.js'
@@ -18,25 +19,87 @@ export function isRecordingActive(): boolean {
   return recordingActive
 }
 
-export function registerIpc(win: BrowserWindow): void {
-  ipcMain.handle(CH.vaultPath, () => vault.getRoot())
+/**
+ * Liest die gespeicherten Speicherorte, richtet sie im Vault ein und hängt den Dateiwächter an
+ * alle erreichbaren. Nach jeder Änderung an der Liste läuft das erneut.
+ */
+async function loadSpaces(win: BrowserWindow): Promise<void> {
+  const entries = await settings.spaceEntries()
+  await Promise.all(entries.map((e) => vault.initSpace(resolve(e.path))))
+  await vault.configureSpaces(entries)
+  await startWatching(vault.reachableSpaces(), win)
+}
 
-  ipcMain.handle(CH.vaultChoose, async () => {
+/** Der Baum-Abruf wartet darauf, damit der Renderer beim Start nie eine leere Liste sieht. */
+let spacesReady: Promise<void> = Promise.resolve()
+
+export function applySpaces(win: BrowserWindow): Promise<void> {
+  spacesReady = loadSpaces(win)
+  return spacesReady
+}
+
+/** Zwei Speicherorte dürfen gleich heissen (zwei „Notizen“-Ordner) — dann bekommt der zweite eine Nummer. */
+function uniqueSpaceName(taken: string[], wanted: string): string {
+  if (!taken.includes(wanted)) return wanted
+  let n = 2
+  while (taken.includes(`${wanted} (${n})`)) n++
+  return `${wanted} (${n})`
+}
+
+function cleanSpaceName(raw: string): string {
+  return raw.replace(/[\x00-\x1f\x7f/\\]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60)
+}
+
+export function registerIpc(win: BrowserWindow): void {
+  ipcMain.handle(CH.spaceAdd, async (): Promise<SpaceInfo | null> => {
     const res = await dialog.showOpenDialog(win, {
-      title: 'Notiz-Ordner wählen (z. B. im Nextcloud-Verzeichnis)',
+      title: 'Speicherort wählen (z. B. der Notiz-Ordner in der Nextcloud)',
       properties: ['openDirectory', 'createDirectory'],
       buttonLabel: 'Ordner verwenden'
     })
     if (res.canceled || !res.filePaths[0]) return null
-    const path = res.filePaths[0]
-    await vault.ensureVault(path)
-    await settings.patch({ vaultPath: path })
-    await startWatching(path, win)
-    return path
+    const path = resolve(res.filePaths[0])
+
+    const entries = await settings.spaceEntries()
+    // Derselbe Ordner zweimal hinzugefügt ergibt zwei Speicherorte, die auf dieselben Dateien zeigen.
+    const known = entries.find((e) => resolve(e.path) === path)
+    if (known) return (await vault.spaceInfos()).find((s) => s.id === known.id) ?? null
+
+    const entry = {
+      id: ulid(),
+      name: uniqueSpaceName(
+        entries.map((e) => e.name),
+        cleanSpaceName(basename(path)) || 'Speicherort'
+      ),
+      path
+    }
+    await settings.setSpaceEntries([...entries, entry])
+    await applySpaces(win)
+    return (await vault.spaceInfos()).find((s) => s.id === entry.id) ?? null
   })
 
-  ipcMain.handle(CH.treeRead, () => (vault.getRoot() ? vault.readTree() : null))
-  ipcMain.handle(CH.notebookCreate, (_e, name: string) => vault.createNotebook(name))
+  ipcMain.handle(CH.spaceRename, async (_e, id: string, name: string) => {
+    const entries = await settings.spaceEntries()
+    const cleaned = cleanSpaceName(name)
+    if (!cleaned) return
+    await settings.setSpaceEntries(entries.map((e) => (e.id === id ? { ...e, name: cleaned } : e)))
+    await applySpaces(win)
+  })
+
+  // Entfernt nur den Eintrag. Die Dateien bleiben im Ordner, wo sie liegen.
+  ipcMain.handle(CH.spaceRemove, async (_e, id: string) => {
+    const entries = await settings.spaceEntries()
+    await settings.setSpaceEntries(entries.filter((e) => e.id !== id))
+    await applySpaces(win)
+  })
+
+  ipcMain.handle(CH.treeRead, async () => {
+    await spacesReady.catch(() => undefined)
+    return vault.readTree()
+  })
+  ipcMain.handle(CH.notebookCreate, (_e, name: string, spaceId: string) =>
+    vault.createNotebook(name, spaceId)
+  )
   ipcMain.handle(CH.sectionCreate, (_e, path: string, name: string) =>
     vault.createSection(path, name)
   )
@@ -44,8 +107,7 @@ export function registerIpc(win: BrowserWindow): void {
   ipcMain.handle(CH.pageRead, (_e, file: string) => vault.readPage(file))
 
   ipcMain.handle(CH.pageWrite, (_e, file: string, page: Page, expectedMtimeMs: number | null) => {
-    const root = vault.getRoot()
-    if (root) markSelfWrite(resolve(root, file))
+    markSelfWrite(vault.absPath(file))
     return vault.writePage(file, page, expectedMtimeMs)
   })
 
@@ -72,7 +134,7 @@ export function registerIpc(win: BrowserWindow): void {
   )
   ipcMain.handle(CH.orderSet, (_e, path: string, order: string[]) => vault.setOrder(path, order))
 
-  ipcMain.handle(CH.searchQuery, (_e, query: string) => (vault.getRoot() ? searchVault(query) : []))
+  ipcMain.handle(CH.searchQuery, (_e, query: string) => searchVault(query))
 
   ipcMain.on(CH.recordingActive, (_e, active: boolean) => {
     recordingActive = active
