@@ -1,6 +1,7 @@
 export const CH = {
-  vaultPath: 'vault:path',
-  vaultChoose: 'vault:choose',
+  spaceAdd: 'space:add',
+  spaceRename: 'space:rename',
+  spaceRemove: 'space:remove',
   treeRead: 'tree:read',
   notebookCreate: 'notebook:create',
   sectionCreate: 'section:create',

@@ -159,13 +159,30 @@ export interface SectionNode {
 
 export interface NotebookNode {
   name: string
+  /** Speicherort-Kennung und Notizbuchname, z. B. „01J…/Mathe“. */
   path: string
   color?: string
+  /** Zu welchem Speicherort das Notizbuch gehört — für die Gruppierung und die Herkunftsanzeige. */
+  spaceId: string
+  spaceName: string
   sections: SectionNode[]
 }
 
+/**
+ * Ein Speicherort: ein Ordner auf der Platte (Nextcloud, Firmenserver, lokal …), der dem Programm
+ * bekannt ist. Die Notizbücher aller Speicherorte erscheinen zusammen in einer Liste.
+ */
+export interface SpaceInfo {
+  id: string
+  name: string
+  /** Absoluter Ordner, nur zur Anzeige — im Vault-Pfad steckt nur die Kennung. */
+  path: string
+  /** False, wenn der Ordner gerade nicht existiert (Mount fehlt, Server offline). */
+  available: boolean
+}
+
 export interface VaultTree {
-  root: string
+  spaces: SpaceInfo[]
   notebooks: NotebookNode[]
 }
 
@@ -186,6 +203,7 @@ export type VaultChange = { kind: 'tree' } | { kind: 'page'; file: string }
 export interface SearchHit {
   file: string
   title: string
+  space: string
   notebook: string
   section: string
   /** Leer, wenn nur der Titel getroffen hat. */
@@ -303,11 +321,14 @@ export interface AskContext {
 }
 
 export interface PlatformApi {
-  getVaultPath(): Promise<string | null>
-  chooseVault(): Promise<string | null>
-  readTree(): Promise<VaultTree | null>
+  readTree(): Promise<VaultTree>
+  /** Öffnet die Ordnerwahl und hängt den gewählten Ordner als Speicherort an. */
+  addSpace(): Promise<SpaceInfo | null>
+  renameSpace(id: string, name: string): Promise<void>
+  /** Nimmt den Speicherort nur aus der Liste — die Dateien bleiben, wo sie sind. */
+  removeSpace(id: string): Promise<void>
 
-  createNotebook(name: string): Promise<string>
+  createNotebook(name: string, spaceId: string): Promise<string>
   createSection(notebookPath: string, name: string): Promise<string>
   createPage(sectionPath: string, title: string): Promise<string>
 
