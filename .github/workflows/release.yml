@@ -27,12 +27,17 @@ jobs:
       - name: Build unpacked Linux application
         run: npm run dist:linux-dir
 
+      - name: Pack Linux application
+        run: tar -C release -czf linux-unpacked.tar.gz linux-unpacked
+
       - name: Store Linux application
         uses: actions/upload-artifact@v4
         with:
           name: linux-unpacked
-          path: release/linux-unpacked
+          path: linux-unpacked.tar.gz
           if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
 
       - name: Build rpm/deb packages
         run: npm run dist
@@ -45,6 +50,7 @@ jobs:
             release/*.rpm
             release/*.deb
           if-no-files-found: error
+          retention-days: 1
 
   flatpak:
     name: Build Flatpak
@@ -61,7 +67,10 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: linux-unpacked
-          path: release/linux-unpacked
+          path: .
+
+      - name: Unpack Linux application
+        run: mkdir -p release && tar -C release -xzf linux-unpacked.tar.gz
 
       - name: Build Flatpak bundle
         uses: flatpak/flatpak-github-actions/flatpak-builder@v6
@@ -105,6 +114,8 @@ jobs:
           name: windows-installer
           path: release/Project-Notes-Setup.exe
           if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
 
   publish:
     name: Upload release artifacts
