@@ -14,12 +14,16 @@ command: project-notes
 # - filesystem=xdg-run/gvfs: wählt man stattdessen ein per "Mit Server verbinden"
 #   (davs://…) eingehängtes WebDAV-Laufwerk, liegt das unter $XDG_RUNTIME_DIR/gvfs statt
 #   unter $HOME — ohne diese Freigabe sieht die sandboxed App das Verzeichnis nicht.
-# Kein --share=network und keine D-Bus talk-names: die App selbst spricht kein Netzwerk und
-# zeigt keine System-Benachrichtigungen; WebDAV läuft komplett über den GVfs-Mount des Hosts.
+# - share=network: der KI-Assistent spricht Ollama (lokal wie Cloud) und OpenAI-kompatible
+#   Dienste direkt aus der App an. Ohne diese Freigabe schlägt jede Anfrage fehl, auch an
+#   localhost:11434, weil die Sandbox dann einen eigenen, leeren Netzwerk-Namensraum hat.
+# Keine D-Bus talk-names: die App zeigt keine System-Benachrichtigungen; WebDAV läuft komplett
+# über den GVfs-Mount des Hosts.
 finish-args:
   - --socket=wayland
   - --socket=fallback-x11
   - --share=ipc
+  - --share=network
   - --device=dri
   - --filesystem=home
   - --filesystem=xdg-run/gvfs
