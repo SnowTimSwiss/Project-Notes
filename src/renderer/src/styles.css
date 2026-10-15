@@ -1610,6 +1610,15 @@ button:disabled {
      Pan/Zoom mit, weil es denselben transform bekommt wie .page-content. */
   background-color: var(--color-paper);
   touch-action: none;
+  /* Schreib-Cursor: ein Punkt mit hellem Rand, damit er auf Papier und auf Farbe sichtbar bleibt. */
+  --dot-cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10'%3E%3Ccircle cx='5' cy='5' r='3' fill='black' stroke='white' stroke-width='1'/%3E%3C/svg%3E") 5 5, crosshair;
+}
+
+/* Schwebt oder schreibt der physische Stift, bleibt nur der Punkt — keine Pfeile, Textbalken oder
+   Greifhände der Blöcke darunter, die dem Stift sonst hinterherlaufen. */
+.stage.pen-input,
+.stage.pen-input * {
+  cursor: var(--dot-cursor) !important;
 }
 
 /* Rastert/liniert den unendlichen Canvas. Bekommt denselben transform wie .page-content (aus
