@@ -263,8 +263,17 @@ export function PageCanvas(): React.ReactElement {
     }
   }
 
+  // Welches Gerät zuletzt über der Fläche war: schwebt der Stift, zeigt er nur den Punkt statt des
+  // Mauszeigers (auch über Textblöcken & Co.); sobald die Maus sich bewegt, ist der Zeiger zurück.
+  // Berührung bleibt aussen vor — sie hat gar keinen Zeiger, der umschalten müsste.
+  const setPenInput = (e: React.PointerEvent): void => {
+    if (e.pointerType === 'touch') return
+    stage.current?.classList.toggle('pen-input', e.pointerType === 'pen')
+  }
+
   const onPointerDownCapture = (e: React.PointerEvent): void => {
     const now = Date.now()
+    setPenInput(e)
 
     if (e.pointerType === 'pen') {
       penActiveUntil.current = now + PALM_GRACE_MS
@@ -389,6 +398,7 @@ export function PageCanvas(): React.ReactElement {
   }
 
   const onPointerMoveCapture = (e: React.PointerEvent): void => {
+    setPenInput(e)
     const g = gesture.current
     if (!g) return
     e.preventDefault()
@@ -585,12 +595,12 @@ export function PageCanvas(): React.ReactElement {
     })
   }
 
-  // Beim Schreiben ersetzt ein kleiner schwarzer Punkt den Mauszeiger.
-  const dotCursor =
-    "url(\"data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'><circle cx='4' cy='4' r='3' fill='black'/></svg>\") 4 4, crosshair"
+  // Beim Schreiben ersetzt ein kleiner Punkt (--dot-cursor, siehe styles.css) den Mauszeiger.
+  // Mit einem physischen Stift gilt das unabhängig vom Werkzeug — er schreibt ja immer —, das
+  // erledigt die Klasse .pen-input (setPenInput).
   const cursor =
     tool === 'pen' || tool === 'highlighter'
-      ? dotCursor
+      ? 'var(--dot-cursor)'
       : tool === 'lasso' || tool === 'shape'
       ? 'crosshair'
       : tool === 'eraser'

@@ -164,12 +164,102 @@ function mutedNotices(): string[] {
   }
 }
 
+const UI_PREFS = 'ui-prefs'
+const UI_LAST = 'ui-last-open'
+
+interface Prefs {
+  penColor: string
+  penSize: number
+  highlighterColor: string
+  shapeKind: ShapeKind
+  shapeStroke: string
+  shapeFill: string | null
+  shapeWidth: number
+  ribbonTab: RibbonTab
+}
+
+interface LastOpen {
+  file: string | null
+  notebook: string | null
+  section: string | null
+}
+
+function readJson<T>(key: string): Partial<T> {
+  try {
+    const raw = localStorage.getItem(key)
+    const parsed: unknown = raw ? JSON.parse(raw) : null
+    return parsed && typeof parsed === 'object' ? (parsed as Partial<T>) : {}
+  } catch {
+    return {}
+  }
+}
+
+function writeJson(key: string, value: unknown): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(value))
+  } catch {
+    // Privater Modus o. ä. — dann startet die App eben beim nächsten Mal mit den Vorgaben.
+  }
+}
+
+const str = (v: unknown, fallback: string): string => (typeof v === 'string' && v ? v : fallback)
+const num = (v: unknown, min: number, max: number, fallback: number): number =>
+  typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : fallback
+
+const RIBBON_TABS: RibbonTab[] = ['start', 'draw', 'insert', 'view']
+const SHAPE_KINDS: ShapeKind[] = ['rect', 'rounded', 'ellipse', 'triangle', 'diamond', 'line', 'arrow']
+
+/** Stiftbreite, Farben und Form-Stil überleben einen Neustart — wie in OneNote bleibt der Stift so,
+ *  wie man ihn zuletzt eingestellt hat. */
+function loadPrefs(): Prefs {
+  const raw = readJson<Prefs>(UI_PREFS)
+  const tab = RIBBON_TABS.find((t) => t === raw.ribbonTab)
+  const kind = SHAPE_KINDS.find((k) => k === raw.shapeKind)
+  return {
+    penColor: str(raw.penColor, '#1b1d22'),
+    penSize: num(raw.penSize, 1, 12, 3.2),
+    highlighterColor: str(raw.highlighterColor, '#ffe066'),
+    shapeKind: kind ?? 'rect',
+    shapeStroke: str(raw.shapeStroke, '#1b1d22'),
+    shapeFill: raw.shapeFill === null || typeof raw.shapeFill === 'string' ? raw.shapeFill : null,
+    shapeWidth: num(raw.shapeWidth, 0.5, 40, 2),
+    ribbonTab: tab ?? 'start'
+  }
+}
+
+function savePrefs(s: Prefs): void {
+  writeJson(UI_PREFS, {
+    penColor: s.penColor,
+    penSize: s.penSize,
+    highlighterColor: s.highlighterColor,
+    shapeKind: s.shapeKind,
+    shapeStroke: s.shapeStroke,
+    shapeFill: s.shapeFill,
+    shapeWidth: s.shapeWidth,
+    ribbonTab: s.ribbonTab
+  })
+}
+
+function loadLast(): LastOpen {
+  const raw = readJson<LastOpen>(UI_LAST)
+  const text = (v: unknown): string | null => (typeof v === 'string' && v ? v : null)
+  return { file: text(raw.file), notebook: text(raw.notebook), section: text(raw.section) }
+}
+
+function rememberLast(patch: Partial<LastOpen>): void {
+  Object.assign(last, patch)
+  writeJson(UI_LAST, last)
+}
+
 /** Zählt jeden openPage()-Aufruf durch, damit eine spät zurückkommende (z. B. über einen
  *  langsamen Netzwerk-Mount) Antwort auf einen älteren Klick nicht die Navigation eines
  *  inzwischen ausgelösten neueren Klicks überschreibt. */
 let openSeq = 0
 /** Dasselbe Prinzip für refreshTree() — siehe dort. */
 let treeSeq = 0
+
+const prefs = loadPrefs()
+const last = loadLast()
 
 export const useStore = create<State>((set, get) => ({
   spaces: [],
@@ -182,23 +272,23 @@ export const useStore = create<State>((set, get) => ({
   notice: null,
   noticeKey: null,
 
-  activeNotebook: null,
-  activeSection: null,
+  activeNotebook: last.notebook,
+  activeSection: last.section,
   justCreatedPage: null,
 
   tool: 'select',
-  ribbonTab: 'start',
+  ribbonTab: prefs.ribbonTab,
   backstage: false,
   ribbonCollapsed: localStorage.getItem('ui-ribbon-collapsed') === '1',
   linkPicker: null,
   importPrompt: null,
-  penColor: '#1b1d22',
-  penSize: 3.2,
-  highlighterColor: '#ffe066',
-  shapeKind: 'rect',
-  shapeStroke: '#1b1d22',
-  shapeFill: null,
-  shapeWidth: 2,
+  penColor: prefs.penColor,
+  penSize: prefs.penSize,
+  highlighterColor: prefs.highlighterColor,
+  shapeKind: prefs.shapeKind,
+  shapeStroke: prefs.shapeStroke,
+  shapeFill: prefs.shapeFill,
+  shapeWidth: prefs.shapeWidth,
   selection: [],
   selectedStrokes: [],
   editingId: null,
@@ -211,6 +301,15 @@ export const useStore = create<State>((set, get) => ({
 
   async init() {
     await get().refreshTree()
+    // Die zuletzt offene Seite wieder aufschlagen. Gibt es sie nicht mehr (gelöscht, Speicherort
+    // entfernt), bleibt es beim leeren Start — activeNotebook/-Section korrigiert die Navigation.
+    const file = last.file
+    if (!file || get().currentFile) return
+    try {
+      await get().openPage(file)
+    } catch {
+      rememberLast({ file: null })
+    }
   },
 
   async addSpace() {
@@ -278,6 +377,11 @@ export const useStore = create<State>((set, get) => ({
       viewport: { tx: 0, ty: 0, zoom: 1 },
       activeNotebook: parts.slice(0, 2).join('/') || null,
       activeSection: parts.slice(0, -1).join('/') || null
+    })
+    rememberLast({
+      file: loaded.file,
+      notebook: parts.slice(0, 2).join('/') || null,
+      section: parts.slice(0, -1).join('/') || null
     })
   },
 
@@ -486,6 +590,7 @@ export const useStore = create<State>((set, get) => ({
   },
   setRibbonTab(tab) {
     set({ ribbonTab: tab, backstage: false })
+    savePrefs(get())
   },
   setBackstage(open) {
     set({ backstage: open })
@@ -521,9 +626,11 @@ export const useStore = create<State>((set, get) => ({
       penColor: patch.color ?? get().penColor,
       penSize: patch.size ?? get().penSize
     })
+    savePrefs(get())
   },
   setHighlighterColor(color) {
     set({ highlighterColor: color })
+    savePrefs(get())
   },
   setShapeStyle(patch) {
     // fill darf bewusst null sein ("ohne Füllung") — ?? würde das mit "nicht gesetzt" verwechseln.
@@ -533,6 +640,7 @@ export const useStore = create<State>((set, get) => ({
       shapeFill: 'fill' in patch ? (patch.fill ?? null) : get().shapeFill,
       shapeWidth: patch.width ?? get().shapeWidth
     })
+    savePrefs(get())
   },
   setSelection(ids) {
     set({ selection: ids })
@@ -573,9 +681,11 @@ export const useStore = create<State>((set, get) => ({
   },
   setActiveNotebook(path) {
     set({ activeNotebook: path, activeSection: null })
+    rememberLast({ notebook: path, section: null })
   },
   setActiveSection(path) {
     set({ activeSection: path })
+    rememberLast({ section: path })
   },
   setJustCreatedPage(file) {
     set({ justCreatedPage: file })
