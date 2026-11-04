@@ -15,6 +15,7 @@ import {
   type SpaceInfo,
   type VaultTree
 } from '../shared/types.js'
+import { PLACEHOLDER_SUFFIX, ensureLocal, hydrate } from './placeholders.js'
 
 const TRASH_DIR = '.trash'
 
@@ -185,11 +186,18 @@ export async function initSpace(path: string): Promise<void> {
 const MAX_SECTION_DEPTH = 3
 
 async function readSection(dir: string, depth: number): Promise<SectionNode> {
+  await ensureLocal(join(dir, '.section.json'), 5_000).catch(() => {})
   const meta = await readJson<{ pageOrder?: string[]; sectionOrder?: string[]; color?: string }>(
     join(dir, '.section.json')
   )
+  const names = await fs.readdir(dir)
+  // Noch nicht heruntergeladene Nextcloud-Seiten selbst anstossen; der Dateiwächter meldet sie,
+  // sobald sie da sind, und der Baum lädt sich neu.
+  for (const f of names) {
+    if (f.endsWith(PAGE_SUFFIX + PLACEHOLDER_SUFFIX)) hydrate(join(dir, f))
+  }
   const files = orderBy(
-    (await fs.readdir(dir)).filter((f) => f.endsWith(PAGE_SUFFIX)),
+    names.filter((f) => f.endsWith(PAGE_SUFFIX)),
     meta?.pageOrder
   )
 
@@ -223,6 +231,7 @@ async function readSection(dir: string, depth: number): Promise<SectionNode> {
 
 /** Die Notizbücher eines Speicherorts, in der dort gespeicherten Reihenfolge. */
 async function readSpaceNotebooks(space: Space): Promise<NotebookNode[]> {
+  await ensureLocal(join(space.path, 'vault.json'), 5_000).catch(() => {})
   const vaultMeta = await readJson<{ notebookOrder?: string[] }>(join(space.path, 'vault.json'))
   // Ein Speicherort, der beim Lesen plötzlich wegbricht, soll die anderen nicht mitreissen.
   const notebookNames = orderBy(
@@ -233,6 +242,7 @@ async function readSpaceNotebooks(space: Space): Promise<NotebookNode[]> {
   return Promise.all(
     notebookNames.map(async (nbName) => {
       const nbDir = join(space.path, nbName)
+      await ensureLocal(join(nbDir, '.notebook.json'), 5_000).catch(() => {})
       const nbMeta = await readJson<{ sectionOrder?: string[]; color?: string }>(
         join(nbDir, '.notebook.json')
       )
@@ -301,6 +311,7 @@ export async function createPage(sectionPath: string, title: string): Promise<st
 
 export async function readPage(relFile: string): Promise<LoadedPage> {
   const path = abs(relFile)
+  await ensureLocal(path)
   const [raw, stat] = await Promise.all([fs.readFile(path, 'utf8'), fs.stat(path)])
   const page = JSON.parse(raw) as Page
   page.title = basename(path).slice(0, -PAGE_SUFFIX.length)
@@ -496,7 +507,9 @@ export function assetFile(sectionPath: string, asset: string): string {
 
 /** Liest eine Anlage roh ein — z.B. eine PDF, die pdf.js im Renderer rastern soll. */
 export async function readAsset(sectionPath: string, asset: string): Promise<Buffer> {
-  return fs.readFile(assetFile(sectionPath, asset))
+  const file = assetFile(sectionPath, asset)
+  await ensureLocal(file)
+  return fs.readFile(file)
 }
 
 /** Setzt oder löscht die Farbe eines Notizbuchs/Abschnitts — dieselbe Metadatei wie setOrder. */
