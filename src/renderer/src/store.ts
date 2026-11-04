@@ -4,6 +4,7 @@ import { translateBbox, translatePoints } from './canvas/ink.js'
 import { filesToElements, type PdfImportMode } from './util/insert.js'
 import type { Page, PageElement, ShapeKind, Stroke, TextElement, VaultTree } from '@shared/types.js'
 import type { Viewport } from './canvas/ink.js'
+import { applyTheme, rememberTheme, resolveTheme, type Theme } from './theme.js'
 
 export type Tool = 'select' | 'pen' | 'highlighter' | 'eraser' | 'lasso' | 'shape'
 
@@ -87,6 +88,7 @@ interface State {
   ribbonCollapsed: boolean
   /** Offene Auswahl für „Verknüpfung einfügen“; true, wenn ein getipptes @ sie ausgelöst hat. */
   linkPicker: { fromAt: boolean } | null
+  theme: Theme
   /** Wartet auf die Wahl "Ausdruck / Ausdruck + Datei / nur Datei" — gesetzt, sobald unter den
    *  eingefügten Dateien ein PDF ist; die eigentliche Verarbeitung folgt erst nach der Wahl. */
   importPrompt: { files: File[]; sectionPath: string; x: number; y: number; z: number } | null
@@ -141,6 +143,8 @@ interface State {
   setRibbonTab(tab: RibbonTab): void
   setBackstage(open: boolean): void
   setRibbonCollapsed(collapsed: boolean): void
+  setTheme(theme: Theme): void
+  toggleTheme(): void
   setLinkPicker(state: { fromAt: boolean } | null): void
   /** Startet die PDF-Nachfrage; files() enthält alle eingefügten Dateien, nicht nur die PDFs. */
   promptImport(files: File[], sectionPath: string, at: { x: number; y: number }, z: number): void
@@ -185,6 +189,7 @@ export const useStore = create<State>((set, get) => ({
   backstage: false,
   ribbonCollapsed: localStorage.getItem('ui-ribbon-collapsed') === '1',
   linkPicker: null,
+  theme: resolveTheme(),
   importPrompt: null,
   penColor: '#1b1d22',
   penSize: 3.2,
@@ -459,6 +464,14 @@ export const useStore = create<State>((set, get) => ({
   setRibbonCollapsed(collapsed) {
     localStorage.setItem('ui-ribbon-collapsed', collapsed ? '1' : '0')
     set({ ribbonCollapsed: collapsed })
+  },
+  setTheme(theme) {
+    applyTheme(theme)
+    rememberTheme(theme)
+    set({ theme })
+  },
+  toggleTheme() {
+    get().setTheme(get().theme === 'dark' ? 'light' : 'dark')
   },
   setLinkPicker(state) {
     set({ linkPicker: state })
