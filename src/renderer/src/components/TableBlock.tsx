@@ -1,4 +1,4 @@
-import { useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import { ulid } from 'ulid'
 import type { TableElement } from '@shared/types.js'
 import { useStore } from '../store.js'
@@ -14,12 +14,79 @@ interface Props {
 const MIN_COL = 60
 const DEFAULT_COL = 120
 
+interface CellProps {
+  row: number
+  col: number
+  html: string
+  onInput: (row: number, col: number, html: string) => void
+  onCommit: (row: number, col: number, before: string, after: string) => void
+}
+
+/**
+ * Eine Tabellenzelle wird – wie ein Textblock – unkontrolliert bearbeitet. Würde React den
+ * Inhalt bei jedem Store-Update per dangerouslySetInnerHTML neu setzen, verlöre der Cursor
+ * beim Autosave seine Position und das Tippen würde springen.
+ */
+function TableCell({ row, col, html, onInput, onCommit }: CellProps): React.ReactElement {
+  const body = useRef<HTMLDivElement>(null)
+  const snapshot = useRef(html)
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  // Externe Änderungen (Undo, Laden, eine andere Zelle) übernehmen – aber nie in die Zelle
+  // hineinschreiben, in der gerade getippt wird.
+  useLayoutEffect(() => {
+    const node = body.current
+    if (!node || document.activeElement === node) return
+    const safe = sanitizeHtml(html)
+    if (node.innerHTML !== safe) node.innerHTML = safe
+  }, [html])
+
+  useEffect(() => {
+    return () => {
+      if (timer.current) clearTimeout(timer.current)
+    }
+  }, [])
+
+  const onCellInput = (e: React.FormEvent<HTMLDivElement>): void => {
+    const node = e.currentTarget
+    if (timer.current) clearTimeout(timer.current)
+    timer.current = setTimeout(() => onInput(row, col, sanitizeHtml(node.innerHTML)), 400)
+  }
+
+  const onBlur = (): void => {
+    if (timer.current) clearTimeout(timer.current)
+    const node = body.current
+    if (!node) return
+    onCommit(row, col, snapshot.current, sanitizeHtml(node.innerHTML))
+  }
+
+  return (
+    <div
+      ref={body}
+      className="table-block-cell-body"
+      contentEditable
+      suppressContentEditableWarning
+      spellCheck
+      onFocus={() => {
+        snapshot.current = body.current?.innerHTML ?? ''
+      }}
+      onInput={onCellInput}
+      onBlur={onBlur}
+    />
+  )
+}
+
 export function TableBlock({ el, selected, zoom }: Props): React.ReactElement {
   const commit = useStore((s) => s.commit)
   const patchEl = useStore((s) => s.patchEl)
   const selection = useStore((s) => s.selection)
   const setSelection = useStore((s) => s.setSelection)
-  const cellTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const currentTable = (): TableElement | null => {
+    const page = useStore.getState().page
+    const found = page?.elements.find((e) => e.id === el.id)
+    return found?.kind === 'table' ? found : null
+  }
 
   const startDrag = (e: React.PointerEvent): void => {
     if (e.pointerType === 'pen') return
@@ -54,26 +121,26 @@ export function TableBlock({ el, selected, zoom }: Props): React.ReactElement {
     window.addEventListener('pointerup', up)
   }
 
-  const commitCell = (row: number, col: number, html: string): void => {
-    const before = { rows: el.rows }
-    const nextRows = el.rows.map((r, ri) => (ri === row ? r.map((c, ci) => (ci === col ? html : c)) : r))
-    if (JSON.stringify(nextRows) === JSON.stringify(before.rows)) return
-    commit([{ t: 'updEl', id: el.id, before, after: { rows: nextRows } }])
+  /** rows mit einer geänderten Zelle – immer auf dem aktuellen Store-Stand, nicht auf dem
+   *  Render-Stand, damit parallele Eingaben in anderen Zellen nicht überschrieben werden. */
+  const withCell = (table: TableElement, row: number, col: number, html: string): string[][] =>
+    table.rows.map((r, ri) => (ri === row ? r.map((c, ci) => (ci === col ? html : c)) : r))
+
+  const onCellInput = (row: number, col: number, html: string): void => {
+    const table = currentTable()
+    if (!table || !table.rows[row] || table.rows[row][col] === undefined) return
+    const rows = withCell(table, row, col, html)
+    if (JSON.stringify(rows) === JSON.stringify(table.rows)) return
+    patchEl(el.id, { rows })
   }
 
-  const onCellInput = (row: number, col: number, node: HTMLElement): void => {
-    if (cellTimer.current) clearTimeout(cellTimer.current)
-    cellTimer.current = setTimeout(() => {
-      const nextRows = el.rows.map((r, ri) =>
-        ri === row ? r.map((c, ci) => (ci === col ? sanitizeHtml(node.innerHTML) : c)) : r
-      )
-      patchEl(el.id, { rows: nextRows })
-    }, 400)
-  }
-
-  const onCellBlur = (row: number, col: number, node: HTMLElement): void => {
-    if (cellTimer.current) clearTimeout(cellTimer.current)
-    commitCell(row, col, sanitizeHtml(node.innerHTML))
+  const onCellCommit = (row: number, col: number, before: string, after: string): void => {
+    const table = currentTable()
+    if (!table || !table.rows[row] || table.rows[row][col] === undefined) return
+    const beforeRows = withCell(table, row, col, before)
+    const afterRows = withCell(table, row, col, after)
+    if (JSON.stringify(beforeRows) === JSON.stringify(afterRows)) return
+    commit([{ t: 'updEl', id: el.id, before: { rows: beforeRows }, after: { rows: afterRows } }])
   }
 
   const addRow = (): void => {
@@ -139,13 +206,12 @@ export function TableBlock({ el, selected, zoom }: Props): React.ReactElement {
             <tr key={ri}>
               {row.map((cell, ci) => (
                 <td key={ci} className="table-block-cell">
-                  <div
-                    className="table-block-cell-body"
-                    contentEditable
-                    suppressContentEditableWarning
-                    dangerouslySetInnerHTML={{ __html: sanitizeHtml(cell) }}
-                    onInput={(e) => onCellInput(ri, ci, e.currentTarget)}
-                    onBlur={(e) => onCellBlur(ri, ci, e.currentTarget)}
+                  <TableCell
+                    row={ri}
+                    col={ci}
+                    html={cell}
+                    onInput={onCellInput}
+                    onCommit={onCellCommit}
                   />
                   {ri === 0 && (
                     <div
@@ -162,16 +228,16 @@ export function TableBlock({ el, selected, zoom }: Props): React.ReactElement {
       </table>
 
       <div className="table-block-controls">
-        <button className="ghost small" onPointerDown={(e) => e.preventDefault()} onClick={addRow} title="Zeile hinzufügen">
+        <button className="ghost small" onClick={addRow} title="Zeile hinzufügen">
           + Zeile
         </button>
-        <button className="ghost small" onPointerDown={(e) => e.preventDefault()} onClick={removeRow} title="Letzte Zeile entfernen">
+        <button className="ghost small" onClick={removeRow} title="Letzte Zeile entfernen">
           − Zeile
         </button>
-        <button className="ghost small" onPointerDown={(e) => e.preventDefault()} onClick={addCol} title="Spalte hinzufügen">
+        <button className="ghost small" onClick={addCol} title="Spalte hinzufügen">
           + Spalte
         </button>
-        <button className="ghost small" onPointerDown={(e) => e.preventDefault()} onClick={removeCol} title="Letzte Spalte entfernen">
+        <button className="ghost small" onClick={removeCol} title="Letzte Spalte entfernen">
           − Spalte
         </button>
       </div>
