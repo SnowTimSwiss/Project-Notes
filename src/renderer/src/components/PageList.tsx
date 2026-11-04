@@ -22,6 +22,8 @@ export function PageList({ onCollapse }: { onCollapse?: () => void }): React.Rea
   const currentFile = useStore((s) => s.currentFile)
   const openPage = useStore((s) => s.openPage)
   const refreshTree = useStore((s) => s.refreshTree)
+  const justCreatedPage = useStore((s) => s.justCreatedPage)
+  const setJustCreatedPage = useStore((s) => s.setJustCreatedPage)
 
   const [renaming, setRenaming] = useState<string | null>(null)
   const [menu, setMenu] = useState<MenuState | null>(null)
@@ -37,10 +39,13 @@ export function PageList({ onCollapse }: { onCollapse?: () => void }): React.Rea
     const file = await window.notes.createPage(section.path, 'Neue Seite')
     await refreshTree()
     await openPage(file)
+    // Öffnet direkt das Namensfeld — wie beim Anlegen eines neuen Abschnitts.
+    setJustCreatedPage(file)
   }
 
   const rename = async (path: string, name: string | null): Promise<void> => {
     setRenaming(null)
+    if (justCreatedPage === path) setJustCreatedPage(null)
     if (!name) return
     const next = await window.notes.renameEntry(path, name)
     await refreshTree()
@@ -132,9 +137,13 @@ export function PageList({ onCollapse }: { onCollapse?: () => void }): React.Rea
           <div
             key={p.file}
             className={`page-row${currentFile === p.file ? ' is-current' : ''}${dragOver === p.file ? ' is-drag-over' : ''}`}
-            draggable={renaming !== p.file}
-            onDragStart={() => {
+            draggable={renaming !== p.file && justCreatedPage !== p.file}
+            onDragStart={(e) => {
               drag.current = p.file
+              // Eigener MIME-Typ, damit NotebookRail eine hierher gezogene Seite (Verschieben in
+              // einen anderen Abschnitt) von einem internen Abschnitts-/Notizbuch-Zug unterscheiden
+              // kann — die Umsortierung innerhalb dieser Liste braucht das nicht, läuft über `drag`.
+              e.dataTransfer.setData('application/x-note-page', p.file)
             }}
             onDragOver={(e) => {
               e.preventDefault()
@@ -152,7 +161,7 @@ export function PageList({ onCollapse }: { onCollapse?: () => void }): React.Rea
             onContextMenu={(e) => pageMenu(e, p)}
             title={`„${p.title}“ — Rechtsklick für Umbenennen und Papierkorb`}
           >
-            {renaming === p.file ? (
+            {renaming === p.file || justCreatedPage === p.file ? (
               <InlineRename initial={p.title} onDone={(n) => void rename(p.file, n)} />
             ) : (
               <div

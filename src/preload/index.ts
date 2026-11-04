@@ -1,13 +1,22 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import { CH } from '../shared/ipc.js'
-import type { Page, PlatformApi, VaultChange } from '../shared/types.js'
+import type {
+  AiEvent,
+  AiInvokeRequest,
+  AiSettings,
+  AskContext,
+  Page,
+  PlatformApi,
+  VaultChange
+} from '../shared/types.js'
 
 const api: PlatformApi = {
-  getVaultPath: () => ipcRenderer.invoke(CH.vaultPath),
-  chooseVault: () => ipcRenderer.invoke(CH.vaultChoose),
   readTree: () => ipcRenderer.invoke(CH.treeRead),
+  addSpace: () => ipcRenderer.invoke(CH.spaceAdd),
+  renameSpace: (id, name) => ipcRenderer.invoke(CH.spaceRename, id, name),
+  removeSpace: (id) => ipcRenderer.invoke(CH.spaceRemove, id),
 
-  createNotebook: (name) => ipcRenderer.invoke(CH.notebookCreate, name),
+  createNotebook: (name, spaceId) => ipcRenderer.invoke(CH.notebookCreate, name, spaceId),
   createSection: (notebookPath, name) => ipcRenderer.invoke(CH.sectionCreate, notebookPath, name),
   createPage: (sectionPath, title) => ipcRenderer.invoke(CH.pageCreate, sectionPath, title),
 
@@ -19,8 +28,10 @@ const api: PlatformApi = {
     ipcRenderer.invoke(CH.assetImport, sectionPath, bytes, ext),
   openAsset: (sectionPath, asset) => ipcRenderer.invoke(CH.assetOpen, sectionPath, asset),
   readAsset: (sectionPath, asset) => ipcRenderer.invoke(CH.assetRead, sectionPath, asset),
+  notifyRecording: (active) => ipcRenderer.send(CH.recordingActive, active),
 
   renameEntry: (path, newName) => ipcRenderer.invoke(CH.entryRename, path, newName),
+  movePage: (file, targetSectionPath) => ipcRenderer.invoke(CH.pageMove, file, targetSectionPath),
   trashEntry: (path) => ipcRenderer.invoke(CH.entryTrash, path),
   setColor: (path, color) => ipcRenderer.invoke(CH.entrySetColor, path, color),
   setOrder: (containerPath, order) => ipcRenderer.invoke(CH.orderSet, containerPath, order),
@@ -36,7 +47,41 @@ const api: PlatformApi = {
     const listener = (): void => cb()
     ipcRenderer.on(CH.displayRestore, listener)
     return () => ipcRenderer.off(CH.displayRestore, listener)
-  }
+  },
+
+  aiAsk: (prompt: string, context: AskContext) => ipcRenderer.invoke(CH.aiAsk, prompt, context),
+  aiCancel: () => ipcRenderer.send(CH.aiCancel),
+  aiReset: () => ipcRenderer.send(CH.aiReset),
+  aiUndo: () => ipcRenderer.invoke(CH.aiUndo),
+
+  onAiEvent: (cb: (event: AiEvent) => void) => {
+    const listener = (_e: unknown, event: AiEvent): void => cb(event)
+    ipcRenderer.on(CH.aiEvent, listener)
+    return () => ipcRenderer.off(CH.aiEvent, listener)
+  },
+
+  // Gegenrichtung: der Hauptprozess fragt, der Renderer antwortet unter derselben Nummer. Die
+  // Antwort geht immer raus — auch im Fehlerfall, sonst wartet der Agent bis zum Zeitablauf.
+  onAiInvoke: (handler: (kind: string, payload: Record<string, unknown>) => Promise<unknown>) => {
+    const listener = (_e: unknown, req: AiInvokeRequest): void => {
+      handler(req.kind, req.payload).then(
+        (value) => ipcRenderer.send(CH.aiInvokeResult, { id: req.id, ok: true, value }),
+        (err: unknown) =>
+          ipcRenderer.send(CH.aiInvokeResult, {
+            id: req.id,
+            ok: false,
+            error: err instanceof Error ? err.message : String(err)
+          })
+      )
+    }
+    ipcRenderer.on(CH.aiInvoke, listener)
+    return () => ipcRenderer.off(CH.aiInvoke, listener)
+  },
+
+  aiGetSettings: () => ipcRenderer.invoke(CH.aiSettingsGet),
+  aiSetSettings: (next: AiSettings) => ipcRenderer.invoke(CH.aiSettingsSet, next),
+  aiSetActive: (id: string) => ipcRenderer.invoke(CH.aiActiveSet, id),
+  aiListModels: (profileId?: string) => ipcRenderer.invoke(CH.aiModels, profileId)
 }
 
 contextBridge.exposeInMainWorld('notes', api)

@@ -8,8 +8,11 @@ import { Backstage } from './components/Backstage.js'
 import { LinkPicker } from './components/LinkPicker.js'
 import { ImportDialog } from './components/ImportDialog.js'
 import { PageCanvas } from './components/PageCanvas.js'
+import { AiPanel } from './components/AiPanel.js'
+import { useAi } from './aiStore.js'
 import { containsPdf, filesToElements } from './util/insert.js'
 import { stepFontSize, watchSelection } from './util/richtext.js'
+import { handleAiInvoke } from './util/aiBridge.js'
 
 function usePersisted(key: string, fallback: number): [number, (v: number) => void] {
   const [value, setValue] = useState(() => {
@@ -33,19 +36,31 @@ function usePersistedFlag(key: string): [boolean, (v: boolean) => void] {
 export default function App(): React.ReactElement {
   const init = useStore((s) => s.init)
   const page = useStore((s) => s.page)
-  const vaultPath = useStore((s) => s.vaultPath)
+  const spaces = useStore((s) => s.spaces)
   const notice = useStore((s) => s.notice)
+  const noticeKey = useStore((s) => s.noticeKey)
+  const muteNotice = useStore((s) => s.muteNotice)
   const setNotice = useStore((s) => s.setNotice)
   const backstage = useStore((s) => s.backstage)
+  const aiOpen = useAi((s) => s.open)
+  const setAiOpen = useAi((s) => s.setOpen)
+  const listenAi = useAi((s) => s.listen)
+  const loadAiProfiles = useAi((s) => s.loadProfiles)
 
   const [nbWidth, setNbWidth] = usePersisted('ui-nb-width', 216)
   const [nbCollapsed, setNbCollapsed] = usePersistedFlag('ui-nb-collapsed')
   const [pagesWidth, setPagesWidth] = usePersisted('ui-pages-width', 240)
   const [pagesCollapsed, setPagesCollapsed] = usePersistedFlag('ui-pages-collapsed')
+  const [aiWidth, setAiWidth] = usePersisted('ui-ai-width', 340)
 
   useEffect(() => {
     void init()
   }, [init])
+
+  // Ereignisstrom des Assistenten und die Gegenrichtung (Hauptprozess fragt den Renderer).
+  useEffect(() => listenAi(), [listenAi])
+  useEffect(() => void loadAiProfiles(), [loadAiProfiles])
+  useEffect(() => window.notes.onAiInvoke(handleAiInvoke), [])
 
   // Das Menüband formatiert die zuletzt im Text gesetzte Auswahl — die muss laufend mitlaufen.
   useEffect(() => watchSelection(), [])
@@ -119,6 +134,16 @@ export default function App(): React.ReactElement {
         if (state.selection.length || state.selectedStrokes.length) {
           state.setSelection([])
           state.setSelectedStrokes([])
+        }
+        return
+      }
+      // Strg+F springt ins Suchfeld im Menüband — dorthin, wo in Office auch gesucht wird.
+      if (e.ctrlKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault()
+        const input = document.getElementById('notes-search-input')
+        if (input instanceof HTMLInputElement) {
+          input.focus()
+          input.select()
         }
         return
       }
@@ -255,6 +280,11 @@ export default function App(): React.ReactElement {
               {notice && (
                 <div className="notice">
                   <span>{notice}</span>
+                  {noticeKey && (
+                    <button className="ghost small" onClick={() => muteNotice(noticeKey)}>
+                      nicht mehr anzeigen
+                    </button>
+                  )}
                   <button className="ghost small" onClick={() => setNotice(null)}>
                     ok
                   </button>
@@ -266,9 +296,9 @@ export default function App(): React.ReactElement {
             <div className="welcome">
               <h1>Project Notes</h1>
               <p>
-                {vaultPath
+                {spaces.length
                   ? 'Links ein Notizbuch und einen Abschnitt anlegen, dann eine Seite öffnen.'
-                  : 'Zuerst einen Notiz-Ordner wählen — am besten in der Nextcloud, dann synchronisiert sich alles von selbst.'}
+                  : 'Zuerst einen Speicherort wählen — am besten einen Ordner in der Nextcloud, dann synchronisiert sich alles von selbst.'}
               </p>
               <ul className="welcome-hints">
                 <li>Irgendwo auf die Seite klicken und lostippen.</li>
@@ -278,6 +308,20 @@ export default function App(): React.ReactElement {
             </div>
           )}
         </main>
+
+        {/* Der Assistent ist dieselbe einklappbare Spalte wie links, nur rechts angeschlagen. */}
+        <ResizablePane
+          width={aiWidth}
+          minWidth={260}
+          maxWidth={620}
+          collapsed={!aiOpen}
+          onWidthChange={setAiWidth}
+          collapsedLabel="Assistent"
+          onExpand={() => setAiOpen(true)}
+          side="right"
+        >
+          <AiPanel onCollapse={() => setAiOpen(false)} />
+        </ResizablePane>
       </div>
       {backstage && <Backstage />}
       <LinkPicker />

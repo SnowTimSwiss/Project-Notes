@@ -14,8 +14,12 @@ export const MIN_SHAPE = 12
 /**
  * Geometrie einer Form im eigenen Pixelraster (0,0 bis w,h). Bewusst ohne viewBox-Skalierung:
  * ein gestrecktes viewBox würde auch die Linienstärke verzerren.
+ *
+ * Exportiert, weil der Rasterer für den KI-Assistenten (canvas/rasterize.tsx) dieselben Formen
+ * zeichnen muss — nachgebaut würden die beiden über kurz oder lang auseinanderlaufen und das
+ * Modell sähe etwas anderes als der Mensch.
  */
-function geometry(shape: ShapeKind, w: number, h: number, inset: number): React.ReactNode {
+export function geometry(shape: ShapeKind, w: number, h: number, inset: number): React.ReactNode {
   const x0 = inset
   const y0 = inset
   const x1 = Math.max(inset, w - inset)

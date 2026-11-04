@@ -1,6 +1,9 @@
+// BLOCKQUOTE steht hier, weil execCommand('indent') in Chromium genau das erzeugt: einen
+// Blockquote mit margin-left. Ohne ihn (und ohne margin in safeStyle) hat der Sanitizer jede
+// Einrückung beim nächsten Speichern wieder weggeräumt — das Einrücken „ging nicht".
 const ALLOWED_TAGS = new Set([
   'B', 'STRONG', 'I', 'EM', 'U', 'S', 'BR', 'P', 'DIV', 'SPAN',
-  'UL', 'OL', 'LI', 'H1', 'H2', 'H3', 'CODE', 'PRE', 'A', 'FONT'
+  'UL', 'OL', 'LI', 'H1', 'H2', 'H3', 'CODE', 'PRE', 'A', 'FONT', 'BLOCKQUOTE'
 ])
 
 // Ausrichtung landet als style="text-align:…" auf dem Blockelement — auch auf Überschriften und
@@ -18,7 +21,8 @@ const ALLOWED_ATTRS: Record<string, Set<string>> = {
   H3: STYLE_ONLY,
   UL: STYLE_ONLY,
   OL: STYLE_ONLY,
-  LI: STYLE_ONLY
+  LI: STYLE_ONLY,
+  BLOCKQUOTE: STYLE_ONLY
 }
 
 /** Nur Farbe/Gewicht/Kursiv/Ausrichtung aus style übernehmen — kein url(), kein position, kein content. */
@@ -28,6 +32,8 @@ function safeStyle(value: string): string {
     .map((d) => d.trim())
     .filter((d) =>
       /^(color|background-color|font-weight|font-style|text-decoration|text-align)\s*:\s*[#\w(),.%\s-]+$/i.test(d) ||
+      // Einrückung: der Blockquote aus execCommand('indent') bringt margin mit, Listen nicht.
+      /^(margin|margin-left|padding|padding-left|border)\s*:\s*[\w.%\s-]+$/i.test(d) ||
       /^font-size\s*:\s*\d{1,3}(\.\d+)?(px|em)$/i.test(d)
     )
     .join('; ')

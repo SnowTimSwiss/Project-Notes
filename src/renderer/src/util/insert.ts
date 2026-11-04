@@ -2,7 +2,7 @@ import * as pdfjs from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { ulid } from 'ulid'
 import type { FileElement, ImageElement, PdfPageElement } from '@shared/types.js'
-import { FILE_BOX } from './elements.js'
+import { FILE_BOX } from '@shared/elements.js'
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
 

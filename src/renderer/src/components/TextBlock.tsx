@@ -1,7 +1,8 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { TextElement } from '@shared/types.js'
 import { useStore } from '../store.js'
 import { sanitizeHtml } from '../util/sanitize.js'
+import { saveSelectionNow } from '../util/richtext.js'
 import { startGroupDrag } from '../util/groupDrag.js'
 import { followNoteLink } from '../util/notelink.js'
 
@@ -16,6 +17,10 @@ export function TextBlock({ el, selected, editing, zoom }: Props): React.ReactEl
   const body = useRef<HTMLDivElement>(null)
   const snapshot = useRef<string>(el.html)
   const syncTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // Frisch per Klick angelegter Block: erst nur der blinkende Cursor, keine Kastenoptik — die
+  // kommt erst mit dem ersten getippten Buchstaben, damit ein Fehlklick nicht wie ein Textfeld
+  // aussieht. Einmal gekippt bleibt es so, auch wenn wieder alles gelöscht wird.
+  const [pending, setPending] = useState(!el.html)
   const commit = useStore((s) => s.commit)
   const patchEl = useStore((s) => s.patchEl)
   const setSelection = useStore((s) => s.setSelection)
@@ -44,8 +49,15 @@ export function TextBlock({ el, selected, editing, zoom }: Props): React.ReactEl
   // Getipptes läuft laufend in den Store, sonst speichert das Autosave den Stand von vorher —
   // beim Schließen mitten im Satz wäre der Text verloren. Der Undo-Eintrag entsteht erst bei blur.
   const onInput = (e: React.FormEvent<HTMLDivElement>): void => {
+    if (pending && body.current?.textContent) setPending(false)
     // „@“ ist der Einstieg in eine Verknüpfung — wie eine Erwähnung in einem Chat.
-    if ((e.nativeEvent as InputEvent).data === '@') setLinkPicker({ fromAt: true })
+    if ((e.nativeEvent as InputEvent).data === '@') {
+      // Die Schreibmarke jetzt merken, nicht später: selectionchange feuert in Chromium erst am
+      // Ende der Aufgabe — bis dahin hat der Picker den Fokus, und gemerkt wäre die Stelle VOR
+      // dem @. Genau daher blieb das @ stehen (und ein Zeichen davor verschwand).
+      saveSelectionNow()
+      setLinkPicker({ fromAt: true })
+    }
     if (syncTimer.current) clearTimeout(syncTimer.current)
     syncTimer.current = setTimeout(() => {
       const node = body.current
@@ -67,6 +79,15 @@ export function TextBlock({ el, selected, editing, zoom }: Props): React.ReactEl
     }
     if (html === snapshot.current) return
     commit([{ t: 'updEl', id: el.id, before: { html: snapshot.current }, after: { html } }])
+  }
+
+  // Tab rückt ein statt den Fokus weiterzureichen — im Text erwartet man das so, und ohne
+  // eigenen Griff springt der Fokus aus dem Block heraus.
+  const onKeyDown = (e: React.KeyboardEvent): void => {
+    if (e.key !== 'Tab') return
+    e.preventDefault()
+    e.stopPropagation()
+    document.execCommand(e.shiftKey ? 'outdent' : 'indent')
   }
 
   const onPaste = (e: React.ClipboardEvent): void => {
@@ -115,7 +136,7 @@ export function TextBlock({ el, selected, editing, zoom }: Props): React.ReactEl
 
   return (
     <div
-      className={`text-block${selected ? ' is-selected' : ''}${editing ? ' is-editing' : ''}`}
+      className={`text-block${selected ? ' is-selected' : ''}${editing ? ' is-editing' : ''}${pending ? ' is-pending' : ''}`}
       style={{ left: el.x, top: el.y, width: el.w, zIndex: el.z }}
       data-el-id={el.id}
     >
@@ -129,6 +150,7 @@ export function TextBlock({ el, selected, editing, zoom }: Props): React.ReactEl
         onFocus={onFocus}
         onBlur={onBlur}
         onInput={onInput}
+        onKeyDown={onKeyDown}
         onClick={onClick}
         onPaste={onPaste}
       />

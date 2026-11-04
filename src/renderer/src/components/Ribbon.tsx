@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useStore, type RibbonTab, type Tool } from '../store.js'
+import { useAi } from '../aiStore.js'
 import { containsPdf, filesToElements } from '../util/insert.js'
 import { newTable } from './TableBlock.js'
 import { ShapePreview } from './ShapeBlock.js'
@@ -22,17 +23,56 @@ import {
   LassoIcon,
   MarkerIcon,
   MoonIcon,
+  MicIcon,
   NumberListIcon,
   PenIcon,
   LinkIcon,
   RedoIcon,
   SunIcon,
+  SparkIcon,
   TableIcon,
   UndoIcon
 } from './icons.js'
 
 function formatTime(ms: number): string {
   return new Date(ms).toLocaleTimeString('de-CH', { hour: '2-digit', minute: '2-digit' })
+}
+
+function formatElapsed(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000))
+  const m = Math.floor(total / 60)
+  const s = total % 60
+  return `${m}:${s.toString().padStart(2, '0')}`
+}
+
+/**
+ * Eigene Komponente statt Teil der grossen Ribbon-Funktion: die Sekundenuhr soll nur dieses
+ * kleine Abzeichen neu rendern, nicht das ganze (schwere) Menüband. Bleibt sichtbar, egal welches
+ * Register offen ist — genau der Punkt, wenn man während der Aufnahme woanders weiterschreibt.
+ */
+function RecordingBadge(): React.ReactElement | null {
+  const recording = useStore((s) => s.recording)
+  const stopRecording = useStore((s) => s.stopRecording)
+  const [now, setNow] = useState(() => Date.now())
+
+  useEffect(() => {
+    if (!recording) return
+    const id = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(id)
+  }, [recording])
+
+  if (!recording) return null
+
+  return (
+    <button
+      className="recording-badge"
+      onClick={() => void stopRecording()}
+      title={`Aufnahme läuft auf „${recording.pageTitle}“ — klicken zum Stoppen`}
+    >
+      <span className="recording-dot" />
+      Aufnahme {formatElapsed(now - recording.startedAt)}
+    </button>
+  )
 }
 
 const TABS: { id: RibbonTab; label: string }[] = [
@@ -193,6 +233,12 @@ export function Ribbon(): React.ReactElement {
   const penSize = useStore((s) => s.penSize)
   const highlighterColor = useStore((s) => s.highlighterColor)
   const setPen = useStore((s) => s.setPen)
+  const setHighlighterColor = useStore((s) => s.setHighlighterColor)
+  const recording = useStore((s) => s.recording)
+  const startRecording = useStore((s) => s.startRecording)
+  const stopRecording = useStore((s) => s.stopRecording)
+  const aiOpen = useAi((s) => s.open)
+  const setAiOpen = useAi((s) => s.setOpen)
   const page = useStore((s) => s.page)
   const setBackground = useStore((s) => s.setBackground)
   const viewport = useStore((s) => s.viewport)
@@ -343,6 +389,8 @@ export function Ribbon(): React.ReactElement {
         ))}
 
         <SearchBox />
+
+        <RecordingBadge />
 
         <div className="ribbon-quick">
           <button className="rb-icon" onClick={undo} title="Rückgängig (Strg+Z)" disabled={noPage}>
@@ -573,6 +621,17 @@ export function Ribbon(): React.ReactElement {
                 ))}
               </span>
             </Group>
+
+            <Group label="Assistent">
+              <button
+                className={`rb-btn rb-btn-wide${aiOpen ? ' is-active' : ''}`}
+                onClick={() => setAiOpen(!aiOpen)}
+                title="Fragen zu den Notizen stellen — der Assistent sucht, liest Seiten und sieht sich Handschrift und Skizzen an"
+              >
+                <SparkIcon size={18} />
+                <span>{aiOpen ? 'Assistent zu' : 'Assistent'}</span>
+              </button>
+            </Group>
           </>
         )}
 
@@ -606,7 +665,7 @@ export function Ribbon(): React.ReactElement {
                     key={c}
                     className={`swatch square${(tool === 'highlighter' ? highlighterColor : penColor) === c ? ' is-active' : ''}`}
                     style={{ background: c }}
-                    onClick={() => setPen({ color: c })}
+                    onClick={() => (tool === 'highlighter' ? setHighlighterColor(c) : setPen({ color: c }))}
                     title={c}
                   />
                 ))}
@@ -654,6 +713,19 @@ export function Ribbon(): React.ReactElement {
               >
                 <LinkIcon size={18} />
                 <span>Verknüpfung</span>
+              </button>
+              <button
+                className={`rb-btn rb-btn-wide${recording ? ' is-active' : ''}`}
+                onClick={() => void (recording ? stopRecording() : startRecording())}
+                disabled={!recording && noPage}
+                title={
+                  recording
+                    ? `Aufnahme läuft auf „${recording.pageTitle}“ — hier stoppen`
+                    : 'Nimmt Ton auf und hängt ihn beim Stoppen an diese Seite — läuft weiter, auch wenn man zwischendurch auf eine andere Seite wechselt'
+                }
+              >
+                <MicIcon size={18} />
+                <span>{recording ? 'Aufnahme stoppen' : 'Audio aufnehmen'}</span>
               </button>
             </Group>
 

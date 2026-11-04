@@ -1,14 +1,110 @@
 # Project Notes
 
-Eine einfache OneNote-artige Desktop-Notizapp mit freiem Canvas, Stiftunterstützung und PDF-Import.
+Eine OneNote-artige Notizapp für den Schreibtisch: freie Fläche statt Seitenränder, Stift und
+Tastatur gleichberechtigt, und alles liegt als lesbare Dateien in einem Ordner deiner Wahl —
+gern in Nextcloud, Dropbox oder einem git-Repo.
 
-## Struktur
+Dazu ein eingebauter Assistent, der deine Notizen wirklich kennt: er liest Text, Handschrift,
+eingefügte PDF-Seiten und angehängte Office-Dateien, und er kann Seiten anlegen und ändern.
+Wahlweise vollständig lokal über [Ollama](https://ollama.com).
 
-- `src/main/` – Electron-Hauptprozess
-- `src/preload/` – Preload-Bridge
-- `src/renderer/` – Benutzeroberfläche
-- `src/shared/` – Geteilte Typen und Hilfsfunktionen
+## Was drin ist
+
+- **Freie Fläche** mit Zoom und Verschieben, Hintergrund wahlweise liniert, kariert, punktiert
+  oder leer. Text sitzt auf den Linien, auf jeder Zoomstufe.
+- **Stift** mit Druckempfindlichkeit, Textmarker, Radierer und Lasso.
+- **Blöcke**: Text (fett/kursiv, Überschriften, Listen, Einrückung, Farben), Tabellen, Formen,
+  Bilder, PDF-Seiten, Dateianhänge und Tonaufnahmen.
+- **Verknüpfungen** zwischen Seiten per `@` — wie eine Erwähnung im Chat.
+- **Volltextsuche** über den ganzen Vault, inklusive transkribierter Handschrift.
+- **Assistent** in der rechten Spalte: fragen, suchen lassen, ändern lassen (siehe unten).
+- **Undo** über alles, was das Programm tut — auch über das, was der Assistent tut.
+
+## Wie die Notizen liegen
+
+Notizbuch, Abschnitt, Seite sind Ordner und Dateien, nichts weiter:
+
+```
+Vault/
+  Mathe/                     ← Notizbuch      (.notebook.json: Reihenfolge, Farbe)
+    Analysis/                ← Abschnitt      (.section.json)
+      Ableitungen.page.json  ← Seite
+      Ableitungen.ink.json   ← erkannte Handschrift (abgeleitet, jederzeit löschbar)
+      assets/                ← Bilder, PDFs, Anhänge, inhaltsadressiert benannt
+  .trash/                    ← Gelöschtes, nach Zeitstempel
+```
+
+Seiten **müssen** in einem Abschnitt liegen; eine Datei direkt im Notizbuch-Ordner taucht im
+Fenster nicht auf. Geschrieben wird atomar, und wenn dieselbe Seite auf zwei Geräten verändert
+wurde, legt das Programm eine Konfliktkopie an, statt etwas zu überschreiben.
+
+Ein **Speicherort** ist ein solcher `Vault/`-Ordner. Man kann mehrere hinterlegen, z. B. einen in
+der Nextcloud und einen auf dem Firmenserver (*Datei → Speicherorte*). Die Notizbücher aller
+Speicherorte stehen zusammen in der Liste, jeweils unter dem Namen ihres Speicherorts. Seiten
+lassen sich über Speicherorte hinweg verschieben. Ein Ordner, der gerade nicht erreichbar ist,
+wird als *nicht erreichbar* angezeigt und nie still neu angelegt. Einen Speicherort entfernen
+heisst nur, ihn aus der Liste nehmen — die Dateien bleiben liegen.
+
+## Entwicklung
+
+Voraussetzung: Node 20 oder neuer.
+
+```bash
+npm install
+npm run dev        # Entwicklungsfenster mit Hot Reload
+npm run typecheck  # tsc --noEmit
+npm run build      # electron-vite build
+npm run dist       # Pakete bauen: .rpm, .deb, AppImage (Linux)
+npm run dist:win   # Windows-Installer
+```
+
+Aufbau:
+
+- `src/main/` – Electron-Hauptprozess: Vault, Suche, Dateiwächter, Assistent
+- `src/main/ai/` – Agenten-Schleife, Werkzeuge, Anbieter, Office-Formate
+- `src/preload/` – Preload-Bridge (`window.notes`)
+- `src/renderer/` – Oberfläche (React, zustand)
+- `src/shared/` – Typen und Hilfsfunktionen für beide Seiten
 - `flatpak/` – Flatpak-Metadaten
+
+## Der Assistent
+
+Einzurichten unter *Datei → Assistent*. Ein Modell ist ein **Profil** aus Adresse, Protokoll,
+Schlüssel und Modellnamen; man legt sich mehrere an und schaltet im Chat zwischen ihnen um.
+
+| Woher | Adresse | Protokoll |
+|---|---|---|
+| Ollama auf diesem Rechner | `http://localhost:11434` | Ollama |
+| Ollama Cloud | `https://ollama.com` + Schlüssel | Ollama |
+| Groq, OpenRouter, Mistral … | z. B. `https://api.groq.com/openai/v1` + Schlüssel | OpenAI-kompatibel |
+
+Für den lokalen Betrieb genügt `ollama serve` und ein Modell mit Werkzeug- und Bildverständnis,
+etwa `ollama pull gemma4`. Zwei Modellplätze je Profil, weil das beste Werkzeugmodell und das
+beste Vision-Modell selten dasselbe sind.
+
+Der Assistent arbeitet von billig nach teuer: erst die Textübersicht einer Seite, dann die
+gespeicherte Handschrift, dann die Textebene einer PDF — und erst zuletzt ein Bild. Handschrift
+wird genau einmal erkannt und in `<Seite>.ink.json` gemerkt; erst wenn sich die Striche ändern,
+rechnet er neu. Was er tut, steht aufklappbar im Verlauf, und unter jeder Antwort, die etwas
+verändert hat, steht ein **„zurücknehmen"**.
+
+Schlüssel liegen im Hauptprozess und werden nie ins Fenster gereicht. Der Assistent kommt an
+nichts heran ausser an den Vault-Ordner. Bei einem Cloud-Anbieter verlässt der abgefragte Inhalt
+den Rechner — bei lokalem Ollama nicht.
+
+## Tastatur
+
+| | |
+|---|---|
+| `Strg+Z` / `Strg+Y` | Rückgängig / Wiederholen |
+| `Strg+F` | Suche |
+| `Strg+K` | Verknüpfung einfügen (oder einfach `@` tippen) |
+| `Tab` / `Shift+Tab` | Einrücken / ausrücken |
+| `Strg+D` | Auswahl duplizieren |
+| `Strg+0` | Zoom zurücksetzen |
+| `Strg+<` / `Strg+>` | Schrift kleiner / größer |
+| `Strg+F1` | Menüband ein- und ausklappen |
+| `Esc` | Auswahl aufheben, Werkzeug zurücksetzen, Dialog schliessen |
 
 ## Lizenz
 
