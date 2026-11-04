@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url'
 import { app, BrowserWindow, dialog, net, protocol, session, shell } from 'electron'
 import { installDisplayRecovery } from './display.js'
 import { applySpaces, isRecordingActive, registerIpc } from './ipc.js'
+import { ensureLocal } from './placeholders.js'
 import * as vault from './vault.js'
 import { stopWatching } from './watcher.js'
 
@@ -170,6 +171,7 @@ app.whenReady().then(async () => {
     } catch {
       return new Response('Nicht im Vault erreichbar', { status: 404 })
     }
+    await ensureLocal(target).catch(() => {})
     const ranged = await rangeResponse(request, target)
     return ranged ?? net.fetch(pathToFileURL(target).toString())
   })
