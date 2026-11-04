@@ -81,6 +81,7 @@ export function PageCanvas(): React.ReactElement {
   const removeSelected = useStore((s) => s.removeSelected)
   const duplicateSelected = useStore((s) => s.duplicateSelected)
   const raiseSelected = useStore((s) => s.raiseSelected)
+  const selectAll = useStore((s) => s.selectAll)
 
   const setViewport = useStore((s) => s.setViewport)
   const setSelection = useStore((s) => s.setSelection)
@@ -247,8 +248,8 @@ export function PageCanvas(): React.ReactElement {
           })
           .map((el) => el.id)
 
-        setSelectedStrokes(strokeIds)
         setSelection(elIds)
+        setSelectedStrokes(strokeIds)
       }
       setLassoPath(null)
     }
@@ -539,8 +540,7 @@ export function PageCanvas(): React.ReactElement {
               kind: 'item',
               label: 'Alles auswählen',
               onSelect: () => {
-                setSelection(page.elements.map((el) => el.id))
-                setSelectedStrokes(page.strokes.map((s) => s.id))
+                selectAll()
               }
             }
           ]

@@ -132,6 +132,13 @@ export default function App(): React.ReactElement {
         state.duplicateSelected()
         return
       }
+      // Ausserhalb von Textfeldern wählt Strg+A die ganze Seite aus — innerhalb eines Textblocks
+      // bleibt es wie gewohnt beim Text.
+      if (e.ctrlKey && e.key.toLowerCase() === 'a' && !inText && !state.backstage) {
+        e.preventDefault()
+        state.selectAll()
+        return
+      }
       // Word-Kürzel für die Schriftgröße; auf der Schweizer Tastatur liegen < und > auf
       // derselben Taste, deshalb zählt hier das Zeichen und nicht der Tastencode.
       if (e.ctrlKey && (e.key === '>' || e.key === '<')) {

@@ -131,6 +131,8 @@ interface State {
   addTextAt(x: number, y: number): string
   addElements(elements: PageElement[]): void
   removeSelected(): void
+  /** Wählt alle Elemente und Striche der offenen Seite aus (Strg+A ausserhalb von Text). */
+  selectAll(): void
   /** Auswahl (Elemente und Striche) versetzt kopieren — die Kopie ist danach ausgewählt. */
   duplicateSelected(): void
   /** Ebenen der ausgewählten Elemente ganz nach vorn bzw. ganz nach hinten schieben. */
@@ -415,6 +417,15 @@ export const useStore = create<State>((set, get) => ({
     ])
     set({ selection: [], selectedStrokes: [], editingId: null })
   },
+  selectAll() {
+    const page = get().page
+    if (!page) return
+    set({
+      selection: page.elements.map((el) => el.id),
+      selectedStrokes: page.strokes.map((s) => s.id),
+      editingId: null
+    })
+  },
 
   duplicateSelected() {
     const { page, selection, selectedStrokes } = get()
@@ -511,7 +522,9 @@ export const useStore = create<State>((set, get) => ({
     })
   },
   setSelection(ids) {
-    set({ selection: ids })
+    // Eine Elementauswahl ersetzt eine Strichauswahl. Sonst bliebe nach einem Lasso eine
+    // unsichtbare Strichauswahl aktiv, die beim nächsten Delete mitgelöscht würde.
+    set({ selection: ids, selectedStrokes: [] })
   },
   setSelectedStrokes(ids) {
     set({ selectedStrokes: ids })
