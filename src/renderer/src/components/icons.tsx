@@ -222,6 +222,26 @@ export const NumberListIcon = (p: IconProps = {}): React.ReactElement =>
 export const PaperclipIcon = (p: IconProps = {}): React.ReactElement =>
   svg(<path d="M10.5 4.2 5.6 9.1a1.7 1.7 0 0 0 2.4 2.4l4.9-4.9a3 3 0 0 0-4.3-4.3L3.9 7.2a4.4 4.4 0 0 0 6.2 6.2l2.6-2.6" />, p)
 
+export const MicIcon = (p: IconProps = {}): React.ReactElement =>
+  svg(
+    <>
+      <path d="M8 2.5a2 2 0 0 1 2 2v3.5a2 2 0 0 1-4 0V4.5a2 2 0 0 1 2-2z" />
+      <path d="M4.5 7.5a3.5 3.5 0 0 0 7 0" />
+      <path d="M8 11v2.5M6 13.5h4" />
+    </>,
+    p
+  )
+
+/** Funkeln — das übliche Zeichen für „hier hilft ein Modell mit". */
+export const SparkIcon = (p: IconProps = {}): React.ReactElement =>
+  svg(
+    <>
+      <path d="M6.5 2.5 7.6 5.4 10.5 6.5 7.6 7.6 6.5 10.5 5.4 7.6 2.5 6.5 5.4 5.4z" />
+      <path d="M11.5 9 12.2 10.8 14 11.5 12.2 12.2 11.5 14 10.8 12.2 9 11.5 10.8 10.8z" />
+    </>,
+    p
+  )
+
 export const ShapeGlyph = ({
   shape,
   size = 18

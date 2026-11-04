@@ -1,6 +1,6 @@
 import type { FileElement } from '@shared/types.js'
 import { useStore } from '../store.js'
-import { FILE_BOX } from '../util/elements.js'
+import { FILE_BOX } from '@shared/elements.js'
 import { startGroupDrag } from '../util/groupDrag.js'
 import { PaperclipIcon } from './icons.js'
 

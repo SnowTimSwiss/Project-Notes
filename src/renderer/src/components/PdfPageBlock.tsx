@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import * as pdfjs from 'pdfjs-dist'
 import type { PdfPageElement } from '@shared/types.js'
 import { useStore } from '../store.js'
 import { startGroupDrag } from '../util/groupDrag.js'
+import { loadPdfDoc } from '../util/pdfdoc.js'
 
 interface Props {
   el: PdfPageElement
@@ -13,32 +13,6 @@ interface Props {
 
 /** Auflösung, mit der eine Seite gerastert wird — genug, um beim Reinzoomen scharf zu bleiben. */
 const RENDER_SCALE = 2
-
-/**
- * Ein pdf.js-Dokument pro geöffneter PDF, nicht pro Seiten-Element: eine 100-seitige Vorlesung
- * liegt als 100 Elemente auf der Seite, soll aber nur einmal geparst werden. Lebt nur für die
- * Dauer der Sitzung im Speicher, kein Problem bei der überschaubaren Zahl an PDFs pro Notizbuch.
- */
-const docCache = new Map<string, Promise<pdfjs.PDFDocumentProxy>>()
-
-/**
- * Die Bytes kommen bewusst per IPC statt per pdf.js-eigenem fetch() gegen notes-asset:// — pdf.js
- * fetcht im Worker, und das gegen ein privilegiertes Custom-Schema per fetch() verlässlich
- * CORS-frei zu bekommen, ist ein Fass ohne Boden. importAsset/readPage laufen längst so, hier
- * also derselbe bewährte Weg statt eines neuen, wackligen.
- */
-function loadDoc(sectionPath: string, asset: string): Promise<pdfjs.PDFDocumentProxy> {
-  const key = `${sectionPath}/${asset}`
-  let doc = docCache.get(key)
-  if (!doc) {
-    doc = window.notes
-      .readAsset(sectionPath, asset)
-      .then((bytes) => pdfjs.getDocument({ data: bytes }).promise)
-    doc.catch(() => docCache.delete(key))
-    docCache.set(key, doc)
-  }
-  return doc
-}
 
 /** Wie ImageBlock, nur dass das Bild nicht aus einer fertigen Datei kommt, sondern bei jedem
  *  Öffnen aus der Original-PDF gerastert wird — siehe pdfElements() in insert.ts. */
@@ -53,7 +27,7 @@ export function PdfPageBlock({ el, sectionPath, selected, zoom }: Props): React.
   useEffect(() => {
     let cancelled = false
     setFailed(false)
-    loadDoc(sectionPath, el.asset)
+    loadPdfDoc(sectionPath, el.asset)
       .then((doc) => doc.getPage(el.page))
       .then(async (page) => {
         const canvas = canvasRef.current

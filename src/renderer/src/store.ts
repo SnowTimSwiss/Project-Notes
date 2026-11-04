@@ -2,70 +2,32 @@ import { create } from 'zustand'
 import { ulid } from 'ulid'
 import { translateBbox, translatePoints } from './canvas/ink.js'
 import { filesToElements, type PdfImportMode } from './util/insert.js'
-import type { Page, PageElement, ShapeKind, Stroke, TextElement, VaultTree } from '@shared/types.js'
+import { bottomEdge } from '@shared/elements.js'
+import { beginRecording, type RecordingHandle } from './util/recording.js'
+import type {
+  AudioElement,
+  Page,
+  PageElement,
+  ShapeKind,
+  SpaceInfo,
+  Stroke,
+  TextElement,
+  VaultTree
+} from '@shared/types.js'
 import type { Viewport } from './canvas/ink.js'
 import { applyTheme, rememberTheme, resolveTheme, type Theme } from './theme.js'
+import { applyOps, invert, type Op } from '@shared/ops.js'
+
+export type { Op }
 
 export type Tool = 'select' | 'pen' | 'highlighter' | 'eraser' | 'lasso' | 'shape'
 
 /** Menüband-Register wie in Office. 'file' ist kein Register, sondern die Backstage-Ansicht. */
 export type RibbonTab = 'start' | 'draw' | 'insert' | 'view'
 
-export type Op =
-  | { t: 'addStroke'; stroke: Stroke }
-  | { t: 'delStroke'; stroke: Stroke }
-  | { t: 'updStroke'; id: string; before: Partial<Stroke>; after: Partial<Stroke> }
-  | { t: 'addEl'; el: PageElement }
-  | { t: 'delEl'; el: PageElement }
-  | { t: 'updEl'; id: string; before: Partial<PageElement>; after: Partial<PageElement> }
-
-function invert(op: Op): Op {
-  switch (op.t) {
-    case 'addStroke':
-      return { t: 'delStroke', stroke: op.stroke }
-    case 'delStroke':
-      return { t: 'addStroke', stroke: op.stroke }
-    case 'updStroke':
-      return { t: 'updStroke', id: op.id, before: op.after, after: op.before }
-    case 'addEl':
-      return { t: 'delEl', el: op.el }
-    case 'delEl':
-      return { t: 'addEl', el: op.el }
-    case 'updEl':
-      return { t: 'updEl', id: op.id, before: op.after, after: op.before }
-  }
-}
-
-function applyOps(page: Page, ops: Op[]): Page {
-  let elements = page.elements
-  let strokes = page.strokes
-  for (const op of ops) {
-    switch (op.t) {
-      case 'addStroke':
-        strokes = [...strokes, op.stroke]
-        break
-      case 'delStroke':
-        strokes = strokes.filter((s) => s.id !== op.stroke.id)
-        break
-      case 'updStroke':
-        strokes = strokes.map((s) => (s.id === op.id ? { ...s, ...op.after } : s))
-        break
-      case 'addEl':
-        elements = [...elements, op.el]
-        break
-      case 'delEl':
-        elements = elements.filter((e) => e.id !== op.el.id)
-        break
-      case 'updEl':
-        elements = elements.map((e) => (e.id === op.id ? ({ ...e, ...op.after } as PageElement) : e))
-        break
-    }
-  }
-  return { ...page, elements, strokes }
-}
-
 interface State {
-  vaultPath: string | null
+  /** Die Speicherorte, in ihrer Reihenfolge. Leer, solange noch keiner eingerichtet ist. */
+  spaces: SpaceInfo[]
   tree: VaultTree | null
 
   currentFile: string | null
@@ -74,11 +36,16 @@ interface State {
   dirty: boolean
   rev: number
   notice: string | null
+  /** Kennung der aktuellen Meldung, falls sie sich dauerhaft abschalten lässt. */
+  noticeKey: string | null
 
   /** Welches Notizbuch/welcher Abschnitt gerade in der Navigation aufgeklappt ist —
    *  unabhängig davon, ob überhaupt eine Seite offen ist. */
   activeNotebook: string | null
   activeSection: string | null
+  /** Eben erst angelegte Seite — die Seitenliste öffnet dafür einmalig das Namensfeld, genau wie
+   *  bei einem neuen Abschnitt. Egal ob die Erstellung von dort oder aus dem Kontextmenü kam. */
+  justCreatedPage: string | null
 
   tool: Tool
   ribbonTab: RibbonTab
@@ -109,10 +76,21 @@ interface State {
   undoStack: Op[][]
   redoStack: Op[][]
 
+  /** Läuft gerade eine Tonaufnahme — welche Seite sie startete, und seit wann. Bleibt gesetzt,
+   *  auch wenn man inzwischen auf eine andere Seite navigiert (siehe util/recording.ts). */
+  recording: { file: string; sectionPath: string; pageTitle: string; startedAt: number } | null
+
   init(): Promise<void>
-  chooseVault(): Promise<void>
+  /** Fügt einen Ordner als Speicherort hinzu — die Notizbücher erscheinen danach in der Liste. */
+  addSpace(): Promise<void>
+  renameSpace(id: string, name: string): Promise<void>
+  /** Nimmt den Speicherort nur aus der Liste; die Dateien bleiben liegen. */
+  removeSpace(id: string): Promise<void>
   refreshTree(): Promise<void>
   openPage(file: string): Promise<void>
+  /** Verschiebt eine Seite in einen anderen Abschnitt (per Drag&Drop aus der Seitenliste) — bleibt
+   *  sie gerade geöffnet, wird sie unter dem neuen Pfad nahtlos weitergeführt. */
+  movePage(file: string, targetSectionPath: string): Promise<void>
   reloadPage(): Promise<void>
   save(): Promise<void>
 
@@ -153,18 +131,131 @@ interface State {
   cancelImport(): void
   resolveImport(mode: PdfImportMode): Promise<void>
   setPen(patch: { color?: string; size?: number }): void
+  setHighlighterColor(color: string): void
   setShapeStyle(patch: { kind?: ShapeKind; stroke?: string; fill?: string | null; width?: number }): void
   setSelection(ids: string[]): void
   setSelectedStrokes(ids: string[]): void
   setEditing(id: string | null): void
   setViewport(next: Viewport): void
-  setNotice(text: string | null): void
+  /** `key` macht die Meldung abschaltbar („nicht mehr anzeigen"). */
+  setNotice(text: string | null, key?: string): void
+  /** Blendet diese Art Meldung künftig aus; gemerkt im Browserspeicher dieses Rechners. */
+  muteNotice(key: string): void
   setBackground(background: Page['background']): void
   setActiveNotebook(path: string | null): void
   setActiveSection(path: string | null): void
+  setJustCreatedPage(file: string | null): void
+
+  /** Startet die Mikrofonaufnahme auf der gerade offenen Seite. */
+  startRecording(): Promise<void>
+  /** Stoppt sie und hängt das Ergebnis an die Seite an, auf der sie gestartet wurde — auch wenn
+   *  inzwischen eine andere Seite offen ist. */
+  stopRecording(): Promise<void>
 }
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null
+/** Die eigentliche Aufnahme lebt ausserhalb des reaktiven States (wie saveTimer) — nur ihr
+ *  Vorhandensein und ihre Startzeit müssen die UI erreichen, das Handle selbst nicht. */
+let activeRecording: { handle: RecordingHandle; file: string; sectionPath: string } | null = null
+
+const MUTED_NOTICES = 'ui-muted-notices'
+
+/** Welche Meldungsarten der Benutzer dauerhaft weggeklickt hat. */
+function mutedNotices(): string[] {
+  try {
+    const raw = localStorage.getItem(MUTED_NOTICES)
+    return raw ? (JSON.parse(raw) as string[]) : []
+  } catch {
+    return []
+  }
+}
+
+const UI_PREFS = 'ui-prefs'
+const UI_LAST = 'ui-last-open'
+
+interface Prefs {
+  penColor: string
+  penSize: number
+  highlighterColor: string
+  shapeKind: ShapeKind
+  shapeStroke: string
+  shapeFill: string | null
+  shapeWidth: number
+  ribbonTab: RibbonTab
+}
+
+interface LastOpen {
+  file: string | null
+  notebook: string | null
+  section: string | null
+}
+
+function readJson<T>(key: string): Partial<T> {
+  try {
+    const raw = localStorage.getItem(key)
+    const parsed: unknown = raw ? JSON.parse(raw) : null
+    return parsed && typeof parsed === 'object' ? (parsed as Partial<T>) : {}
+  } catch {
+    return {}
+  }
+}
+
+function writeJson(key: string, value: unknown): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(value))
+  } catch {
+    // Privater Modus o. ä. — dann startet die App eben beim nächsten Mal mit den Vorgaben.
+  }
+}
+
+const str = (v: unknown, fallback: string): string => (typeof v === 'string' && v ? v : fallback)
+const num = (v: unknown, min: number, max: number, fallback: number): number =>
+  typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : fallback
+
+const RIBBON_TABS: RibbonTab[] = ['start', 'draw', 'insert', 'view']
+const SHAPE_KINDS: ShapeKind[] = ['rect', 'rounded', 'ellipse', 'triangle', 'diamond', 'line', 'arrow']
+
+/** Stiftbreite, Farben und Form-Stil überleben einen Neustart — wie in OneNote bleibt der Stift so,
+ *  wie man ihn zuletzt eingestellt hat. */
+function loadPrefs(): Prefs {
+  const raw = readJson<Prefs>(UI_PREFS)
+  const tab = RIBBON_TABS.find((t) => t === raw.ribbonTab)
+  const kind = SHAPE_KINDS.find((k) => k === raw.shapeKind)
+  return {
+    penColor: str(raw.penColor, '#1b1d22'),
+    penSize: num(raw.penSize, 1, 12, 3.2),
+    highlighterColor: str(raw.highlighterColor, '#ffe066'),
+    shapeKind: kind ?? 'rect',
+    shapeStroke: str(raw.shapeStroke, '#1b1d22'),
+    shapeFill: raw.shapeFill === null || typeof raw.shapeFill === 'string' ? raw.shapeFill : null,
+    shapeWidth: num(raw.shapeWidth, 0.5, 40, 2),
+    ribbonTab: tab ?? 'start'
+  }
+}
+
+function savePrefs(s: Prefs): void {
+  writeJson(UI_PREFS, {
+    penColor: s.penColor,
+    penSize: s.penSize,
+    highlighterColor: s.highlighterColor,
+    shapeKind: s.shapeKind,
+    shapeStroke: s.shapeStroke,
+    shapeFill: s.shapeFill,
+    shapeWidth: s.shapeWidth,
+    ribbonTab: s.ribbonTab
+  })
+}
+
+function loadLast(): LastOpen {
+  const raw = readJson<LastOpen>(UI_LAST)
+  const text = (v: unknown): string | null => (typeof v === 'string' && v ? v : null)
+  return { file: text(raw.file), notebook: text(raw.notebook), section: text(raw.section) }
+}
+
+function rememberLast(patch: Partial<LastOpen>): void {
+  Object.assign(last, patch)
+  writeJson(UI_LAST, last)
+}
 
 /** Zählt jeden openPage()-Aufruf durch, damit eine spät zurückkommende (z. B. über einen
  *  langsamen Netzwerk-Mount) Antwort auf einen älteren Klick nicht die Navigation eines
@@ -173,8 +264,11 @@ let openSeq = 0
 /** Dasselbe Prinzip für refreshTree() — siehe dort. */
 let treeSeq = 0
 
+const prefs = loadPrefs()
+const last = loadLast()
+
 export const useStore = create<State>((set, get) => ({
-  vaultPath: null,
+  spaces: [],
   tree: null,
   currentFile: null,
   page: null,
@@ -182,24 +276,26 @@ export const useStore = create<State>((set, get) => ({
   dirty: false,
   rev: 0,
   notice: null,
+  noticeKey: null,
 
-  activeNotebook: null,
-  activeSection: null,
+  activeNotebook: last.notebook,
+  activeSection: last.section,
+  justCreatedPage: null,
 
   tool: 'select',
-  ribbonTab: 'start',
+  ribbonTab: prefs.ribbonTab,
   backstage: false,
   ribbonCollapsed: localStorage.getItem('ui-ribbon-collapsed') === '1',
   linkPicker: null,
   theme: resolveTheme(),
   importPrompt: null,
-  penColor: '#1b1d22',
-  penSize: 3.2,
-  highlighterColor: '#ffe066',
-  shapeKind: 'rect',
-  shapeStroke: '#1b1d22',
-  shapeFill: null,
-  shapeWidth: 2,
+  penColor: prefs.penColor,
+  penSize: prefs.penSize,
+  highlighterColor: prefs.highlighterColor,
+  shapeKind: prefs.shapeKind,
+  shapeStroke: prefs.shapeStroke,
+  shapeFill: prefs.shapeFill,
+  shapeWidth: prefs.shapeWidth,
   selection: [],
   selectedStrokes: [],
   editingId: null,
@@ -208,16 +304,46 @@ export const useStore = create<State>((set, get) => ({
   undoStack: [],
   redoStack: [],
 
+  recording: null,
+
   async init() {
-    const vaultPath = await window.notes.getVaultPath()
-    set({ vaultPath })
-    if (vaultPath) await get().refreshTree()
+    await get().refreshTree()
+    // Die zuletzt offene Seite wieder aufschlagen. Gibt es sie nicht mehr (gelöscht, Speicherort
+    // entfernt), bleibt es beim leeren Start — activeNotebook/-Section korrigiert die Navigation.
+    const file = last.file
+    if (!file || get().currentFile) return
+    try {
+      await get().openPage(file)
+    } catch {
+      rememberLast({ file: null })
+    }
   },
 
-  async chooseVault() {
-    const vaultPath = await window.notes.chooseVault()
-    if (!vaultPath) return
-    set({ vaultPath, currentFile: null, page: null })
+  async addSpace() {
+    const added = await window.notes.addSpace()
+    if (!added) return
+    await get().refreshTree()
+  },
+
+  async renameSpace(id, name) {
+    await window.notes.renameSpace(id, name)
+    await get().refreshTree()
+  },
+
+  async removeSpace(id) {
+    const state = get()
+    const belongs = (file: string | null): boolean => !!file && file.startsWith(`${id}/`)
+    // Eine laufende Aufnahme schreibt beim Stoppen in ihren Speicherort — dann lieber nichts tun.
+    if (state.recording && belongs(state.recording.file)) {
+      state.setNotice('Diese Aufnahme läuft gerade. Bitte zuerst stoppen, dann den Speicherort entfernen.')
+      return
+    }
+    if (state.dirty && belongs(state.currentFile)) await state.save()
+    await window.notes.removeSpace(id)
+    if (belongs(state.currentFile)) {
+      set({ currentFile: null, page: null, mtimeMs: null, dirty: false, undoStack: [], redoStack: [] })
+    }
+    if (belongs(state.activeNotebook)) set({ activeNotebook: null, activeSection: null })
     await get().refreshTree()
   },
 
@@ -228,7 +354,7 @@ export const useStore = create<State>((set, get) => ({
     // Datei-Watcher schickt kurz danach noch einen) — eine spät zurückkommende Antwort darf
     // eine inzwischen frischere nie überschreiben, sonst flackert der Baum auf einen alten Stand.
     if (seq !== treeSeq) return
-    set({ tree })
+    set({ tree, spaces: tree.spaces })
   },
 
   async openPage(file) {
@@ -238,11 +364,12 @@ export const useStore = create<State>((set, get) => ({
     // Ein inzwischen ausgelöster neuerer Klick hat längst eine eigene openPage() gestartet —
     // dann gehört diese späte Antwort weggeworfen statt die Navigation zurückzuspringen.
     if (seq !== openSeq) return
-    // Pfad ist immer <Notizbuch>/<Abschnitt>[/<Unterabschnitt> …]/<Seite>.page.json — beliebig
-    // tief verschachtelt (siehe MAX_SECTION_DEPTH). Das Notizbuch ist deshalb immer das erste
-    // Segment, der Abschnitt der unmittelbare Elternordner — NIE "drittletztes"/"zweitletztes"
-    // Segment, sonst landet activeNotebook bei einer Unterabschnitts-Seite auf einem Pfad, den
-    // es gar nicht gibt, und die Navigation springt auf das erste Notizbuch zurück.
+    // Pfad ist immer <Speicherort>/<Notizbuch>/<Abschnitt>[/<Unterabschnitt> …]/<Seite>.page.json —
+    // beliebig tief verschachtelt (siehe MAX_SECTION_DEPTH). Speicherort und Notizbuch sind deshalb
+    // immer die ersten zwei Segmente, der Abschnitt der unmittelbare Elternordner — NIE
+    // "drittletztes"/"zweitletztes" Segment, sonst landet activeNotebook bei einer
+    // Unterabschnitts-Seite auf einem Pfad, den es gar nicht gibt, und die Navigation springt
+    // auf das erste Notizbuch zurück.
     const parts = loaded.file.split('/')
     set({
       currentFile: loaded.file,
@@ -255,9 +382,20 @@ export const useStore = create<State>((set, get) => ({
       selectedStrokes: [],
       editingId: null,
       viewport: { tx: 0, ty: 0, zoom: 1 },
-      activeNotebook: parts[0] ?? null,
+      activeNotebook: parts.slice(0, 2).join('/') || null,
       activeSection: parts.slice(0, -1).join('/') || null
     })
+    rememberLast({
+      file: loaded.file,
+      notebook: parts.slice(0, 2).join('/') || null,
+      section: parts.slice(0, -1).join('/') || null
+    })
+  },
+
+  async movePage(file, targetSectionPath) {
+    const next = await window.notes.movePage(file, targetSectionPath)
+    await get().refreshTree()
+    if (get().currentFile === file) await get().openPage(next)
   },
 
   async reloadPage() {
@@ -468,6 +606,7 @@ export const useStore = create<State>((set, get) => ({
   },
   setRibbonTab(tab) {
     set({ ribbonTab: tab, backstage: false })
+    savePrefs(get())
   },
   setBackstage(open) {
     set({ backstage: open })
@@ -511,6 +650,11 @@ export const useStore = create<State>((set, get) => ({
       penColor: patch.color ?? get().penColor,
       penSize: patch.size ?? get().penSize
     })
+    savePrefs(get())
+  },
+  setHighlighterColor(color) {
+    set({ highlighterColor: color })
+    savePrefs(get())
   },
   setShapeStyle(patch) {
     // fill darf bewusst null sein ("ohne Füllung") — ?? würde das mit "nicht gesetzt" verwechseln.
@@ -520,6 +664,7 @@ export const useStore = create<State>((set, get) => ({
       shapeFill: 'fill' in patch ? (patch.fill ?? null) : get().shapeFill,
       shapeWidth: patch.width ?? get().shapeWidth
     })
+    savePrefs(get())
   },
   setSelection(ids) {
     // Eine Elementauswahl ersetzt eine Strichauswahl. Sonst bliebe nach einem Lasso eine
@@ -537,8 +682,21 @@ export const useStore = create<State>((set, get) => ({
     // Ursprung (0,0) hinaus zu scrollen würde nur leere Fläche zeigen, die es nie geben kann.
     set({ viewport: { ...next, tx: Math.min(next.tx, 0), ty: Math.min(next.ty, 0) } })
   },
-  setNotice(text) {
-    set({ notice: text })
+  setNotice(text, key) {
+    // Abgeschaltete Meldungen gar nicht erst zeigen — der Hinweis auf Strg+Z ist beim ersten Mal
+    // nützlich und beim zwanzigsten nur noch im Weg.
+    if (text && key && mutedNotices().includes(key)) return
+    set({ notice: text, noticeKey: text ? (key ?? null) : null })
+  },
+
+  muteNotice(key) {
+    const next = [...new Set([...mutedNotices(), key])]
+    try {
+      localStorage.setItem(MUTED_NOTICES, JSON.stringify(next))
+    } catch {
+      // Privater Modus o. ä. — dann bleibt die Meldung eben sichtbar.
+    }
+    set({ notice: null, noticeKey: null })
   },
   setBackground(background) {
     const page = get().page
@@ -549,8 +707,107 @@ export const useStore = create<State>((set, get) => ({
   },
   setActiveNotebook(path) {
     set({ activeNotebook: path, activeSection: null })
+    rememberLast({ notebook: path, section: null })
   },
   setActiveSection(path) {
     set({ activeSection: path })
+    rememberLast({ section: path })
+  },
+  setJustCreatedPage(file) {
+    set({ justCreatedPage: file })
+  },
+
+  async startRecording() {
+    if (get().recording || activeRecording) return
+    const file = get().currentFile
+    const section = get().sectionPath()
+    const page = get().page
+    if (!file || !section || !page) {
+      get().setNotice('Erst eine Seite öffnen, bevor eine Aufnahme starten kann.')
+      return
+    }
+    let handle: RecordingHandle
+    try {
+      handle = await beginRecording()
+    } catch (err) {
+      // Der Grund gehört in die Meldung: eine abgelehnte Freigabe, ein fehlendes Mikrofon und
+      // ein von PulseAudio belegtes Gerät sehen sonst identisch aus und man sucht am falschen Ende.
+      const name = err instanceof Error ? err.name : ''
+      get().setNotice(
+        name === 'NotAllowedError'
+          ? 'Mikrofon-Freigabe verweigert.'
+          : name === 'NotFoundError'
+            ? 'Kein Mikrofon gefunden.'
+            : name === 'NotReadableError'
+              ? 'Mikrofon ist belegt — eine andere App greift darauf zu.'
+              : `Mikrofon liess sich nicht starten (${err instanceof Error ? err.message : String(err)}).`
+      )
+      return
+    }
+    activeRecording = { handle, file, sectionPath: section }
+    window.notes.notifyRecording(true)
+    set({ recording: { file, sectionPath: section, pageTitle: page.title, startedAt: Date.now() } })
+  },
+
+  async stopRecording() {
+    const rec = get().recording
+    const current = activeRecording
+    if (!rec || !current) return
+    activeRecording = null
+    set({ recording: null })
+    window.notes.notifyRecording(false)
+
+    let bytes: Uint8Array
+    let ext: string
+    try {
+      ;({ bytes, ext } = await current.handle.stop())
+    } catch {
+      get().setNotice('Aufnahme liess sich nicht beenden — der Ton ist verloren.')
+      return
+    }
+    if (!bytes.length) {
+      get().setNotice('Die Aufnahme ist leer geblieben — vom Mikrofon kam kein Ton.')
+      return
+    }
+    const durationSec = Math.round((Date.now() - rec.startedAt) / 1000)
+
+    const asset = await window.notes.importAsset(current.sectionPath, bytes, ext).catch(() => null)
+    if (!asset) {
+      get().setNotice('Aufnahme konnte nicht gespeichert werden.')
+      return
+    }
+
+    const el: AudioElement = {
+      kind: 'audio',
+      id: ulid(),
+      x: 40,
+      y: 40,
+      z: 1,
+      asset,
+      duration: durationSec,
+      created: new Date().toISOString()
+    }
+
+    // Ist die Seite, auf der die Aufnahme startete, noch dieselbe, die gerade offen ist, geht
+    // es über den normalen Store-Weg (Undo, sofortige Anzeige). Sonst — inzwischen ist eine
+    // andere Seite offen — wird direkt auf der Datei ergänzt, ohne die offene Seite anzurühren.
+    const state = get()
+    if (state.currentFile === current.file && state.page) {
+      el.z = state.topZ()
+      el.y = bottomEdge(state.page.elements) + 28
+      state.addElements([el])
+      return
+    }
+
+    try {
+      const loaded = await window.notes.readPage(current.file)
+      el.z = loaded.page.elements.reduce((max, e) => Math.max(max, e.z), 0) + 1
+      el.y = bottomEdge(loaded.page.elements) + 28
+      loaded.page.elements.push(el)
+      await window.notes.writePage(current.file, loaded.page, loaded.mtimeMs)
+      get().setNotice(`Aufnahme zu „${loaded.page.title}“ hinzugefügt.`)
+    } catch {
+      get().setNotice('Aufnahme aufgenommen, liess sich aber nicht auf der Seite speichern.')
+    }
   }
 }))

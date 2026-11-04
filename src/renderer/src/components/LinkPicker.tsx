@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from '../store.js'
-import { insertHtmlAtCaret } from '../util/richtext.js'
+import { insertHtmlAtCaret, restoreTextFocus } from '../util/richtext.js'
 import { linkTargets, matchTargets, noteHref, type NoteTarget } from '../util/notelink.js'
 import { NotebookIcon, PageIcon, SectionIcon } from './icons.js'
 
@@ -61,7 +61,10 @@ export function LinkPicker(): React.ReactElement | null {
     // Der globale Handler in App würde sonst zusätzlich das Werkzeug zurücksetzen.
     e.stopPropagation()
     if (e.key === 'Escape') {
+      // Abbrechen heisst abbrechen: das getippte „@" bleibt als gewöhnliches Zeichen stehen, und
+      // der Cursor kehrt dahin zurück, wo er war — weiterschreiben ohne Mausklick.
       setPicker(null)
+      restoreTextFocus()
       return
     }
     if (e.key === 'ArrowDown') {
@@ -81,7 +84,13 @@ export function LinkPicker(): React.ReactElement | null {
   }
 
   return (
-    <div className="linkpicker-backdrop" onMouseDown={() => setPicker(null)}>
+    <div
+      className="linkpicker-backdrop"
+      onMouseDown={() => {
+        setPicker(null)
+        restoreTextFocus()
+      }}
+    >
       <div className="linkpicker" onMouseDown={(e) => e.stopPropagation()}>
         <input
           ref={input}

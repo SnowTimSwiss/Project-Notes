@@ -1,7 +1,7 @@
 import type { Op } from '../store.js'
 import { useStore } from '../store.js'
 import { translateBbox, translatePoints } from '../canvas/ink.js'
-import { elementBox } from '../util/elements.js'
+import { elementBox } from '@shared/elements.js'
 
 interface Props {
   zoom: number
