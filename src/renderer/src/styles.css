@@ -32,6 +32,54 @@
   --shadow-md: 0 3px 10px rgba(32, 30, 29, 0.16);
 }
 
+/* Dunkle Oberfläche: dieselben Rollen, nur mit anderer Helligkeit. Das Papier bleibt dabei
+   etwas dunkler als die Panels, damit die Seite weiterhin als eigene Fläche lesbar ist. */
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --color-bg: #1b1b1c;
+  --color-surface: #222123;
+  --color-surface-2: #2b2a2c;
+  --color-paper: #131314;
+  --color-text: #f1efec;
+  --color-accent: #ff5a3c;
+  --color-accent-600: #ff755c;
+  --color-accent-700: #ff9d89;
+  --color-accent-tint: #3a1d17;
+
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.55);
+  --shadow-md: 0 3px 10px rgba(0, 0, 0, 0.6);
+}
+
+/* Text und Zeichnungen sind in Papierfarben gespeichert (schwarze Tinte, dunkle Schrift).
+   Statt die Datei umzuschreiben, werden nur die gemalten Ebenen beim Anzeigen invertiert;
+   hue-rotate holt dabei Rot/Blau/Gelb ungefähr in ihren ursprünglichen Farbton zurück.
+   Bilder bleiben bewusst aussen vor — Fotos würden sonst wie Negative aussehen. */
+:root[data-theme='dark'] .text-block-body,
+:root[data-theme='dark'] .table-block-cell-body {
+  color: #201e1d;
+  filter: invert(1) hue-rotate(180deg);
+}
+
+/* Interne Links bekommen vor dem Filter die helle Rot-Nuance des Papiermodus, damit sie
+   invertiert wieder orange statt dunkelrot erscheinen. */
+:root[data-theme='dark'] .text-block-body a[href^='note:'] {
+  color: #a3220c;
+}
+
+:root[data-theme='dark'] .shape-paint,
+:root[data-theme='dark'] .shape-preview,
+:root[data-theme='dark'] .ink-canvas,
+:root[data-theme='dark'] .pdf-page-canvas {
+  filter: invert(1) hue-rotate(180deg);
+}
+
+/* Die Auswahlfläche war im hellen Modus ein halbtransparentes Weiss — auf dunklem Papier
+   würde sie wie ein Leuchtkasten wirken. */
+:root[data-theme='dark'] .text-block.is-selected,
+:root[data-theme='dark'] .text-block.is-editing {
+  background: color-mix(in srgb, var(--color-accent) 9%, transparent);
+}
+
 * {
   box-sizing: border-box;
 }
@@ -139,11 +187,27 @@ button:disabled {
   display: flex;
   align-items: center;
   gap: 6px;
+  /* Feste Breite: sonst springt die ganze Registerleiste zwischen „speichert …“ und
+     „gespeichert · 12:34“ hin und her. */
+  width: 138px;
+  flex: none;
   font-size: 11.5px;
   color: var(--dim);
-  flex: none;
   white-space: nowrap;
   padding: 0 4px;
+  font-variant-numeric: tabular-nums;
+  justify-content: flex-end;
+}
+
+.ribbon-status-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ribbon-status.is-empty .save-dot,
+.ribbon-status.is-empty .ribbon-status-text {
+  visibility: hidden;
 }
 
 .save-dot {
@@ -514,22 +578,22 @@ button:disabled {
   width: 18px;
   height: 18px;
   border: 1px solid var(--color-divider);
-  background-color: #fff;
+  background-color: var(--color-paper);
   flex: none;
 }
 
 .rb-bg-lines {
-  background-image: repeating-linear-gradient(to bottom, transparent 0 4px, #9aa0a6 4px 5px);
+  background-image: repeating-linear-gradient(to bottom, transparent 0 4px, var(--color-divider) 4px 5px);
 }
 
 .rb-bg-grid {
   background-image:
-    repeating-linear-gradient(to bottom, transparent 0 4px, #9aa0a6 4px 5px),
-    repeating-linear-gradient(to right, transparent 0 4px, #9aa0a6 4px 5px);
+    repeating-linear-gradient(to bottom, transparent 0 4px, var(--color-divider) 4px 5px),
+    repeating-linear-gradient(to right, transparent 0 4px, var(--color-divider) 4px 5px);
 }
 
 .rb-bg-dots {
-  background-image: radial-gradient(circle, #9aa0a6 1px, transparent 1.1px);
+  background-image: radial-gradient(circle, var(--color-divider) 1px, transparent 1.1px);
   background-size: 5px 5px;
 }
 
@@ -1139,7 +1203,7 @@ button:disabled {
   min-width: 186px;
   padding: 4px 0;
   background: var(--color-paper);
-  border: 1px solid var(--color-line);
+  border: 1px solid var(--color-divider);
   box-shadow: 0 10px 26px rgb(0 0 0 / 18%);
 }
 

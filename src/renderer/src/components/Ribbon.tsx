@@ -21,10 +21,12 @@ import {
   ImageIcon,
   LassoIcon,
   MarkerIcon,
+  MoonIcon,
   NumberListIcon,
   PenIcon,
   LinkIcon,
   RedoIcon,
+  SunIcon,
   TableIcon,
   UndoIcon
 } from './icons.js'
@@ -197,6 +199,8 @@ export function Ribbon(): React.ReactElement {
   const setViewport = useStore((s) => s.setViewport)
   const collapsed = useStore((s) => s.ribbonCollapsed)
   const setCollapsed = useStore((s) => s.setRibbonCollapsed)
+  const theme = useStore((s) => s.theme)
+  const toggleTheme = useStore((s) => s.toggleTheme)
   const setLinkPicker = useStore((s) => s.setLinkPicker)
   const dirty = useStore((s) => s.dirty)
   const mtimeMs = useStore((s) => s.mtimeMs)
@@ -347,12 +351,22 @@ export function Ribbon(): React.ReactElement {
           <button className="rb-icon" onClick={redo} title="Wiederholen (Strg+Shift+Z)" disabled={noPage}>
             <RedoIcon />
           </button>
-          {status && (
-            <span className="ribbon-status" title={status}>
-              <span className={`save-dot${dirty ? ' is-dirty' : ''}`} />
-              {status}
-            </span>
-          )}
+          <span
+            className={`ribbon-status${status ? '' : ' is-empty'}`}
+            title={status ?? ''}
+            aria-live="polite"
+          >
+            <span className={`save-dot${dirty ? ' is-dirty' : ''}`} />
+            <span className="ribbon-status-text">{status}</span>
+          </span>
+          <button
+            className="rb-icon"
+            onClick={toggleTheme}
+            title={theme === 'dark' ? 'Zum hellen Modus wechseln' : 'Zum dunklen Modus wechseln'}
+            aria-label={theme === 'dark' ? 'Hellen Modus einschalten' : 'Dunklen Modus einschalten'}
+          >
+            {theme === 'dark' ? <SunIcon /> : <MoonIcon />}
+          </button>
           <button
             className="rb-icon"
             onClick={() => setCollapsed(!collapsed)}
@@ -734,6 +748,17 @@ export function Ribbon(): React.ReactElement {
               </button>
               <button className="rb-btn rb-btn-wide" onClick={() => setViewport({ tx: 0, ty: 0, zoom: 1 })}>
                 <span>100 % · Anfang</span>
+              </button>
+            </Group>
+
+            <Group label="Darstellung">
+              <button
+                className="rb-btn rb-btn-wide"
+                onClick={toggleTheme}
+                title={theme === 'dark' ? 'Helle Oberfläche und Notizinhalte' : 'Dunkle Oberfläche und invertierte Notizinhalte'}
+              >
+                {theme === 'dark' ? <SunIcon size={18} /> : <MoonIcon size={18} />}
+                <span>{theme === 'dark' ? 'Hell' : 'Dunkel'}</span>
               </button>
             </Group>
           </>

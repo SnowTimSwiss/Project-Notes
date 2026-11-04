@@ -118,7 +118,7 @@ export function PdfPageBlock({ el, sectionPath, selected, zoom }: Props): React.
       {failed ? (
         <div className="pdf-block-error">PDF-Seite {el.page} konnte nicht geladen werden.</div>
       ) : (
-        <canvas ref={canvasRef} />
+        <canvas ref={canvasRef} className="pdf-page-canvas" />
       )}
       <div className="image-block-resize" onPointerDown={resize} title="Größe ändern" />
     </div>
