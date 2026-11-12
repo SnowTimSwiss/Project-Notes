@@ -2,6 +2,48 @@ import type { Op } from '../store.js'
 import { useStore } from '../store.js'
 import { translateBbox, translatePoints } from '../canvas/ink.js'
 import { elementBox } from '@shared/elements.js'
+import type { PageElement, Stroke } from '@shared/types.js'
+
+/** Skaliert flache [x, y, druck]-Tripel um den Fixpunkt (ox, oy); der Druck bleibt. */
+function scalePoints(points: number[], ox: number, oy: number, k: number): number[] {
+  const out = points.slice()
+  for (let i = 0; i < out.length; i += 3) {
+    out[i] = ox + (out[i] - ox) * k
+    out[i + 1] = oy + (out[i + 1] - oy) * k
+  }
+  return out
+}
+
+function scaledStroke(s: Stroke, ox: number, oy: number, k: number): Partial<Stroke> {
+  const [x0, y0, x1, y1] = s.bbox
+  return {
+    points: scalePoints(s.points, ox, oy, k),
+    bbox: [ox + (x0 - ox) * k, oy + (y0 - oy) * k, ox + (x1 - ox) * k, oy + (y1 - oy) * k],
+    size: Math.max(0.5, s.size * k)
+  }
+}
+
+function scaledElement(el: PageElement, ox: number, oy: number, k: number): Partial<PageElement> {
+  const pos = { x: ox + (el.x - ox) * k, y: oy + (el.y - oy) * k }
+  switch (el.kind) {
+    case 'image':
+    case 'pdf':
+      return { ...pos, w: Math.max(20, el.w * k), h: Math.max(20, el.h * k) }
+    case 'shape':
+      return {
+        ...pos,
+        w: Math.max(10, el.w * k),
+        h: Math.max(10, el.h * k),
+        strokeWidth: Math.max(0.5, el.strokeWidth * k)
+      }
+    case 'text':
+      return { ...pos, w: Math.max(40, el.w * k) }
+    case 'table':
+      return { ...pos, colWidths: el.colWidths.map((c) => Math.max(20, c * k)) }
+    default:
+      return pos
+  }
+}
 
 interface Props {
   zoom: number
@@ -108,11 +150,69 @@ export function SelectionOverlay({ zoom }: Props): React.ReactElement | null {
     window.addEventListener('pointerup', up)
   }
 
+  const startResize = (e: React.PointerEvent): void => {
+    if (e.pointerType === 'pen' || e.button !== 0) return
+    e.stopPropagation()
+    e.preventDefault()
+    // Fixpunkt ist die obere linke Ecke der eigentlichen Auswahl (ohne den Rahmenabstand).
+    const ox = minX + pad
+    const oy = minY + pad
+    const W = Math.max(1, maxX - minX - 2 * pad)
+    const H = Math.max(1, maxY - minY - 2 * pad)
+    const origin = { x: e.clientX, y: e.clientY }
+    const elBefore = els
+    const strokeBefore = strokes
+    let k = 1
+
+    const apply = (): void => {
+      if (elBefore.length) {
+        patchMany(elBefore.map((el) => ({ id: el.id, patch: scaledElement(el, ox, oy, k) })))
+      }
+      if (strokeBefore.length) {
+        patchStrokes(strokeBefore.map((st) => ({ id: st.id, after: scaledStroke(st, ox, oy, k) })))
+      }
+    }
+    const move = (ev: PointerEvent): void => {
+      const dx = (ev.clientX - origin.x) / zoom
+      const dy = (ev.clientY - origin.y) / zoom
+      // Gleichmäßig entlang der Diagonalen skalieren, damit nichts verzerrt wird.
+      k = Math.max(0.1, 1 + (dx * W + dy * H) / (W * W + H * H))
+      apply()
+    }
+    const up = (): void => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      if (k === 1) return
+      const ops: Op[] = [
+        ...elBefore.map((el) => {
+          const after = scaledElement(el, ox, oy, k)
+          const before: Record<string, unknown> = {}
+          for (const key of Object.keys(after)) before[key] = (el as unknown as Record<string, unknown>)[key]
+          return { t: 'updEl', id: el.id, before, after } as Op
+        }),
+        ...strokeBefore.map((st) => {
+          const after = scaledStroke(st, ox, oy, k)
+          return {
+            t: 'updStroke',
+            id: st.id,
+            before: { points: st.points, bbox: st.bbox, size: st.size },
+            after
+          } as Op
+        })
+      ]
+      commit(ops)
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+  }
+
   return (
     <div
       className="selection-overlay"
       style={{ left: minX, top: minY, width: maxX - minX, height: maxY - minY }}
       onPointerDown={startDrag}
-    />
+    >
+      <div className="selection-resize" onPointerDown={startResize} title="Größe ändern" />
+    </div>
   )
 }
