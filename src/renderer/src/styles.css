@@ -1827,6 +1827,19 @@ button:disabled {
   cursor: grab;
 }
 
+.selection-resize {
+  position: absolute;
+  right: -8px;
+  bottom: -8px;
+  width: 16px;
+  height: 16px;
+  background: var(--color-accent);
+  border: 2px solid #fff;
+  border-radius: 3px;
+  cursor: nwse-resize;
+  touch-action: none;
+}
+
 /* Vorschau beim Aufziehen einer Form — dieselbe Optik wie das Marquee, aber in
    Seitenkoordinaten, damit sie exakt dort landet, wo die Form entsteht. */
 .shape-draft {
