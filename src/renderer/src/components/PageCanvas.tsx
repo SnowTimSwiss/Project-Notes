@@ -273,6 +273,9 @@ export function PageCanvas(): React.ReactElement {
   }
 
   const onPointerDownCapture = (e: React.PointerEvent): void => {
+    // Die Auswahlbox (verschieben, Größe ändern) bekommt alle Eingaben selbst — auch vom Stift —,
+    // sonst finge das aktive Werkzeug (z. B. Lasso) den Griff ab und zöge eine neue Auswahl auf.
+    if ((e.target as HTMLElement).closest?.('.selection-overlay')) return
     const now = Date.now()
     setPenInput(e)
 

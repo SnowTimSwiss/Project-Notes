@@ -1825,6 +1825,7 @@ button:disabled {
   position: absolute;
   border: 1.5px dashed var(--color-accent);
   cursor: grab;
+  touch-action: none;
 }
 
 .selection-resize {
