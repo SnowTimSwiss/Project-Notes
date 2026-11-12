@@ -24,37 +24,16 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build unpacked Linux application
-        run: npm run dist:linux-dir
-
-      - name: Pack Linux application
-        run: tar -C release -czf linux-unpacked.tar.gz linux-unpacked
-
-      - name: Store Linux application
-        uses: actions/upload-artifact@v4
-        with:
-          name: linux-unpacked
-          path: linux-unpacked.tar.gz
-          if-no-files-found: error
-          retention-days: 1
-          compression-level: 0
-
       - name: Build rpm/deb packages
         run: npm run dist
 
-      - name: Store Linux packages
-        uses: actions/upload-artifact@v4
-        with:
-          name: linux-packages
-          path: |
-            release/*.rpm
-            release/*.deb
-          if-no-files-found: error
-          retention-days: 1
+      - name: Upload Linux packages to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" release/*.rpm release/*.deb --clobber --repo "${{ github.repository }}"
 
   flatpak:
     name: Build Flatpak
-    needs: linux-build
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-48
@@ -63,22 +42,33 @@ jobs:
       - name: Check out release
         uses: actions/checkout@v4
 
-      - name: Restore Linux application
-        uses: actions/download-artifact@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
         with:
-          name: linux-unpacked
-          path: .
+          node-version: 22
+          cache: npm
 
-      - name: Unpack Linux application
-        run: mkdir -p release && tar -C release -xzf linux-unpacked.tar.gz
+      - name: Install dependencies
+        run: npm ci
+
+      # Baut release/linux-unpacked direkt hier, statt es als Artefakt aus einem anderen Job zu
+      # holen (Artefakt-Speicher des Kontos ist begrenzt).
+      - name: Build unpacked Linux application
+        run: npm run dist:linux-dir
 
       - name: Build Flatpak bundle
         uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
           bundle: project-notes.flatpak
           manifest-path: flatpak/ch.tim.projectnotes.yml
-          artifact-name: project-notes-flatpak
+          upload-artifact: false
           cache-key: flatpak-builder-${{ github.sha }}
+
+      - name: Upload Flatpak to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.release.tag_name }}
+          files: project-notes.flatpak
 
   windows:
     name: Build Windows installer
@@ -108,39 +98,8 @@ jobs:
           }
           Copy-Item $installer.FullName release/Project-Notes-Setup.exe
 
-      - name: Store Windows installer
-        uses: actions/upload-artifact@v4
-        with:
-          name: windows-installer
-          path: release/Project-Notes-Setup.exe
-          if-no-files-found: error
-          retention-days: 1
-          compression-level: 0
-
-  publish:
-    name: Upload release artifacts
-    needs: [linux-build, flatpak, windows]
-    runs-on: ubuntu-latest
-    steps:
-      - name: Download Flatpak
-        uses: actions/download-artifact@v4
-        with:
-          name: project-notes-flatpak
-          path: artifacts/flatpak
-
-      - name: Download Linux packages
-        uses: actions/download-artifact@v4
-        with:
-          name: linux-packages
-          path: artifacts/linux-packages
-
-      - name: Download Windows installer
-        uses: actions/download-artifact@v4
-        with:
-          name: windows-installer
-          path: artifacts/windows
-
-      - name: Upload assets to GitHub Release
+      - name: Upload Windows installer to GitHub Release
+        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ github.event.release.tag_name }}" artifacts/flatpak/project-notes.flatpak artifacts/linux-packages/*.rpm artifacts/linux-packages/*.deb artifacts/windows/Project-Notes-Setup.exe --clobber --repo "${{ github.repository }}"
+        run: gh release upload "${{ github.event.release.tag_name }}" release/Project-Notes-Setup.exe --clobber --repo "${{ github.repository }}"
