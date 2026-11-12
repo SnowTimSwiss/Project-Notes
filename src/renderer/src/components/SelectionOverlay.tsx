@@ -102,7 +102,7 @@ export function SelectionOverlay({ zoom }: Props): React.ReactElement | null {
   maxY += pad
 
   const startDrag = (e: React.PointerEvent): void => {
-    if (e.pointerType === 'pen') return
+    if (e.button !== 0) return
     e.stopPropagation()
     const origin = { x: e.clientX, y: e.clientY }
     const elBefore = new Map(els.map((el) => [el.id, { x: el.x, y: el.y }]))
@@ -151,7 +151,7 @@ export function SelectionOverlay({ zoom }: Props): React.ReactElement | null {
   }
 
   const startResize = (e: React.PointerEvent): void => {
-    if (e.pointerType === 'pen' || e.button !== 0) return
+    if (e.button !== 0) return
     e.stopPropagation()
     e.preventDefault()
     // Fixpunkt ist die obere linke Ecke der eigentlichen Auswahl (ohne den Rahmenabstand).
