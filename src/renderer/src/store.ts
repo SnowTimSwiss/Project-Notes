@@ -1,3 +1,4 @@
+import { cleanError } from './util/errors.js'
 import { create } from 'zustand'
 import { ulid } from 'ulid'
 import { translateBbox, translatePoints } from './canvas/ink.js'
@@ -91,6 +92,8 @@ interface State {
   /** Verschiebt eine Seite in einen anderen Abschnitt (per Drag&Drop aus der Seitenliste) — bleibt
    *  sie gerade geöffnet, wird sie unter dem neuen Pfad nahtlos weitergeführt. */
   movePage(file: string, targetSectionPath: string): Promise<void>
+  /** Verschiebt ein Notizbuch in einen anderen Speicherort (Drag&Drop); offene Seite zieht mit um. */
+  moveNotebook(path: string, spaceId: string): Promise<void>
   reloadPage(): Promise<void>
   save(): Promise<void>
 
@@ -396,6 +399,31 @@ export const useStore = create<State>((set, get) => ({
     const next = await window.notes.movePage(file, targetSectionPath)
     await get().refreshTree()
     if (get().currentFile === file) await get().openPage(next)
+  },
+
+  async moveNotebook(path, spaceId) {
+    const state = get()
+    const inside = (file: string | null): boolean => !!file && file.startsWith(`${path}/`)
+    if (state.recording && inside(state.recording.file)) {
+      state.setNotice('In diesem Notizbuch läuft gerade eine Aufnahme. Bitte zuerst stoppen.')
+      return
+    }
+    if (state.dirty && inside(state.currentFile)) await state.save()
+    let next: string
+    try {
+      next = await window.notes.moveNotebook(path, spaceId)
+    } catch (err) {
+      state.setNotice(`Verschieben fehlgeschlagen: ${cleanError(err)}`)
+      return
+    }
+    if (next === path) return
+    const remap = (p: string | null): string | null =>
+      p && (p === path || p.startsWith(`${path}/`)) ? next + p.slice(path.length) : p
+    const current = get().currentFile
+    set({ activeNotebook: remap(get().activeNotebook), activeSection: remap(get().activeSection) })
+    await get().refreshTree()
+    if (inside(current)) await get().openPage(remap(current)!)
+    get().setNotice(`Notizbuch verschoben nach „${get().spaces.find((s) => s.id === spaceId)?.name ?? ''}“.`)
   },
 
   async reloadPage() {

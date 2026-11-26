@@ -41,20 +41,54 @@
     "productName": "Project Notes",
     "executableName": "project-notes",
     "icon": "build/icon.png",
-    "directories": { "output": "release" },
-    "files": ["out/**/*", "resources/**/*"],
-    "publish": [{ "provider": "github" }],
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "out/**/*",
+      "resources/**/*"
+    ],
+    "publish": [
+      {
+        "provider": "github"
+      }
+    ],
     "linux": {
       "category": "Office",
-      "target": ["rpm", "deb", "AppImage"]
+      "target": [
+        "rpm",
+        "deb",
+        "AppImage"
+      ],
+      "mimeTypes": [
+        "application/x-projectnotes",
+        "application/x-projectnotes-data"
+      ]
     },
     "win": {
-      "target": ["nsis"]
+      "target": [
+        "nsis"
+      ]
     },
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "artifactName": "${productName}-Setup-${version}.${ext}"
+    },
+    "fileAssociations": [
+      {
+        "ext": "projectnotes",
+        "name": "Project-Notes-Notizbuch",
+        "description": "Project-Notes-Notizbuch",
+        "mimeType": "application/x-projectnotes",
+        "role": "Editor"
+      }
+    ],
+    "deb": {
+      "afterInstall": "build/linux/after-install.sh"
+    },
+    "rpm": {
+      "afterInstall": "build/linux/after-install.sh"
     }
   }
 }

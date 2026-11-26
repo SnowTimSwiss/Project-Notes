@@ -35,6 +35,7 @@ modules:
       - install -Dm755 project-notes-wrapper /app/bin/project-notes
       - install -Dm644 ch.tim.projectnotes.desktop /app/share/applications/ch.tim.projectnotes.desktop
       - install -Dm644 ch.tim.projectnotes.metainfo.xml /app/share/metainfo/ch.tim.projectnotes.metainfo.xml
+      - install -Dm644 project-notes-mime.xml /app/share/mime/packages/ch.tim.projectnotes.xml
       - install -Dm644 icon.svg /app/share/icons/hicolor/scalable/apps/ch.tim.projectnotes.svg
       - install -Dm644 icon-128.png /app/share/icons/hicolor/128x128/apps/ch.tim.projectnotes.png
       - install -Dm644 icon-256.png /app/share/icons/hicolor/256x256/apps/ch.tim.projectnotes.png
@@ -48,6 +49,8 @@ modules:
         path: ch.tim.projectnotes.desktop
       - type: file
         path: ch.tim.projectnotes.metainfo.xml
+      - type: file
+        path: ../build/linux/project-notes-mime.xml
       - type: file
         path: ../build/icon.svg
       - type: file

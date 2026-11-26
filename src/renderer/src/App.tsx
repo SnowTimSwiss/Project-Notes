@@ -65,6 +65,8 @@ export default function App(): React.ReactElement {
   // Das Menüband formatiert die zuletzt im Text gesetzte Auswahl — die muss laufend mitlaufen.
   useEffect(() => watchSelection(), [])
 
+  useEffect(() => window.notes.onNotice((text) => useStore.getState().setNotice(text)), [])
+
   useEffect(() => {
     return window.notes.onVaultChange((change) => {
       const state = useStore.getState()
