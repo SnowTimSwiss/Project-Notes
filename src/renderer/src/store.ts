@@ -260,6 +260,32 @@ function rememberLast(patch: Partial<LastOpen>): void {
   writeJson(UI_LAST, last)
 }
 
+/**
+ * Zoom und Ausschnitt je Seite, nur auf diesem Gerät (Browserspeicher): ein Tablet und ein
+ * Desktop zoomen verschieden, und die synchronisierte Seitendatei bleibt frei von Anzeigezustand.
+ * Die zuletzt benutzten Seiten bleiben erhalten, ältere fallen heraus.
+ */
+const UI_VIEWPORTS = 'ui-viewports'
+const MAX_VIEWPORTS = 300
+const DEFAULT_VIEWPORT: Viewport = { tx: 0, ty: 0, zoom: 1 }
+const savedViewports = new Map<string, Viewport>(
+  Object.entries(readJson<Record<string, Viewport>>(UI_VIEWPORTS)).filter(
+    (entry): entry is [string, Viewport] => {
+      const v = entry[1]
+      return !!v && Number.isFinite(v.tx) && Number.isFinite(v.ty) && Number.isFinite(v.zoom) && v.zoom > 0
+    }
+  )
+)
+let viewportTimer: ReturnType<typeof setTimeout> | null = null
+
+function rememberViewport(file: string, v: Viewport): void {
+  savedViewports.delete(file) // ans Ende = zuletzt benutzt
+  savedViewports.set(file, { tx: v.tx, ty: v.ty, zoom: v.zoom })
+  while (savedViewports.size > MAX_VIEWPORTS) savedViewports.delete(savedViewports.keys().next().value!)
+  if (viewportTimer) clearTimeout(viewportTimer)
+  viewportTimer = setTimeout(() => writeJson(UI_VIEWPORTS, Object.fromEntries(savedViewports)), 500)
+}
+
 /** Zählt jeden openPage()-Aufruf durch, damit eine spät zurückkommende (z. B. über einen
  *  langsamen Netzwerk-Mount) Antwort auf einen älteren Klick nicht die Navigation eines
  *  inzwischen ausgelösten neueren Klicks überschreibt. */
@@ -384,7 +410,7 @@ export const useStore = create<State>((set, get) => ({
       selection: [],
       selectedStrokes: [],
       editingId: null,
-      viewport: { tx: 0, ty: 0, zoom: 1 },
+      viewport: savedViewports.get(loaded.file) ?? { ...DEFAULT_VIEWPORT },
       activeNotebook: parts.slice(0, 2).join('/') || null,
       activeSection: parts.slice(0, -1).join('/') || null
     })
@@ -708,7 +734,10 @@ export const useStore = create<State>((set, get) => ({
   setViewport(next) {
     // Die Seite wächst wie bei OneNote nur nach unten/rechts — nach oben/links über den
     // Ursprung (0,0) hinaus zu scrollen würde nur leere Fläche zeigen, die es nie geben kann.
-    set({ viewport: { ...next, tx: Math.min(next.tx, 0), ty: Math.min(next.ty, 0) } })
+    const viewport = { ...next, tx: Math.min(next.tx, 0), ty: Math.min(next.ty, 0) }
+    set({ viewport })
+    const file = get().currentFile
+    if (file) rememberViewport(file, viewport)
   },
   setNotice(text, key) {
     // Abgeschaltete Meldungen gar nicht erst zeigen — der Hinweis auf Strg+Z ist beim ersten Mal
