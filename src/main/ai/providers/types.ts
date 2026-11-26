@@ -16,6 +16,11 @@ export interface ToolCall {
   id: string
   name: string
   args: Record<string, unknown>
+  /**
+   * Anbieterspezifisches Beiwerk, das beim nächsten Request unverändert zurückgehen muss —
+   * bei Gemini die `thought_signature` (`extra_content`), ohne die Folgeanfragen mit 400 scheitern.
+   */
+  extra?: unknown
 }
 
 /**

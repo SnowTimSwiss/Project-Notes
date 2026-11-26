@@ -1,11 +1,15 @@
+import { promises as fs } from 'node:fs'
 import { basename, resolve } from 'node:path'
 import { dialog, ipcMain, shell, type BrowserWindow } from 'electron'
 import { ulid } from 'ulid'
 import type { AiInvokeResult, AiSettings, AskContext, Page, SpaceInfo } from '../shared/types.js'
 import { CH } from '../shared/ipc.js'
 import * as vault from './vault.js'
+import * as archive from './archive.js'
+import { buildPdf } from './pdf.js'
 import * as settings from './settings.js'
 import { searchVault } from './search.js'
+import { listTags } from './tags.js'
 import { markSelfWrite, startWatching } from './watcher.js'
 import { ask, cancelRun, resetConversation } from './ai/agent.js'
 import { undoLastTurn } from './ai/journal.js'
@@ -128,6 +132,43 @@ export function registerIpc(win: BrowserWindow): void {
   ipcMain.handle(CH.pageMove, (_e, file: string, targetSectionPath: string) =>
     vault.movePage(file, targetSectionPath)
   )
+  ipcMain.handle(CH.notebookMove, (_e, path: string, spaceId: string) =>
+    vault.moveNotebook(path, spaceId)
+  )
+
+  ipcMain.handle(CH.notebookExport, async (_e, path: string): Promise<string | null> => {
+    const name = path.split('/').at(-1) ?? 'Notizbuch'
+    const res = await dialog.showSaveDialog(win, {
+      title: 'Notizbuch exportieren',
+      defaultPath: `${name}.projectnotes`,
+      filters: [{ name: 'Project-Notes-Notizbuch', extensions: ['projectnotes'] }]
+    })
+    if (res.canceled || !res.filePath) return null
+    await archive.exportNotebook(path, res.filePath)
+    return res.filePath
+  })
+
+  ipcMain.handle(CH.notebookImport, async (_e, spaceId: string): Promise<string | null> => {
+    const res = await dialog.showOpenDialog(win, {
+      title: 'Notizbuch importieren',
+      properties: ['openFile'],
+      filters: [{ name: 'Project-Notes-Notizbuch', extensions: ['projectnotes'] }]
+    })
+    if (res.canceled || !res.filePaths[0]) return null
+    return archive.importNotebook(res.filePaths[0], spaceId)
+  })
+
+  ipcMain.handle(CH.pdfSave, async (_e, name: string, images: string[]): Promise<string | null> => {
+    const res = await dialog.showSaveDialog(win, {
+      title: 'Als PDF exportieren',
+      defaultPath: `${name.replace(/[\x00-\x1f\x7f/\\]/g, ' ').trim() || 'Notizen'}.pdf`,
+      filters: [{ name: 'PDF', extensions: ['pdf'] }]
+    })
+    if (res.canceled || !res.filePath) return null
+    await fs.writeFile(res.filePath, buildPdf(images))
+    return res.filePath
+  })
+
   ipcMain.handle(CH.entryTrash, (_e, path: string) => vault.trashEntry(path))
   ipcMain.handle(CH.entrySetColor, (_e, path: string, color: string | null) =>
     vault.setColor(path, color)
@@ -135,6 +176,7 @@ export function registerIpc(win: BrowserWindow): void {
   ipcMain.handle(CH.orderSet, (_e, path: string, order: string[]) => vault.setOrder(path, order))
 
   ipcMain.handle(CH.searchQuery, (_e, query: string) => searchVault(query))
+  ipcMain.handle(CH.tagsList, () => listTags())
 
   ipcMain.on(CH.recordingActive, (_e, active: boolean) => {
     recordingActive = active
@@ -219,4 +261,27 @@ function registerAiIpc(win: BrowserWindow): void {
     const cfg = await settings.profileById(profileId)
     return providerFor(cfg).listModels()
   })
+}
+
+/**
+ * Eine von aussen geöffnete .projectnotes-Datei (Doppelklick, „Öffnen mit") wird als neues
+ * Notizbuch im ersten erreichbaren Speicherort angelegt.
+ */
+export async function importExternalFile(win: BrowserWindow, file: string): Promise<void> {
+  const tell = (text: string): void => {
+    if (!win.isDestroyed()) win.webContents.send(CH.appNotice, text)
+  }
+  try {
+    await spacesReady.catch(() => undefined)
+    const target = vault.reachableSpaces()[0]
+    if (!target) {
+      tell('Zum Importieren zuerst einen Speicherort einrichten.')
+      return
+    }
+    const created = await archive.importNotebook(file, target.id)
+    if (!win.isDestroyed()) win.webContents.send(CH.vaultChanged, { kind: 'tree' })
+    tell(`Notizbuch „${created.split('/').at(-1)}“ importiert.`)
+  } catch (err) {
+    tell(`Import fehlgeschlagen: ${err instanceof Error ? err.message : String(err)}`)
+  }
 }

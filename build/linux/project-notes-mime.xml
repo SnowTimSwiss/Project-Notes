@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-projectnotes">
+    <comment>Project-Notes-Notizbuch</comment>
+    <glob pattern="*.projectnotes"/>
+  </mime-type>
+  <!-- Die Dateien im Notizordner. Öffnet das Nextcloud-Programm einen Platzhalter, startet es nach
+       dem Herunterladen das Standardprogramm dieser Datei — ohne eigene Zuordnung wäre das der
+       Texteditor. -->
+  <mime-type type="application/x-projectnotes-data">
+    <comment>Project-Notes-Datei</comment>
+    <sub-class-of type="application/json"/>
+    <glob pattern="*.page.json"/>
+    <glob pattern="*.ink.json"/>
+    <glob pattern=".section.json"/>
+    <glob pattern=".notebook.json"/>
+  </mime-type>
+</mime-info>

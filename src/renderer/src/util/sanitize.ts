@@ -1,3 +1,5 @@
+import { TAG_IDS } from '@shared/tags.js'
+
 // BLOCKQUOTE steht hier, weil execCommand('indent') in Chromium genau das erzeugt: einen
 // Blockquote mit margin-left. Ohne ihn (und ohne margin in safeStyle) hat der Sanitizer jede
 // Einrückung beim nächsten Speichern wieder weggeräumt — das Einrücken „ging nicht".
@@ -10,18 +12,21 @@ const ALLOWED_TAGS = new Set([
 // Listenpunkten. Was in style stehen darf, begrenzt weiterhin safeStyle().
 const STYLE_ONLY = new Set(['style'])
 
+// Zeilen dürfen ein Tag tragen (siehe shared/tags.ts) — der Wert wird unten gegen die Liste geprüft.
+const STYLE_TAG = new Set(['style', 'data-tag'])
+
 const ALLOWED_ATTRS: Record<string, Set<string>> = {
   A: new Set(['href', 'title']),
   SPAN: STYLE_ONLY,
   FONT: new Set(['color']),
-  DIV: STYLE_ONLY,
-  P: STYLE_ONLY,
-  H1: STYLE_ONLY,
-  H2: STYLE_ONLY,
-  H3: STYLE_ONLY,
+  DIV: STYLE_TAG,
+  P: STYLE_TAG,
+  H1: STYLE_TAG,
+  H2: STYLE_TAG,
+  H3: STYLE_TAG,
   UL: STYLE_ONLY,
   OL: STYLE_ONLY,
-  LI: STYLE_ONLY,
+  LI: STYLE_TAG,
   BLOCKQUOTE: STYLE_ONLY
 }
 
@@ -70,6 +75,10 @@ export function sanitizeHtml(html: string): string {
       for (const attr of [...el.attributes]) {
         if (!allowed.has(attr.name)) {
           el.removeAttribute(attr.name)
+          continue
+        }
+        if (attr.name === 'data-tag' && !TAG_IDS.has(attr.value)) {
+          el.removeAttribute('data-tag')
           continue
         }
         if (attr.name === 'style') {

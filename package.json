@@ -1,6 +1,6 @@
 {
   "name": "project-notes",
-  "version": "26.2.5",
+  "version": "26.6.0",
   "description": "OneNote-artige Notizapp mit freiem Canvas, Stift und PDF-Ausdrucken",
   "author": "Tim <182372604+SnowTimSwiss@users.noreply.github.com>",
   "main": "./out/main/index.js",
@@ -41,20 +41,54 @@
     "productName": "Project Notes",
     "executableName": "project-notes",
     "icon": "build/icon.png",
-    "directories": { "output": "release" },
-    "files": ["out/**/*", "resources/**/*"],
-    "publish": [{ "provider": "github" }],
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "out/**/*",
+      "resources/**/*"
+    ],
+    "publish": [
+      {
+        "provider": "github"
+      }
+    ],
     "linux": {
       "category": "Office",
-      "target": ["rpm", "deb", "AppImage"]
+      "target": [
+        "rpm",
+        "deb",
+        "AppImage"
+      ],
+      "mimeTypes": [
+        "application/x-projectnotes",
+        "application/x-projectnotes-data"
+      ]
     },
     "win": {
-      "target": ["nsis"]
+      "target": [
+        "nsis"
+      ]
     },
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "artifactName": "${productName}-Setup-${version}.${ext}"
+    },
+    "fileAssociations": [
+      {
+        "ext": "projectnotes",
+        "name": "Project-Notes-Notizbuch",
+        "description": "Project-Notes-Notizbuch",
+        "mimeType": "application/x-projectnotes",
+        "role": "Editor"
+      }
+    ],
+    "deb": {
+      "afterInstall": "build/linux/after-install.sh"
+    },
+    "rpm": {
+      "afterInstall": "build/linux/after-install.sh"
     }
   }
 }

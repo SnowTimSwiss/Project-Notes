@@ -111,17 +111,41 @@ export function drawStroke(
   v: Viewport,
   opts: { simulatePressure?: boolean; last?: boolean } = {}
 ): void {
-  const outline = strokeOutline(stroke, v, opts)
-  if (!outline.length) return
-
   ctx.save()
   if (stroke.tool === 'highlighter') {
     ctx.globalCompositeOperation = 'multiply'
     ctx.globalAlpha = 0.38
   }
   ctx.fillStyle = stroke.color
-  ctx.fill(outlineToPath(outline))
+
+  if (opts.simulatePressure === undefined && opts.last === undefined) {
+    // Fertige Striche: Umriss nur einmal berechnen (in Seitenkoordinaten) und danach per
+    // Transformation zeichnen. Das spart bei jedem Zoomen/Scrollen/neuen Strich die teure
+    // perfect-freehand-Berechnung für sämtliche sichtbaren Striche.
+    const path = cachedPath(stroke)
+    if (path) {
+      ctx.translate(v.tx, v.ty)
+      ctx.scale(v.zoom, v.zoom)
+      ctx.fill(path)
+    }
+  } else {
+    const outline = strokeOutline(stroke, v, opts)
+    if (outline.length) ctx.fill(outlineToPath(outline))
+  }
   ctx.restore()
+}
+
+const IDENTITY: Viewport = { tx: 0, ty: 0, zoom: 1 }
+const pathCache = new WeakMap<Stroke, Path2D | null>()
+
+function cachedPath(stroke: Stroke): Path2D | null {
+  let path = pathCache.get(stroke)
+  if (path === undefined) {
+    const outline = strokeOutline(stroke, IDENTITY)
+    path = outline.length ? outlineToPath(outline) : null
+    pathCache.set(stroke, path)
+  }
+  return path
 }
 
 export function strokeIntersectsRect(
