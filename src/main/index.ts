@@ -5,7 +5,7 @@ import { Readable } from 'node:stream'
 import { pathToFileURL } from 'node:url'
 import { app, BrowserWindow, dialog, net, protocol, session, shell } from 'electron'
 import { installDisplayRecovery } from './display.js'
-import { applySpaces, isRecordingActive, registerIpc } from './ipc.js'
+import { applySpaces, importExternalFile, isRecordingActive, registerIpc } from './ipc.js'
 import { ensureLocal } from './placeholders.js'
 import * as vault from './vault.js'
 import { stopWatching } from './watcher.js'
@@ -26,6 +26,32 @@ protocol.registerSchemesAsPrivileged([
 ])
 
 let win: BrowserWindow | null = null
+
+/**
+ * Nur eine Instanz: Das Nextcloud-Programm öffnet eine heruntergeladene Datei danach im
+ * Standardprogramm ihres Typs. Ist das Project Notes (siehe Dateizuordnung im Paket), landet der
+ * Aufruf hier in der laufenden Instanz — statt in einem Texteditor oder einem zweiten Fenster.
+ */
+const gotLock = app.requestSingleInstanceLock()
+if (!gotLock) app.quit()
+
+const ARCHIVE_EXT = '.projectnotes'
+
+function archivesIn(argv: string[]): string[] {
+  return argv.filter((a) => !a.startsWith('-') && a.toLowerCase().endsWith(ARCHIVE_EXT))
+}
+
+function handleExternal(argv: string[]): void {
+  if (!win || win.isDestroyed()) return
+  if (win.isMinimized()) win.restore()
+  for (const file of archivesIn(argv)) void importExternalFile(win, file)
+}
+
+app.on('second-instance', (_e, argv) => handleExternal(argv))
+app.on('open-file', (e, file) => {
+  e.preventDefault()
+  if (file.toLowerCase().endsWith(ARCHIVE_EXT)) handleExternal([file])
+})
 
 function createWindow(): BrowserWindow {
   const window = new BrowserWindow({
@@ -148,6 +174,7 @@ function mediaTypeOf(file: string): string {
 }
 
 app.whenReady().then(async () => {
+  if (!gotLock) return
   // Mikrofon für die Tonaufnahme freigeben, alles andere (Kamera etc.) bleibt beim
   // Electron-Standard verweigert — die App braucht nie mehr als Audio.
   // mediaTypes fehlt je nach Aufrufweg ganz — dann darf die Abfrage nicht stillschweigend als
@@ -179,6 +206,15 @@ app.whenReady().then(async () => {
   win = createWindow()
   registerIpc(win)
   await applySpaces(win).catch(() => undefined)
+
+  // Beim Start mit einer .projectnotes-Datei: erst importieren, wenn das Fenster zuhört.
+  const startup = archivesIn(process.argv.slice(1))
+  if (startup.length) {
+    const target = win
+    target.webContents.once('did-finish-load', () => {
+      setTimeout(() => startup.forEach((f) => void importExternalFile(target, f)), 1500)
+    })
+  }
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) win = createWindow()

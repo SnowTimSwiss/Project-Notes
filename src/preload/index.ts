@@ -32,10 +32,20 @@ const api: PlatformApi = {
 
   renameEntry: (path, newName) => ipcRenderer.invoke(CH.entryRename, path, newName),
   movePage: (file, targetSectionPath) => ipcRenderer.invoke(CH.pageMove, file, targetSectionPath),
+  moveNotebook: (path, spaceId) => ipcRenderer.invoke(CH.notebookMove, path, spaceId),
+  exportNotebook: (path) => ipcRenderer.invoke(CH.notebookExport, path),
+  importNotebook: (spaceId) => ipcRenderer.invoke(CH.notebookImport, spaceId),
+  savePdf: (name, images) => ipcRenderer.invoke(CH.pdfSave, name, images),
+  onNotice: (cb: (text: string) => void) => {
+    const listener = (_e: unknown, text: string): void => cb(text)
+    ipcRenderer.on(CH.appNotice, listener)
+    return () => ipcRenderer.off(CH.appNotice, listener)
+  },
   trashEntry: (path) => ipcRenderer.invoke(CH.entryTrash, path),
   setColor: (path, color) => ipcRenderer.invoke(CH.entrySetColor, path, color),
   setOrder: (containerPath, order) => ipcRenderer.invoke(CH.orderSet, containerPath, order),
   search: (query) => ipcRenderer.invoke(CH.searchQuery, query),
+  listTags: () => ipcRenderer.invoke(CH.tagsList),
 
   onVaultChange: (cb: (change: VaultChange) => void) => {
     const listener = (_e: unknown, change: VaultChange): void => cb(change)

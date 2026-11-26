@@ -1,3 +1,4 @@
+import { tagPrefix } from './tags.js'
 import type { Page, PageElement } from './types.js'
 import { groupInk, hashOf, type InkBlock } from './inkgroup.js'
 
@@ -13,6 +14,8 @@ import { groupInk, hashOf, type InkBlock } from './inkgroup.js'
 /** Kein DOM im Hauptprozess — reicht für unsere kleine erlaubte Tag-Menge (siehe util/sanitize.ts). */
 export function stripHtml(html: string): string {
   return html
+    // Tags (Aufgabe, Wichtig …) als Textmarke vor die Zeile, damit Assistent und Suche sie sehen.
+    .replace(/<(div|p|li|h[1-3])\b[^>]*\sdata-tag="(\w+)"[^>]*>/gi, (_m, tag: string, id: string) => `<${tag}>${tagPrefix(id)}`)
     .replace(/<(script|style)[^>]*>[\s\S]*?<\/\1>/gi, ' ')
     .replace(/<\/(p|div|li|h1|h2|h3|tr)>/gi, '\n')
     .replace(/<br\s*\/?>/gi, '\n')

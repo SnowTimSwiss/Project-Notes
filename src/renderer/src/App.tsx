@@ -6,6 +6,9 @@ import { ResizablePane } from './components/ResizablePane.js'
 import { Ribbon } from './components/Ribbon.js'
 import { Backstage } from './components/Backstage.js'
 import { LinkPicker } from './components/LinkPicker.js'
+import { TagsPanel } from './components/TagsPanel.js'
+import { TAGS, TAG_SHORTCUTS } from '@shared/tags.js'
+import { applyTag } from './util/tags.js'
 import { ImportDialog } from './components/ImportDialog.js'
 import { PageCanvas } from './components/PageCanvas.js'
 import { AiPanel } from './components/AiPanel.js'
@@ -64,6 +67,8 @@ export default function App(): React.ReactElement {
 
   // Das Menüband formatiert die zuletzt im Text gesetzte Auswahl — die muss laufend mitlaufen.
   useEffect(() => watchSelection(), [])
+
+  useEffect(() => window.notes.onNotice((text) => useStore.getState().setNotice(text)), [])
 
   useEffect(() => {
     return window.notes.onVaultChange((change) => {
@@ -146,6 +151,14 @@ export default function App(): React.ReactElement {
           input.select()
         }
         return
+      }
+      // Strg+1…5 setzen Tags wie in OneNote; ohne Textblock-Ziel bleibt die Taste unberührt.
+      if (e.ctrlKey && !e.altKey && !e.shiftKey) {
+        const tag = TAGS.find((t) => TAG_SHORTCUTS[t.id] === e.key)
+        if (tag && applyTag(tag.id)) {
+          e.preventDefault()
+          return
+        }
       }
       if (e.ctrlKey && e.key.toLowerCase() === 'k') {
         e.preventDefault()
@@ -325,6 +338,7 @@ export default function App(): React.ReactElement {
       </div>
       {backstage && <Backstage />}
       <LinkPicker />
+      <TagsPanel />
       <ImportDialog />
     </div>
   )

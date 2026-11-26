@@ -135,6 +135,16 @@ const INLINE_CSS = `
 .b h2{font-size:21px;line-height:1.2;margin:0 0 4px}
 .b h3{font-size:18px;line-height:1.2;margin:0 0 4px}
 .b ul,.b ol{margin:0;padding-left:22px}
+[data-tag]{position:relative;padding-left:26px}
+[data-tag]::before{content:'';position:absolute;left:4px;top:6px;width:15px;height:15px;box-sizing:border-box;
+  border-radius:4px;color:#fff;font-size:11px;font-weight:700;line-height:15px;text-align:center}
+[data-tag='todo']::before{border:2px solid #2563eb;background:#fff}
+[data-tag='done']::before{content:'✓';background:#16a34a}
+[data-tag='done']{color:#8a8785;text-decoration:line-through}
+[data-tag='important']::before{content:'★';background:#d97706}
+[data-tag='question']::before{content:'?';background:#0891b2;border-radius:50%}
+[data-tag='idea']::before{content:'✦';background:#7c3aed}
+[data-tag='definition']::before{content:'=';background:#db2777}
 table{border-collapse:collapse;font-family:system-ui,sans-serif;font-size:14px;background:#fff}
 td{border:1px solid #6b6867;padding:4px 7px;vertical-align:top}
 `

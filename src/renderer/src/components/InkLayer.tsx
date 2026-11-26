@@ -43,6 +43,9 @@ export const InkLayer = forwardRef<InkHandle, Props>(function InkLayer({ strokes
   const live = useRef<{ points: RawPoint[]; style: Parameters<InkHandle['begin']>[1] } | null>(null)
   const frame = useRef<number | null>(null)
   const redrawAll = useRef<() => void>(() => {})
+  // Was zuletzt auf die feste Ebene gezeichnet wurde — damit ein neuer Strich nur angehängt
+  // werden muss, statt alle Striche neu zu malen.
+  const drawn = useRef<{ strokes: Stroke[]; viewport: Viewport; w: number; h: number } | null>(null)
 
   const drawCommitted = (): void => {
     const canvas = committedRef.current
@@ -50,7 +53,25 @@ export const InkLayer = forwardRef<InkHandle, Props>(function InkLayer({ strokes
     const ctx = fitCanvas(canvas)
     if (!ctx) return
     const rect = canvas.getBoundingClientRect()
+
+    // Schnellpfad: gleicher Ausschnitt, Strichliste nur um neue Striche am Ende erweitert
+    // (typisch beim Schreiben) → nur die neuen Striche dazuzeichnen.
+    const prev = drawn.current
+    if (
+      prev &&
+      prev.viewport === viewport &&
+      prev.w === rect.width &&
+      prev.h === rect.height &&
+      strokes.length > prev.strokes.length &&
+      prev.strokes.every((s, i) => s === strokes[i])
+    ) {
+      for (let i = prev.strokes.length; i < strokes.length; i++) drawStroke(ctx, strokes[i], viewport)
+      drawn.current = { strokes, viewport, w: rect.width, h: rect.height }
+      return
+    }
+
     ctx.clearRect(0, 0, rect.width, rect.height)
+    drawn.current = { strokes, viewport, w: rect.width, h: rect.height }
 
     const [x0, y0] = toPage(viewport, 0, 0)
     const [x1, y1] = toPage(viewport, rect.width, rect.height)

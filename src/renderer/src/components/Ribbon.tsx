@@ -12,6 +12,8 @@ import {
   stepFontSize
 } from '../util/richtext.js'
 import { SearchBox } from './SearchBox.js'
+import { TAGS, TAG_SHORTCUTS } from '@shared/tags.js'
+import { applyTag } from '../util/tags.js'
 import type { PageBackground, ShapeKind } from '@shared/types.js'
 import {
   AlignCenterIcon,
@@ -248,6 +250,8 @@ export function Ribbon(): React.ReactElement {
   const theme = useStore((s) => s.theme)
   const toggleTheme = useStore((s) => s.toggleTheme)
   const setLinkPicker = useStore((s) => s.setLinkPicker)
+  const setTagsOpen = useStore((s) => s.setTagsOpen)
+  const setNotice = useStore((s) => s.setNotice)
   const dirty = useStore((s) => s.dirty)
   const mtimeMs = useStore((s) => s.mtimeMs)
   const undo = useStore((s) => s.undo)
@@ -594,6 +598,34 @@ export function Ribbon(): React.ReactElement {
                 title="Rechtsbündig"
               >
                 <AlignRightIcon />
+              </button>
+            </Group>
+
+            <Group label="Tags" rows={2}>
+              {TAGS.map((t) => (
+                <button
+                  key={t.id}
+                  className="rb-btn rb-btn-tag"
+                  onPointerDown={keepFocus}
+                  onClick={() => {
+                    if (!applyTag(t.id)) setNotice('Für ein Tag zuerst in einen Textblock klicken.')
+                  }}
+                  title={`${t.label}${TAG_SHORTCUTS[t.id] ? ` (Strg+${TAG_SHORTCUTS[t.id]})` : ''}`}
+                >
+                  <span
+                    className={`tag-chip tag-chip-${t.id}`}
+                    style={{ '--tag-color': t.color } as React.CSSProperties}
+                  >
+                    {t.glyph}
+                  </span>
+                </button>
+              ))}
+              <button
+                className="rb-btn rb-btn-label"
+                onClick={() => setTagsOpen(true)}
+                title="Alle Aufgaben und Tags ansehen"
+              >
+                Übersicht
               </button>
             </Group>
 

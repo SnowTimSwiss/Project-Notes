@@ -191,3 +191,14 @@ export function stepFontSize(direction: 1 | -1): void {
       : [...FONT_SIZES].reverse().find((px) => px < current)
   if (next) applyFontSize(next)
 }
+
+/** Textblock und Auswahl, auf die sich ein Befehl bezieht — stellt gemerkte Auswahl wieder her. */
+export function selectionInBody(): { body: HTMLElement; range: Range } | null {
+  const body = focusSaved()
+  if (!body) return null
+  const sel = window.getSelection()
+  if (sel?.rangeCount && bodyOf(sel.getRangeAt(0).startContainer) === body) {
+    return { body, range: sel.getRangeAt(0) }
+  }
+  return null
+}

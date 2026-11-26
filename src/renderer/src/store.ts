@@ -1,3 +1,4 @@
+import { cleanError } from './util/errors.js'
 import { create } from 'zustand'
 import { ulid } from 'ulid'
 import { translateBbox, translatePoints } from './canvas/ink.js'
@@ -55,6 +56,8 @@ interface State {
   ribbonCollapsed: boolean
   /** Offene Auswahl für „Verknüpfung einfügen“; true, wenn ein getipptes @ sie ausgelöst hat. */
   linkPicker: { fromAt: boolean } | null
+  /** Übersicht „Aufgaben und Tags“ offen? */
+  tagsOpen: boolean
   theme: Theme
   /** Wartet auf die Wahl "Ausdruck / Ausdruck + Datei / nur Datei" — gesetzt, sobald unter den
    *  eingefügten Dateien ein PDF ist; die eigentliche Verarbeitung folgt erst nach der Wahl. */
@@ -91,6 +94,8 @@ interface State {
   /** Verschiebt eine Seite in einen anderen Abschnitt (per Drag&Drop aus der Seitenliste) — bleibt
    *  sie gerade geöffnet, wird sie unter dem neuen Pfad nahtlos weitergeführt. */
   movePage(file: string, targetSectionPath: string): Promise<void>
+  /** Verschiebt ein Notizbuch in einen anderen Speicherort (Drag&Drop); offene Seite zieht mit um. */
+  moveNotebook(path: string, spaceId: string): Promise<void>
   reloadPage(): Promise<void>
   save(): Promise<void>
 
@@ -125,6 +130,8 @@ interface State {
   setRibbonCollapsed(collapsed: boolean): void
   setTheme(theme: Theme): void
   toggleTheme(): void
+  setTagsOpen(open: boolean): void
+  setTagsOpen(open: boolean): void
   setLinkPicker(state: { fromAt: boolean } | null): void
   /** Startet die PDF-Nachfrage; files() enthält alle eingefügten Dateien, nicht nur die PDFs. */
   promptImport(files: File[], sectionPath: string, at: { x: number; y: number }, z: number): void
@@ -257,6 +264,32 @@ function rememberLast(patch: Partial<LastOpen>): void {
   writeJson(UI_LAST, last)
 }
 
+/**
+ * Zoom und Ausschnitt je Seite, nur auf diesem Gerät (Browserspeicher): ein Tablet und ein
+ * Desktop zoomen verschieden, und die synchronisierte Seitendatei bleibt frei von Anzeigezustand.
+ * Die zuletzt benutzten Seiten bleiben erhalten, ältere fallen heraus.
+ */
+const UI_VIEWPORTS = 'ui-viewports'
+const MAX_VIEWPORTS = 300
+const DEFAULT_VIEWPORT: Viewport = { tx: 0, ty: 0, zoom: 1 }
+const savedViewports = new Map<string, Viewport>(
+  Object.entries(readJson<Record<string, Viewport>>(UI_VIEWPORTS)).filter(
+    (entry): entry is [string, Viewport] => {
+      const v = entry[1]
+      return !!v && Number.isFinite(v.tx) && Number.isFinite(v.ty) && Number.isFinite(v.zoom) && v.zoom > 0
+    }
+  )
+)
+let viewportTimer: ReturnType<typeof setTimeout> | null = null
+
+function rememberViewport(file: string, v: Viewport): void {
+  savedViewports.delete(file) // ans Ende = zuletzt benutzt
+  savedViewports.set(file, { tx: v.tx, ty: v.ty, zoom: v.zoom })
+  while (savedViewports.size > MAX_VIEWPORTS) savedViewports.delete(savedViewports.keys().next().value!)
+  if (viewportTimer) clearTimeout(viewportTimer)
+  viewportTimer = setTimeout(() => writeJson(UI_VIEWPORTS, Object.fromEntries(savedViewports)), 500)
+}
+
 /** Zählt jeden openPage()-Aufruf durch, damit eine spät zurückkommende (z. B. über einen
  *  langsamen Netzwerk-Mount) Antwort auf einen älteren Klick nicht die Navigation eines
  *  inzwischen ausgelösten neueren Klicks überschreibt. */
@@ -287,6 +320,7 @@ export const useStore = create<State>((set, get) => ({
   backstage: false,
   ribbonCollapsed: localStorage.getItem('ui-ribbon-collapsed') === '1',
   linkPicker: null,
+  tagsOpen: false,
   theme: resolveTheme(),
   importPrompt: null,
   penColor: prefs.penColor,
@@ -381,7 +415,7 @@ export const useStore = create<State>((set, get) => ({
       selection: [],
       selectedStrokes: [],
       editingId: null,
-      viewport: { tx: 0, ty: 0, zoom: 1 },
+      viewport: savedViewports.get(loaded.file) ?? { ...DEFAULT_VIEWPORT },
       activeNotebook: parts.slice(0, 2).join('/') || null,
       activeSection: parts.slice(0, -1).join('/') || null
     })
@@ -396,6 +430,31 @@ export const useStore = create<State>((set, get) => ({
     const next = await window.notes.movePage(file, targetSectionPath)
     await get().refreshTree()
     if (get().currentFile === file) await get().openPage(next)
+  },
+
+  async moveNotebook(path, spaceId) {
+    const state = get()
+    const inside = (file: string | null): boolean => !!file && file.startsWith(`${path}/`)
+    if (state.recording && inside(state.recording.file)) {
+      state.setNotice('In diesem Notizbuch läuft gerade eine Aufnahme. Bitte zuerst stoppen.')
+      return
+    }
+    if (state.dirty && inside(state.currentFile)) await state.save()
+    let next: string
+    try {
+      next = await window.notes.moveNotebook(path, spaceId)
+    } catch (err) {
+      state.setNotice(`Verschieben fehlgeschlagen: ${cleanError(err)}`)
+      return
+    }
+    if (next === path) return
+    const remap = (p: string | null): string | null =>
+      p && (p === path || p.startsWith(`${path}/`)) ? next + p.slice(path.length) : p
+    const current = get().currentFile
+    set({ activeNotebook: remap(get().activeNotebook), activeSection: remap(get().activeSection) })
+    await get().refreshTree()
+    if (inside(current)) await get().openPage(remap(current)!)
+    get().setNotice(`Notizbuch verschoben nach „${get().spaces.find((s) => s.id === spaceId)?.name ?? ''}“.`)
   },
 
   async reloadPage() {
@@ -623,6 +682,9 @@ export const useStore = create<State>((set, get) => ({
   toggleTheme() {
     get().setTheme(get().theme === 'dark' ? 'light' : 'dark')
   },
+  setTagsOpen(open) {
+    set({ tagsOpen: open })
+  },
   setLinkPicker(state) {
     set({ linkPicker: state })
   },
@@ -680,7 +742,10 @@ export const useStore = create<State>((set, get) => ({
   setViewport(next) {
     // Die Seite wächst wie bei OneNote nur nach unten/rechts — nach oben/links über den
     // Ursprung (0,0) hinaus zu scrollen würde nur leere Fläche zeigen, die es nie geben kann.
-    set({ viewport: { ...next, tx: Math.min(next.tx, 0), ty: Math.min(next.ty, 0) } })
+    const viewport = { ...next, tx: Math.min(next.tx, 0), ty: Math.min(next.ty, 0) }
+    set({ viewport })
+    const file = get().currentFile
+    if (file) rememberViewport(file, viewport)
   },
   setNotice(text, key) {
     // Abgeschaltete Meldungen gar nicht erst zeigen — der Hinweis auf Strg+Z ist beim ersten Mal

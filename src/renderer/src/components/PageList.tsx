@@ -1,3 +1,4 @@
+import { exportPdf } from '../util/exportPdf.js'
 import { useRef, useState } from 'react'
 import { useStore } from '../store.js'
 import { InlineRename } from './InlineRename.js'
@@ -37,6 +38,17 @@ export function PageList({ onCollapse }: { onCollapse?: () => void }): React.Rea
   const addPage = async (): Promise<void> => {
     if (!section) return
     const file = await window.notes.createPage(section.path, 'Neue Seite')
+    // Direkt unter der gerade offenen Seite einfügen (wie bei OneNote); ohne offene Seite in
+    // diesem Abschnitt bleibt die neue Seite am Ende.
+    const order = section.pages.map((p) => p.file)
+    const at = order.indexOf(currentFile ?? '')
+    if (at >= 0) {
+      order.splice(at + 1, 0, file)
+      await window.notes.setOrder(
+        section.path,
+        order.map((f) => f.split('/').pop() as string)
+      )
+    }
     await refreshTree()
     await openPage(file)
     // Öffnet direkt das Namensfeld — wie beim Anlegen eines neuen Abschnitts.
@@ -61,6 +73,7 @@ export function PageList({ onCollapse }: { onCollapse?: () => void }): React.Rea
       title: p.title,
       entries: [
         { kind: 'item', label: 'Umbenennen', onSelect: () => setRenaming(p.file) },
+        { kind: 'item', label: 'Als PDF exportieren …', onSelect: () => void exportPdf({ kind: 'page', file: p.file, title: p.title }) },
         { kind: 'sep' },
         {
           kind: 'item',

@@ -349,12 +349,24 @@ export interface PlatformApi {
   /** Verschiebt eine Seite in einen anderen Abschnitt (auch über Notizbücher hinweg) — nimmt
    *  ihre referenzierten Anlagen mit. */
   movePage(file: string, targetSectionPath: string): Promise<string>
+  /** Verschiebt ein ganzes Notizbuch in einen anderen Speicherort; liefert den neuen Pfad. */
+  moveNotebook(path: string, spaceId: string): Promise<string>
+  /** Fragt nach einem Ziel und schreibt das Notizbuch als .projectnotes; null = abgebrochen. */
+  exportNotebook(path: string): Promise<string | null>
+  /** Fragt nach einer .projectnotes-Datei und legt sie als neues Notizbuch an; null = abgebrochen. */
+  importNotebook(spaceId: string): Promise<string | null>
+  /** Fragt nach einem Ziel und schreibt die Seitenbilder (PNG-data:-URLs) als PDF; null = abgebrochen. */
+  savePdf(name: string, images: string[]): Promise<string | null>
+  /** Meldungen des Hauptprozesses (z. B. „Notizbuch importiert"). */
+  onNotice(cb: (text: string) => void): () => void
   /** Verschiebt in <Vault>/.trash statt zu löschen. */
   trashEntry(path: string): Promise<void>
   setOrder(containerPath: string, order: string[]): Promise<void>
   /** Setzt/löscht die Farbe eines Notizbuchs oder Abschnitts (null = Farbe entfernen). */
   setColor(path: string, color: string | null): Promise<void>
   search(query: string): Promise<SearchHit[]>
+  /** Alle getaggten Zeilen im Vault (Aufgaben, Wichtig, Frage …). */
+  listTags(): Promise<import('./tags.js').TagEntry[]>
 
   onVaultChange(cb: (change: VaultChange) => void): () => void
   /**
