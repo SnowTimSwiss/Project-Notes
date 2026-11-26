@@ -4,6 +4,8 @@ import { flattenSections } from '@shared/tree.js'
 import { useStore } from '../store.js'
 import { InlineRename } from './InlineRename.js'
 import { reorder } from '../util/reorder.js'
+import { exportPdf } from '../util/exportPdf.js'
+import { cleanError } from '../util/errors.js'
 import { ContextMenu, type MenuState } from './ContextMenu.js'
 import { FolderIcon, NotebookIcon, PageIcon, PlusIcon, SectionIcon, TrashIcon } from './icons.js'
 
@@ -44,6 +46,8 @@ export function NotebookRail({ onCollapse }: { onCollapse?: () => void }): React
   const setActiveSection = useStore((s) => s.setActiveSection)
   const openPage = useStore((s) => s.openPage)
   const movePage = useStore((s) => s.movePage)
+  const moveNotebook = useStore((s) => s.moveNotebook)
+  const setNotice = useStore((s) => s.setNotice)
   const setJustCreatedPage = useStore((s) => s.setJustCreatedPage)
 
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
@@ -54,6 +58,7 @@ export function NotebookRail({ onCollapse }: { onCollapse?: () => void }): React
   const [menu, setMenu] = useState<MenuState | null>(null)
   const [dragOverNb, setDragOverNb] = useState<string | null>(null)
   const [dragOverSec, setDragOverSec] = useState<string | null>(null)
+  const [dragOverSpace, setDragOverSpace] = useState<string | null>(null)
   const dragNb = useRef<string | null>(null)
   const dragSec = useRef<string | null>(null)
 
@@ -176,18 +181,66 @@ export function NotebookRail({ onCollapse }: { onCollapse?: () => void }): React
     await refreshTree()
   }
 
-  /** Die Reihenfolge gilt je Speicherort — ein Zug über die Grenze eines Speicherorts tut nichts. */
+  /** Innerhalb eines Speicherorts ordnet der Zug um; auf ein Notizbuch eines anderen Speicherorts
+   *  verschiebt er das Notizbuch dorthin. */
   const dropNotebook = async (targetPath: string): Promise<void> => {
     setDragOverNb(null)
+    setDragOverSpace(null)
     const from = dragNb.current
     dragNb.current = null
     if (!from || !tree) return
     const target = tree.notebooks.find((nb) => nb.path === targetPath)
     const source = tree.notebooks.find((nb) => nb.path === from)
-    if (!target || !source || target.spaceId !== source.spaceId) return
+    if (!target || !source) return
+    if (target.spaceId !== source.spaceId) {
+      await moveNotebook(from, target.spaceId)
+      return
+    }
     const siblings = tree.notebooks.filter((nb) => nb.spaceId === target.spaceId).map((nb) => nb.path)
     await reorder(target.spaceId, siblings, from, targetPath)
     await refreshTree()
+  }
+
+  /** Ein Notizbuch auf einen (anderen) Speicherort fallen lassen. */
+  const dropNotebookOnSpace = async (spaceId: string): Promise<void> => {
+    setDragOverSpace(null)
+    setDragOverNb(null)
+    const from = dragNb.current
+    dragNb.current = null
+    if (!from || !tree) return
+    const source = tree.notebooks.find((nb) => nb.path === from)
+    if (!source || source.spaceId === spaceId) return
+    await moveNotebook(from, spaceId)
+  }
+
+  /** Nur ein Notizbuch aus einem *anderen* Speicherort darf auf diesen Speicherort fallen. */
+  const canDropOnSpace = (spaceId: string): boolean => {
+    const from = dragNb.current
+    if (!from || !tree) return false
+    const source = tree.notebooks.find((nb) => nb.path === from)
+    return !!source && source.spaceId !== spaceId
+  }
+
+  const exportNotebookFile = async (path: string): Promise<void> => {
+    try {
+      setNotice('Notizbuch wird exportiert …')
+      const saved = await window.notes.exportNotebook(path)
+      setNotice(saved ? `Exportiert: ${saved}` : null)
+    } catch (err) {
+      setNotice(`Export fehlgeschlagen: ${cleanError(err)}`)
+    }
+  }
+
+  const importNotebookFile = async (spaceId: string): Promise<void> => {
+    try {
+      const created = await window.notes.importNotebook(spaceId)
+      if (!created) return
+      await refreshTree()
+      setActiveNotebook(created)
+      setNotice(`Notizbuch „${created.split('/').at(-1)}“ importiert.`)
+    } catch (err) {
+      setNotice(`Import fehlgeschlagen: ${cleanError(err)}`)
+    }
   }
 
   const renameSpaceNow = async (id: string, name: string | null): Promise<void> => {
@@ -212,6 +265,11 @@ export function NotebookRail({ onCollapse }: { onCollapse?: () => void }): React
         label: 'Neues Notizbuch hier',
         icon: <PlusIcon size={14} />,
         onSelect: () => void addNotebook(sp.id)
+      })
+      entries.push({
+        kind: 'item',
+        label: 'Notizbuch importieren (.projectnotes) …',
+        onSelect: () => void importNotebookFile(sp.id)
       })
     }
     entries.push(
@@ -264,6 +322,9 @@ export function NotebookRail({ onCollapse }: { onCollapse?: () => void }): React
         { kind: 'item', label: 'Umbenennen', onSelect: () => setRenaming(nb.path) },
         { kind: 'colors', label: 'Farbe', current: nb.color, colors: COLORS, onPick: (c) => void setColor(nb.path, c) },
         { kind: 'sep' },
+        { kind: 'item', label: 'Als PDF exportieren …', onSelect: () => void exportPdf({ kind: 'notebook', path: nb.path, name: nb.name }) },
+        { kind: 'item', label: 'Als .projectnotes exportieren …', onSelect: () => void exportNotebookFile(nb.path) },
+        { kind: 'sep' },
         {
           kind: 'item',
           label: 'In den Papierkorb',
@@ -298,6 +359,8 @@ export function NotebookRail({ onCollapse }: { onCollapse?: () => void }): React
         },
         { kind: 'item', label: 'Umbenennen', onSelect: () => setRenaming(sec.path) },
         { kind: 'colors', label: 'Farbe', current: sec.color, colors: COLORS, onPick: (c) => void setColor(sec.path, c) },
+        { kind: 'sep' },
+        { kind: 'item', label: 'Als PDF exportieren …', onSelect: () => void exportPdf({ kind: 'section', path: sec.path, name: sec.name }) },
         { kind: 'sep' },
         {
           kind: 'item',
@@ -426,11 +489,13 @@ export function NotebookRail({ onCollapse }: { onCollapse?: () => void }): React
           onDragLeave={() => setDragOverNb((d) => (d === nb.path ? null : d))}
           onDrop={(e) => {
             e.preventDefault()
+            e.stopPropagation()
             void dropNotebook(nb.path)
           }}
           onDragEnd={() => {
             dragNb.current = null
             setDragOverNb(null)
+            setDragOverSpace(null)
           }}
           onClick={() => selectNotebook(nb.path)}
           onContextMenu={(e) => notebookMenu(e, nb)}
@@ -518,7 +583,28 @@ export function NotebookRail({ onCollapse }: { onCollapse?: () => void }): React
           const notebooks = tree?.notebooks.filter((nb) => nb.spaceId === sp.id) ?? []
           const open = !collapsedSpaces.has(sp.id)
           return (
-            <div key={sp.id} className={`space-group${sp.available ? '' : ' is-missing'}`}>
+            <div
+              key={sp.id}
+              className={`space-group${sp.available ? '' : ' is-missing'}${
+                dragOverSpace === sp.id ? ' is-drag-over' : ''
+              }`}
+              onDragOver={(e) => {
+                if (!sp.available || !canDropOnSpace(sp.id)) return
+                e.preventDefault()
+                if (dragOverSpace !== sp.id) setDragOverSpace(sp.id)
+              }}
+              onDragLeave={(e) => {
+                // Nur wenn der Zeiger die Gruppe wirklich verlässt, nicht beim Wechsel zwischen Kindern.
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                  setDragOverSpace((d) => (d === sp.id ? null : d))
+                }
+              }}
+              onDrop={(e) => {
+                if (!sp.available || !canDropOnSpace(sp.id)) return
+                e.preventDefault()
+                void dropNotebookOnSpace(sp.id)
+              }}
+            >
               <div
                 className="space-head"
                 title={`Speicherort „${sp.name}“ — ${sp.path}`}

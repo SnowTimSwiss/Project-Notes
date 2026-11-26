@@ -446,6 +446,48 @@ export async function movePage(relFile: string, targetSectionPath: string): Prom
   return rel(target)
 }
 
+/** Wirft, wenn im Ordner noch nicht heruntergeladene Nextcloud-Platzhalter liegen. */
+export async function assertNoPlaceholders(dir: string): Promise<void> {
+  for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+    if (entry.isDirectory()) {
+      if (entry.name !== TRASH_DIR) await assertNoPlaceholders(join(dir, entry.name))
+    } else if (entry.name.endsWith(PLACEHOLDER_SUFFIX)) {
+      throw new Error(
+        'Das Notizbuch enthält noch nicht heruntergeladene Nextcloud-Dateien. Bitte warten, bis alles synchronisiert ist, und es dann erneut versuchen.'
+      )
+    }
+  }
+}
+
+/**
+ * Verschiebt ein ganzes Notizbuch in einen anderen Speicherort. Zwischen zwei Mounts (lokal ↔
+ * Nextcloud) scheitert rename(); dann wird kopiert und erst nach vollständigem Kopieren das
+ * Original entfernt — ein Abbruch mittendrin hinterlässt das Original unberührt.
+ */
+export async function moveNotebook(relPath: string, targetSpaceId: string): Promise<string> {
+  if (relPath.split('/').length !== 2) throw new Error('Nur ganze Notizbücher lassen sich so verschieben.')
+  const from = abs(relPath)
+  const { space: source } = locate(relPath)
+  const { space: target } = locate(targetSpaceId)
+  if (source.id === target.id) return relPath
+
+  await assertNoPlaceholders(from)
+  const dest = await uniquePath(target.path, basename(from), '')
+  try {
+    await fs.rename(from, dest)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') throw err
+    try {
+      await fs.cp(from, dest, { recursive: true, errorOnExist: true, force: false })
+    } catch (copyErr) {
+      await fs.rm(dest, { recursive: true, force: true }).catch(() => undefined)
+      throw copyErr
+    }
+    await fs.rm(from, { recursive: true })
+  }
+  return rel(dest)
+}
+
 /** Löschen heißt hier: in <Vault>/.trash verschieben. Notizen sollen nie einfach weg sein. */
 /** Liefert den Ort im Papierkorb zurück — damit sich das Wegwerfen rückgängig machen lässt. */
 export async function trashEntry(relPath: string): Promise<string> {

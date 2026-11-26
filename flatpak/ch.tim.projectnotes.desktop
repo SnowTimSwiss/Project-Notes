@@ -7,4 +7,5 @@ Comment=OneNote-artige Notizapp mit freiem Canvas, Stift und PDF-Ausdrucken
 Exec=project-notes %U
 Icon=ch.tim.projectnotes
 Categories=Office;
+MimeType=application/x-projectnotes;application/x-projectnotes-data;
 Terminal=false
