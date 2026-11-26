@@ -56,6 +56,8 @@ interface State {
   ribbonCollapsed: boolean
   /** Offene Auswahl für „Verknüpfung einfügen“; true, wenn ein getipptes @ sie ausgelöst hat. */
   linkPicker: { fromAt: boolean } | null
+  /** Übersicht „Aufgaben und Tags“ offen? */
+  tagsOpen: boolean
   theme: Theme
   /** Wartet auf die Wahl "Ausdruck / Ausdruck + Datei / nur Datei" — gesetzt, sobald unter den
    *  eingefügten Dateien ein PDF ist; die eigentliche Verarbeitung folgt erst nach der Wahl. */
@@ -128,6 +130,8 @@ interface State {
   setRibbonCollapsed(collapsed: boolean): void
   setTheme(theme: Theme): void
   toggleTheme(): void
+  setTagsOpen(open: boolean): void
+  setTagsOpen(open: boolean): void
   setLinkPicker(state: { fromAt: boolean } | null): void
   /** Startet die PDF-Nachfrage; files() enthält alle eingefügten Dateien, nicht nur die PDFs. */
   promptImport(files: File[], sectionPath: string, at: { x: number; y: number }, z: number): void
@@ -316,6 +320,7 @@ export const useStore = create<State>((set, get) => ({
   backstage: false,
   ribbonCollapsed: localStorage.getItem('ui-ribbon-collapsed') === '1',
   linkPicker: null,
+  tagsOpen: false,
   theme: resolveTheme(),
   importPrompt: null,
   penColor: prefs.penColor,
@@ -676,6 +681,9 @@ export const useStore = create<State>((set, get) => ({
   },
   toggleTheme() {
     get().setTheme(get().theme === 'dark' ? 'light' : 'dark')
+  },
+  setTagsOpen(open) {
+    set({ tagsOpen: open })
   },
   setLinkPicker(state) {
     set({ linkPicker: state })

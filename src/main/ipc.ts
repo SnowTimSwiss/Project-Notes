@@ -9,6 +9,7 @@ import * as archive from './archive.js'
 import { buildPdf } from './pdf.js'
 import * as settings from './settings.js'
 import { searchVault } from './search.js'
+import { listTags } from './tags.js'
 import { markSelfWrite, startWatching } from './watcher.js'
 import { ask, cancelRun, resetConversation } from './ai/agent.js'
 import { undoLastTurn } from './ai/journal.js'
@@ -175,6 +176,7 @@ export function registerIpc(win: BrowserWindow): void {
   ipcMain.handle(CH.orderSet, (_e, path: string, order: string[]) => vault.setOrder(path, order))
 
   ipcMain.handle(CH.searchQuery, (_e, query: string) => searchVault(query))
+  ipcMain.handle(CH.tagsList, () => listTags())
 
   ipcMain.on(CH.recordingActive, (_e, active: boolean) => {
     recordingActive = active

@@ -5,6 +5,7 @@ import { sanitizeHtml } from '../util/sanitize.js'
 import { saveSelectionNow } from '../util/richtext.js'
 import { startGroupDrag } from '../util/groupDrag.js'
 import { followNoteLink } from '../util/notelink.js'
+import { endTagRun, reopenAfterParagraph, toggleTodo } from '../util/tags.js'
 
 interface Props {
   el: TextElement
@@ -50,6 +51,9 @@ export function TextBlock({ el, selected, editing, zoom }: Props): React.ReactEl
   // beim Schließen mitten im Satz wäre der Text verloren. Der Undo-Eintrag entsteht erst bei blur.
   const onInput = (e: React.FormEvent<HTMLDivElement>): void => {
     if (pending && body.current?.textContent) setPending(false)
+    if ((e.nativeEvent as InputEvent).inputType === 'insertParagraph' && body.current) {
+      reopenAfterParagraph(body.current)
+    }
     // „@“ ist der Einstieg in eine Verknüpfung — wie eine Erwähnung in einem Chat.
     if ((e.nativeEvent as InputEvent).data === '@') {
       // Die Schreibmarke jetzt merken, nicht später: selectionchange feuert in Chromium erst am
@@ -84,6 +88,7 @@ export function TextBlock({ el, selected, editing, zoom }: Props): React.ReactEl
   // Tab rückt ein statt den Fokus weiterzureichen — im Text erwartet man das so, und ohne
   // eigenen Griff springt der Fokus aus dem Block heraus.
   const onKeyDown = (e: React.KeyboardEvent): void => {
+    if (e.key === 'Enter' && !e.shiftKey && body.current && endTagRun(body.current, e)) return
     if (e.key !== 'Tab') return
     e.preventDefault()
     e.stopPropagation()
@@ -106,6 +111,25 @@ export function TextBlock({ el, selected, editing, zoom }: Props): React.ReactEl
     if (!href?.startsWith('note://')) return
     e.preventDefault()
     void followNoteLink(href)
+  }
+
+  // Das Kästchen einer Aufgabe liegt im linken Rand der Zeile (siehe .text-block-body [data-tag]).
+  // Ein Klick darauf hakt ab, ohne den Textblock in den Bearbeitungsmodus zu setzen.
+  const onMouseDown = (e: React.MouseEvent): void => {
+    if (e.button !== 0) return
+    const line = e.target as HTMLElement
+    const tag = line.getAttribute?.('data-tag')
+    if ((tag !== 'todo' && tag !== 'done') || e.nativeEvent.offsetX > 24) return
+    e.preventDefault()
+    e.stopPropagation()
+    const node = body.current
+    if (!node || !toggleTodo(line)) return
+    const html = sanitizeHtml(node.innerHTML)
+    if (editing) {
+      patchEl(el.id, { html })
+    } else {
+      commit([{ t: 'updEl', id: el.id, before: { html: el.html }, after: { html } }])
+    }
   }
 
   const startDrag = (e: React.PointerEvent): void => {
@@ -152,6 +176,7 @@ export function TextBlock({ el, selected, editing, zoom }: Props): React.ReactEl
         onInput={onInput}
         onKeyDown={onKeyDown}
         onClick={onClick}
+        onMouseDown={onMouseDown}
         onPaste={onPaste}
       />
       <div className="text-block-resize" onPointerDown={startResize} title="Breite ändern" />
