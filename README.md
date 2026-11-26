@@ -15,6 +15,9 @@ Wahlweise vollständig lokal über [Ollama](https://ollama.com).
 - **Stift** mit Druckempfindlichkeit, Textmarker, Radierer und Lasso.
 - **Blöcke**: Text (fett/kursiv, Überschriften, Listen, Einrückung, Farben), Tabellen, Formen,
   Bilder, PDF-Seiten, Dateianhänge und Tonaufnahmen.
+- **Tags und Aufgaben**: Zeilen als Aufgabe (anklickbares Kästchen), Wichtig, Frage, Idee oder
+  Definition markieren (Menüband oder Strg+1…5). *Übersicht* im Menüband sammelt alle offenen
+  Aufgaben und Tags aus allen Notizbüchern.
 - **Verknüpfungen** zwischen Seiten per `@` — wie eine Erwähnung im Chat.
 - **Volltextsuche** über den ganzen Vault, inklusive transkribierter Handschrift.
 - **Assistent** in der rechten Spalte: fragen, suchen lassen, ändern lassen (siehe unten).

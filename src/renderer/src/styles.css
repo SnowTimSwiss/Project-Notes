@@ -1584,6 +1584,52 @@ button:disabled {
   background: var(--color-accent-tint);
 }
 
+
+/* ---------- Tags (Aufgabe, Wichtig, Frage …) ----------
+   Das Symbol steht im linken Innenabstand der Zeile; die Aufgabe ist ein anklickbares Kästchen
+   (siehe TextBlock.onMouseDown). Dieselben Regeln stehen in canvas/rasterize.tsx für das Bild. */
+.text-block-body [data-tag] {
+  position: relative;
+  padding-left: 26px;
+}
+.text-block-body [data-tag]::before {
+  content: '';
+  position: absolute;
+  left: 4px;
+  top: 6px;
+  width: 15px;
+  height: 15px;
+  box-sizing: border-box;
+  border-radius: 4px;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 15px;
+  text-align: center;
+  user-select: none;
+}
+.text-block-body li[data-tag] {
+  list-style: none;
+}
+.text-block-body [data-tag='todo']::before {
+  border: 2px solid #2563eb;
+  background: #fff;
+  cursor: pointer;
+}
+.text-block-body [data-tag='done']::before {
+  content: '✓';
+  background: #16a34a;
+  cursor: pointer;
+}
+.text-block-body [data-tag='done'] {
+  color: #8a8785;
+  text-decoration: line-through;
+}
+.text-block-body [data-tag='important']::before { content: '★'; background: #d97706; }
+.text-block-body [data-tag='question']::before { content: '?'; background: #0891b2; border-radius: 50%; }
+.text-block-body [data-tag='idea']::before { content: '✦'; background: #7c3aed; }
+.text-block-body [data-tag='definition']::before { content: '='; background: #db2777; }
+
 /* ---------- Buttons und Bedienelemente ---------- */
 
 .ghost,
@@ -2679,4 +2725,156 @@ button:disabled {
   display: flex;
   gap: 6px;
   flex: none;
+}
+
+/* ---------- Tag-Symbole im Menüband und in der Übersicht ---------- */
+.tag-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  box-sizing: border-box;
+  border-radius: 4px;
+  background: var(--tag-color);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+.tag-chip-todo {
+  background: #fff;
+  border: 2px solid var(--tag-color);
+}
+.tag-chip-question {
+  border-radius: 50%;
+}
+.rb-btn-label {
+  font-size: 12px;
+  width: auto;
+  padding: 0 8px;
+}
+
+.tagspanel-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(20, 20, 20, 0.35);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 8vh;
+}
+.tagspanel {
+  width: min(720px, 94vw);
+  max-height: 80vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--color-paper);
+  border: 1px solid var(--color-divider);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25);
+}
+.tagspanel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--color-divider);
+}
+.tagspanel-head h2 {
+  margin: 0;
+  font-size: 16px;
+}
+.tagspanel-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--color-divider-soft);
+}
+.tagspanel-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border: 1px solid var(--color-divider);
+  background: var(--color-paper);
+  font-size: 12px;
+  cursor: pointer;
+}
+.tagspanel-filter.is-active {
+  background: var(--color-accent-tint);
+  border-color: var(--color-accent);
+}
+.tagspanel-count {
+  color: var(--dim);
+}
+.tagspanel-scope {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--dim);
+}
+.tagspanel-list {
+  overflow: auto;
+  padding: 6px 0;
+  min-height: 120px;
+}
+.tagspanel-empty {
+  padding: 24px 16px;
+  color: var(--dim);
+  text-align: center;
+}
+.tagspanel-group {
+  padding: 4px 0 8px;
+}
+.tagspanel-page {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 4px 14px;
+  text-align: left;
+  cursor: pointer;
+}
+.tagspanel-page-title {
+  font-weight: 600;
+}
+.tagspanel-page-trail {
+  font-size: 11px;
+  color: var(--dim);
+}
+.tagspanel-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 3px 14px 3px 24px;
+  text-align: left;
+  cursor: pointer;
+}
+.tagspanel-row:hover,
+.tagspanel-page:hover {
+  background: var(--hover-tint);
+}
+.tagspanel-row .tag-chip {
+  margin-top: 2px;
+}
+.tagspanel-text {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.tagspanel-hint {
+  padding: 6px 14px;
+  border-top: 1px solid var(--color-divider-soft);
+  font-size: 11px;
+  color: var(--dim);
 }

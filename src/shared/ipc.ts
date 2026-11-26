@@ -22,6 +22,7 @@ export const CH = {
   assetOpen: 'asset:open',
   assetRead: 'asset:read',
   searchQuery: 'search:query',
+  tagsList: 'tags:list',
   vaultChanged: 'vault:changed',
   displayRestore: 'display:restore',
   recordingActive: 'recording:active',

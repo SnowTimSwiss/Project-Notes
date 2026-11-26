@@ -365,6 +365,8 @@ export interface PlatformApi {
   /** Setzt/löscht die Farbe eines Notizbuchs oder Abschnitts (null = Farbe entfernen). */
   setColor(path: string, color: string | null): Promise<void>
   search(query: string): Promise<SearchHit[]>
+  /** Alle getaggten Zeilen im Vault (Aufgaben, Wichtig, Frage …). */
+  listTags(): Promise<import('./tags.js').TagEntry[]>
 
   onVaultChange(cb: (change: VaultChange) => void): () => void
   /**

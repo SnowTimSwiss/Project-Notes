@@ -45,6 +45,7 @@ const api: PlatformApi = {
   setColor: (path, color) => ipcRenderer.invoke(CH.entrySetColor, path, color),
   setOrder: (containerPath, order) => ipcRenderer.invoke(CH.orderSet, containerPath, order),
   search: (query) => ipcRenderer.invoke(CH.searchQuery, query),
+  listTags: () => ipcRenderer.invoke(CH.tagsList),
 
   onVaultChange: (cb: (change: VaultChange) => void) => {
     const listener = (_e: unknown, change: VaultChange): void => cb(change)
