@@ -1,6 +1,6 @@
 {
   "name": "project-notes",
-  "version": "26.2.5",
+  "version": "26.6.0",
   "description": "OneNote-artige Notizapp mit freiem Canvas, Stift und PDF-Ausdrucken",
   "author": "Tim <182372604+SnowTimSwiss@users.noreply.github.com>",
   "main": "./out/main/index.js",
