@@ -1,8 +1,9 @@
 import type { Op } from '@shared/ops.js'
-import { rasterizePage } from '../canvas/rasterize.js'
+import { rasterizePage, rasterizeTiles } from '../canvas/rasterize.js'
 import { editorContext } from './editorContext.js'
 import { loadPdfDoc } from './pdfdoc.js'
 import { useStore } from '../store.js'
+import { useAi } from '../aiStore.js'
 
 /**
  * Die Gegenrichtung der KI-Anbindung: der Hauptprozess lässt hier die zwei Dinge erledigen, die
@@ -44,6 +45,23 @@ export async function handleAiInvoke(
         maxEdge: typeof payload.maxEdge === 'number' ? payload.maxEdge : undefined
       })
     }
+
+    case 'rasterTiles': {
+      const file = String(payload.file ?? '')
+      if (!file) throw new Error('Kein Dateipfad zum Rastern übergeben.')
+      return rasterizeTiles(await pageFor(file), sectionPathOf(file), {
+        maxTiles: typeof payload.maxTiles === 'number' ? payload.maxTiles : undefined
+      })
+    }
+
+    // Überschreibende Änderung zeigen und auf den Benutzer warten (siehe applyToPage).
+    case 'confirmChanges':
+      return useAi.getState().requestConfirm({
+        file: String(payload.file ?? ''),
+        title: String(payload.title ?? ''),
+        items: Array.isArray(payload.items) ? payload.items.map(String) : [],
+        ids: Array.isArray(payload.ids) ? payload.ids.map(String) : []
+      })
 
     case 'editOpenPage': {
       const file = String(payload.file ?? '')

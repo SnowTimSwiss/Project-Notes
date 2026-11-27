@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { TAGS, tagDef, type TagEntry, type TagId } from '@shared/tags.js'
+import { TAGS, setTagAt, tagDef, type TagEntry, type TagId } from '@shared/tags.js'
 import { useStore } from '../store.js'
 
 type Filter = 'open' | TagId
@@ -73,6 +73,30 @@ export function TagsPanel(): React.ReactElement | null {
 
   if (!open) return null
 
+  /** Kästchen direkt hier abhaken — ohne erst zur Seite zu springen. */
+  const toggle = async (entry: TagEntry): Promise<void> => {
+    const tag: TagId = entry.tag === 'done' ? 'todo' : 'done'
+    const state = useStore.getState()
+    try {
+      if (state.currentFile === entry.file && state.page) {
+        // Die offene Seite über den Store, damit Strg+Z und die Anzeige stimmen.
+        const el = state.page.elements.find((e) => e.id === entry.elId)
+        const html = el?.kind === 'text' ? setTagAt(el.html, entry.index, tag) : null
+        if (!el || el.kind !== 'text' || html == null) throw new Error('Die Zeile gibt es so nicht mehr.')
+        state.commit([{ t: 'updEl', id: el.id, before: { html: el.html }, after: { html } }])
+      } else if (!(await window.notes.setTag(entry.file, entry.elId, entry.index, tag))) {
+        throw new Error('Die Zeile gibt es so nicht mehr.')
+      }
+      setEntries((list) =>
+        (list ?? []).map((e) =>
+          e.file === entry.file && e.elId === entry.elId && e.index === entry.index ? { ...e, tag } : e
+        )
+      )
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    }
+  }
+
   const go = (file: string): void => {
     setOpen(false)
     void openPage(file)
@@ -142,8 +166,16 @@ export function TagsPanel(): React.ReactElement | null {
                 return (
                   <button key={i} className="tagspanel-row" onClick={() => go(r.file)}>
                     <span
-                      className={`tag-chip tag-chip-${r.tag}`}
+                      className={`tag-chip tag-chip-${r.tag}${r.tag === 'todo' || r.tag === 'done' ? ' is-toggle' : ''}`}
                       style={{ '--tag-color': def?.color } as React.CSSProperties}
+                      role={r.tag === 'todo' || r.tag === 'done' ? 'checkbox' : undefined}
+                      aria-checked={r.tag === 'done'}
+                      title={r.tag === 'todo' ? 'Abhaken' : r.tag === 'done' ? 'Wieder öffnen' : undefined}
+                      onClick={(e) => {
+                        if (r.tag !== 'todo' && r.tag !== 'done') return
+                        e.stopPropagation()
+                        void toggle(r)
+                      }}
                     >
                       {def?.glyph}
                     </span>

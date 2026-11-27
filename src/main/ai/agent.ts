@@ -11,8 +11,14 @@ import { toolByName, toolSpecs, type ToolContext } from './tools.js'
  * man im Programm auf eine andere Seite wechselt.
  */
 
-/** Wie viele Werkzeug-Runden ein Durchgang höchstens machen darf, bevor abgebrochen wird. */
-const MAX_STEPS = 12
+/**
+ * Wie viele Werkzeug-Runden ein Durchgang höchstens machen darf, bevor abgebrochen wird. Mit
+ * read_pages und gekürztem Verlauf reicht das auch für „fass den ganzen Abschnitt zusammen".
+ */
+const MAX_STEPS = 20
+
+/** Werkzeugergebnisse aus früheren Fragen werden auf so viele Zeichen gekürzt. */
+const OLD_TOOL_CHARS = 400
 
 /** Obergrenze je Werkzeugergebnis — ein entgleistes Tool soll nicht das Kontextfenster sprengen. */
 const MAX_TOOL_CHARS = 8000
@@ -73,7 +79,9 @@ function situation(ctx: AskContext): string[] {
   }
   const picked = [
     ctx.selection?.length ? ctx.selection.join(', ') : '',
-    ctx.selectedStrokes ? `${ctx.selectedStrokes} Striche` : ''
+    ctx.selectedStrokes
+      ? `${ctx.selectedStrokes} Striche${ctx.selectedInk?.length ? ` (Tintenblöcke ${ctx.selectedInk.join(', ')})` : ''}`
+      : ''
   ].filter(Boolean)
   if (picked.length) {
     lines.push(`Ausgewählt hat er: ${picked.join(' + ')}. Mit „das hier" ist das gemeint.`)
@@ -125,14 +133,19 @@ function systemPrompt(ctx: AskContext): string {
     '0. Wo er gerade ist, steht unten schon — sichtbarer Ausschnitt, Auswahl, was sich seit der',
     '   letzten Frage geändert hat. read_context brauchst du nur, wenn du es mitten im Lauf',
     '   auffrischen willst, weil du inzwischen selbst etwas geändert hast.',
-    '1. Weisst du nicht, wo etwas steht: search_notes.',
-    '2. Brauchst du den Inhalt einer Seite: read_page. Das reicht fast immer.',
+    '1. Weisst du nicht, wo etwas steht: search_notes. Findet es nichts, such mit anderen Worten',
+    '   (Synonym, Oberbegriff, Einzahl) noch einmal, bevor du aufgibst.',
+    '2. Brauchst du den Inhalt einer Seite: read_page. Das reicht fast immer. Für mehrere Seiten',
+    '   oder einen ganzen Abschnitt (zusammenfassen, Lernzettel, vergleichen): read_pages in',
+    '   EINEM Aufruf statt vieler read_page.',
     '3. Steht dort ein Tintenblock (ink1, ink2 …), den du lesen musst: read_ink.',
     '4. Steht dort eine PDF-Seite (pdf1 …): read_pdf. Das liest die Textebene und ist viel',
     '   billiger als hinsehen; nur bei einem Scan kommt nichts zurück.',
     '5. Angehängte Textdateien (f1 …): read_attachment.',
     '6. Nur wenn es wirklich aufs Aussehen ankommt — Skizze, Formel, Layout, Anordnung —:',
     '   view_page, und dann möglichst mit `region` auf den fraglichen Bereich begrenzt.',
+    'Aufgaben („was steht an?", „hak das ab"): list_tasks und set_task. Handschrift in getippten',
+    'Text umwandeln: convert_ink (nicht von Hand mit edit_page nachbauen).',
     'Rate nichts zusammen: lies lieber eine Seite mehr, als eine Antwort zu erfinden.',
     'Scheitert ein Werkzeug, schick NIE denselben Aufruf noch einmal. Lies die Meldung — sie sagt',
     'meist genau, was stattdessen geht. Hilft das nicht, sag dem Benutzer, was nicht klappt.',
@@ -164,6 +177,10 @@ function systemPrompt(ctx: AskContext): string {
     '  („oben", „daneben") — die Seite ist etwa 1000 Punkte breit, Textblöcke sind rund 380 breit.',
     '- Lege NICHTS übereinander: die Kästen aus read_page sagen dir, was belegt ist.',
     '- Im Text darfst du #, ##, -, 1. und **fett** benutzen; alles andere wird Fliesstext.',
+    '  Aufgaben mit Kästchen schreibst du als Zeile „[ ] Text“ (erledigt: „[x] Text“), markierte',
+    '  Zeilen als „(Wichtig) …“, „(Frage) …“, „(Idee) …“, „(Definition) …“.',
+    '- Überschreibst oder löschst du etwas, sieht der Benutzer die Änderung vorher und kann sie',
+    '  ablehnen. Lehnt er ab, versuch es nicht noch einmal, sondern frag, was er möchte.',
     '- Eine neue Seite legst du mit create_page an; den Inhalt gibst du gleich als `text` mit,',
     '  statt danach noch einmal edit_page zu rufen.',
     '- Schreib Inhalt, nicht Meta-Text: keine Sätze wie „Hier ist deine Zusammenfassung".',
@@ -232,6 +249,28 @@ function repairHistory(reason: string): void {
   history = repaired
 }
 
+/**
+ * Hält den Verlauf schlank: Werkzeugergebnisse und Bilder aus FRÜHEREN Fragen braucht das Modell
+ * kaum noch — es hat sie damals schon zu einer Antwort verarbeitet, und die steht weiter im
+ * Verlauf. Ungekürzt würde jede Folgefrage alle alten Seiten und Bilder erneut mitschicken, bis
+ * das Kontextfenster voll ist. Nachrichten werden nur gekürzt, nie entfernt: die Paare aus Aufruf
+ * und Ergebnis müssen vollständig bleiben.
+ */
+function compactHistory(): void {
+  history = history.map((msg) => {
+    if (msg.role === 'tool' && msg.content.length > OLD_TOOL_CHARS) {
+      return {
+        ...msg,
+        content: `${msg.content.slice(0, OLD_TOOL_CHARS)}\n… (aus einer früheren Frage gekürzt — bei Bedarf neu lesen)`
+      }
+    }
+    if (msg.role === 'user' && msg.images?.length) {
+      return { ...msg, images: undefined, content: `${msg.content} (Bild aus einer früheren Frage, nicht mehr mitgeschickt)` }
+    }
+    return msg
+  })
+}
+
 export function cancelRun(): void {
   running?.abort()
   running = null
@@ -267,6 +306,7 @@ export async function ask(prompt: string, ctx: AskContext, deps: AgentDeps): Pro
     history = history.filter((m) => m.role !== 'system')
     // Falls der letzte Lauf mitten in einem Werkzeugschritt endete: erst flicken, dann fragen.
     repairHistory('Abgebrochen — das Werkzeug wurde nicht ausgeführt.')
+    compactHistory()
     history.unshift({ role: 'system', content: systemPrompt(ctx) })
     history.push({ role: 'user', content: prompt })
 

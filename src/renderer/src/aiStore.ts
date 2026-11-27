@@ -43,6 +43,27 @@ export interface AiMessage {
   changes?: AiChanges
 }
 
+/** Eine Änderung des Assistenten, die auf Bestätigung wartet. */
+export interface AiConfirm {
+  id: number
+  file: string
+  title: string
+  items: string[]
+}
+
+const CONFIRM_KEY = 'ai-confirm-edits'
+
+function loadConfirmSetting(): boolean {
+  try {
+    return localStorage.getItem(CONFIRM_KEY) !== '0'
+  } catch {
+    return true
+  }
+}
+
+let confirmSeq = 0
+const confirmWaiters = new Map<number, (ok: boolean) => void>()
+
 interface AiState {
   open: boolean
   messages: AiMessage[]
@@ -57,7 +78,22 @@ interface AiState {
   snapshot: Record<string, string> | null
   snapshotFile: string | null
 
+  /** Änderung, die der Benutzer gerade bestätigen soll. */
+  pending: AiConfirm | null
+  /** Überschreibende Änderungen vorher zeigen (Standard an). */
+  confirmEdits: boolean
+  /** Text, der ins Eingabefeld gesetzt werden soll; tick zählt hoch, damit es auch zweimal klappt. */
+  prefill: { text: string; tick: number } | null
+
   setOpen(open: boolean): void
+  /** Vom Hauptprozess: zeigt die Änderung und wartet auf Übernehmen/Verwerfen. */
+  requestConfirm(req: { file: string; title: string; items: string[]; ids: string[] }): Promise<boolean>
+  resolveConfirm(ok: boolean): void
+  setConfirmEdits(on: boolean): void
+  /** Panel öffnen und Text ins Eingabefeld setzen (ohne abzuschicken). */
+  compose(text: string): void
+  /** Panel öffnen und gleich fragen. */
+  quick(prompt: string): void
   send(prompt: string): Promise<void>
   stop(): void
   clear(): void
@@ -79,9 +115,50 @@ export const useAi = create<AiState>((set, get) => ({
   activeId: '',
   snapshot: null,
   snapshotFile: null,
+  pending: null,
+  confirmEdits: loadConfirmSetting(),
+  prefill: null,
 
   setOpen(open) {
     set({ open })
+  },
+
+  requestConfirm(req) {
+    if (!get().confirmEdits) return Promise.resolve(true)
+    const id = ++confirmSeq
+    // Betroffene Elemente auf der offenen Seite markieren, damit man sieht, worum es geht.
+    const doc = useStore.getState()
+    if (doc.currentFile === req.file && req.ids.length) {
+      doc.setSelection(req.ids.filter((elId) => doc.page?.elements.some((el) => el.id === elId)))
+    }
+    set({ open: true, pending: { id, file: req.file, title: req.title, items: req.items } })
+    return new Promise<boolean>((resolve) => confirmWaiters.set(id, resolve))
+  },
+
+  resolveConfirm(ok) {
+    const pending = get().pending
+    if (!pending) return
+    set({ pending: null })
+    confirmWaiters.get(pending.id)?.(ok)
+    confirmWaiters.delete(pending.id)
+  },
+
+  setConfirmEdits(on) {
+    set({ confirmEdits: on })
+    try {
+      localStorage.setItem(CONFIRM_KEY, on ? '1' : '0')
+    } catch {
+      // nur für diese Sitzung
+    }
+  },
+
+  compose(text) {
+    set({ open: true, prefill: { text, tick: (get().prefill?.tick ?? 0) + 1 } })
+  },
+
+  quick(prompt) {
+    set({ open: true })
+    void get().send(prompt)
   },
 
   clear() {
@@ -91,6 +168,8 @@ export const useAi = create<AiState>((set, get) => ({
 
   stop() {
     window.notes.aiCancel()
+    // Eine offene Rückfrage gilt dann als abgelehnt.
+    get().resolveConfirm(false)
     set({ busy: false })
   },
 
@@ -155,6 +234,7 @@ export const useAi = create<AiState>((set, get) => ({
         hidden: context.hidden,
         selection: context.selection,
         selectedStrokes: context.selectedStrokes,
+        selectedInk: context.selectedInk,
         editing: context.editing,
         // Auch leere Listen gehen mit: „seit vorhin nichts passiert" ist eine Antwort, und der
         // Hauptprozess kann sonst nicht unterscheiden, ob nichts war oder ob es die erste Frage ist.
@@ -215,9 +295,11 @@ export const useAi = create<AiState>((set, get) => ({
           return
         }
         case 'done':
+          get().resolveConfirm(false)
           set({ busy: false })
           return
         case 'error':
+          get().resolveConfirm(false)
           set({ busy: false, error: event.message })
           return
       }

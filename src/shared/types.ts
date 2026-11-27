@@ -306,6 +306,13 @@ export type AiEvent =
   | { t: 'done' }
   | { t: 'error'; message: string }
 
+/** Ein Schritt aus „Assistent testen" in den Einstellungen. */
+export interface AiProbeStep {
+  name: string
+  ok: boolean
+  detail: string
+}
+
 /** Anfrage des Hauptprozesses an den Renderer (Rastern, Ändern der offenen Seite). */
 export interface AiInvokeRequest {
   id: number
@@ -339,6 +346,8 @@ export interface AskContext {
   /** Ausgewählte Elemente als Kürzel (t1, ink2 …). */
   selection?: string[]
   selectedStrokes?: number
+  /** Tintenblöcke der ausgewählten Striche. */
+  selectedInk?: string[]
   editing?: string | null
   /** Was sich seit der vorigen Frage auf dieser Seite getan hat. */
   changes?: { added: string[]; changed: string[]; removed: string[] }
@@ -397,6 +406,8 @@ export interface PlatformApi {
   search(query: string): Promise<SearchHit[]>
   /** Alle getaggten Zeilen im Vault (Aufgaben, Wichtig, Frage …). */
   listTags(): Promise<import('./tags.js').TagEntry[]>
+  /** Setzt das Tag einer Zeile auf einer (geschlossenen) Seite — z. B. Aufgabe abhaken. */
+  setTag(file: string, elId: string, index: number, tag: import('./tags.js').TagId): Promise<boolean>
 
   onVaultChange(cb: (change: VaultChange) => void): () => void
   /**
@@ -430,6 +441,8 @@ export interface PlatformApi {
   aiSetActive(id: string): Promise<void>
   /** Modellnamen, die der Dienst anbietet; ohne id für das aktive Profil. */
   aiListModels(profileId?: string): Promise<string[]>
+  /** Prüft ein Profil: Antwort, Werkzeuge, Bilder. */
+  aiProbe(profileId: string): Promise<AiProbeStep[]>
 }
 
 export function newPage(title: string): Page {

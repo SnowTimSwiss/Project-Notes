@@ -29,6 +29,21 @@ function inline(escaped: string): string {
  * Unterstützt die Teilmenge, die beim Mitschreiben zählt: Überschriften (#, ##, ###),
  * Aufzählungen (-, *), nummerierte Listen und Absätze. Alles andere wird Fliesstext.
  */
+const TAG_WORDS: Record<string, string> = {
+  wichtig: 'important',
+  frage: 'question',
+  idee: 'idea',
+  definition: 'definition'
+}
+
+function taggedLine(line: string): { tag: string; text: string } | null {
+  const box = /^(?:[-*]\s+)?\[( |x|X)\]\s+(.*)$/.exec(line)
+  if (box) return { tag: box[1] === ' ' ? 'todo' : 'done', text: box[2] }
+  const word = /^\((Wichtig|Frage|Idee|Definition)\)\s+(.*)$/i.exec(line)
+  if (word) return { tag: TAG_WORDS[word[1].toLowerCase()], text: word[2] }
+  return null
+}
+
 export function textToHtml(text: string): string {
   const lines = text.replace(/\r\n?/g, '\n').split('\n')
   const out: string[] = []
@@ -45,6 +60,15 @@ export function textToHtml(text: string): string {
     const line = raw.trim()
     if (!line) {
       closeList()
+      continue
+    }
+
+    // Getaggte Zeilen — dieselben Marken, mit denen der Digest sie dem Modell zeigt (tagPrefix):
+    // „[ ] …" Aufgabe, „[x] …" erledigt, „(Wichtig) …", „(Frage) …", „(Idee) …", „(Definition) …".
+    const tagged = taggedLine(line)
+    if (tagged) {
+      closeList()
+      out.push(`<div data-tag="${tagged.tag}">${inline(escapeHtml(tagged.text))}</div>`)
       continue
     }
 

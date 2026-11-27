@@ -9,6 +9,8 @@ export const CH = {
   pageRead: 'page:read',
   pageWrite: 'page:write',
   pageWriteDelta: 'page:write-delta',
+  aiProbe: 'ai:probe',
+  tagSet: 'tags:set',
   updateStatus: 'update:status',
   updateInstall: 'update:install',
   updateOpen: 'update:open',

@@ -17,6 +17,7 @@ import { ContextMenu, type MenuState } from './ContextMenu.js'
 import { TrashIcon } from './icons.js'
 import { elementBox } from '@shared/elements.js'
 import { startStrokeDrag } from '../util/groupDrag.js'
+import { useAi } from '../aiStore.js'
 
 // Jede Änderung an der Seite (Tippen, ein neuer Strich, Scrollen) rendert PageCanvas neu. Ohne
 // memo bauten dabei alle Blöcke der Seite ihren Inhalt neu auf, auch die unveränderten. applyOps
@@ -577,6 +578,21 @@ export function PageCanvas(): React.ReactElement {
       y: e.clientY,
       entries: hasTarget
         ? [
+            // Die Auswahl geht bei jeder Frage ohnehin als Kontext mit („das hier").
+            { kind: 'item', label: 'Assistent fragen …', onSelect: () => useAi.getState().compose('Zur Auswahl: ') },
+            ...(useStore.getState().selectedStrokes.length
+              ? [
+                  {
+                    kind: 'item' as const,
+                    label: 'Handschrift in Text umwandeln',
+                    onSelect: () =>
+                      useAi
+                        .getState()
+                        .quick('Wandle die ausgewählte Handschrift in getippten Text um und stell ihn daneben.')
+                  }
+                ]
+              : []),
+            { kind: 'sep' },
             { kind: 'item', label: 'Duplizieren (Strg+D)', onSelect: () => duplicateSelected() },
             { kind: 'item', label: 'In den Vordergrund', onSelect: () => raiseSelected(true) },
             { kind: 'item', label: 'In den Hintergrund', onSelect: () => raiseSelected(false) },
