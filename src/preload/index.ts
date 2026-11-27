@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import { CH } from '../shared/ipc.js'
 import type {
+  UpdateStatus,
   AiEvent,
   AiInvokeRequest,
   AiSettings,
@@ -21,6 +22,8 @@ const api: PlatformApi = {
   createPage: (sectionPath, title) => ipcRenderer.invoke(CH.pageCreate, sectionPath, title),
 
   readPage: (file) => ipcRenderer.invoke(CH.pageRead, file),
+  writePageDelta: (file, delta, expectedMtimeMs) =>
+    ipcRenderer.invoke(CH.pageWriteDelta, file, delta, expectedMtimeMs),
   writePage: (file: string, page: Page, expectedMtimeMs: number | null) =>
     ipcRenderer.invoke(CH.pageWrite, file, page, expectedMtimeMs),
 
@@ -41,6 +44,13 @@ const api: PlatformApi = {
     ipcRenderer.on(CH.appNotice, listener)
     return () => ipcRenderer.off(CH.appNotice, listener)
   },
+  onUpdateStatus: (cb: (status: UpdateStatus) => void) => {
+    const listener = (_e: unknown, status: UpdateStatus): void => cb(status)
+    ipcRenderer.on(CH.updateStatus, listener)
+    return () => ipcRenderer.off(CH.updateStatus, listener)
+  },
+  installUpdate: () => ipcRenderer.invoke(CH.updateInstall),
+  openUpdate: () => ipcRenderer.invoke(CH.updateOpen),
   trashEntry: (path) => ipcRenderer.invoke(CH.entryTrash, path),
   setColor: (path, color) => ipcRenderer.invoke(CH.entrySetColor, path, color),
   setOrder: (containerPath, order) => ipcRenderer.invoke(CH.orderSet, containerPath, order),

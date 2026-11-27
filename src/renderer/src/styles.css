@@ -1708,6 +1708,27 @@ button:disabled {
   flex: 1;
 }
 
+/* Hinweis auf eine neue Version: unten links, schwebend, damit er nichts verschiebt. */
+.update-banner {
+  position: fixed;
+  left: 16px;
+  bottom: 16px;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(560px, calc(100vw - 32px));
+  padding: 8px 10px 8px 14px;
+  background: var(--color-paper);
+  border: 1px solid var(--color-divider);
+  border-left: 3px solid var(--color-accent);
+  box-shadow: var(--shadow-md);
+  font-size: 13px;
+}
+.update-banner span {
+  flex: 1;
+}
+
 .main {
   flex: 1;
   min-width: 0;

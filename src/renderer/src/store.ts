@@ -9,12 +9,14 @@ import type {
   AudioElement,
   Page,
   PageElement,
+  SaveResult,
   ShapeKind,
   SpaceInfo,
   Stroke,
   TextElement,
   VaultTree
 } from '@shared/types.js'
+import { SCHEMA_VERSION } from '@shared/types.js'
 import type { Viewport } from './canvas/ink.js'
 import { applyTheme, rememberTheme, resolveTheme, type Theme } from './theme.js'
 import { applyOps, invert, type Op } from '@shared/ops.js'
@@ -161,6 +163,27 @@ interface State {
 }
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null
+
+/**
+ * Die Striche der offenen Seite, wie sie zuletzt auf der Platte standen. Beim Speichern wird nur
+ * der Unterschied dazu geschickt (per Objektidentität, die Striche werden nie verändert, nur
+ * ersetzt). Bei einer vollgeschriebenen Seite muss das Fenster so nicht mehr jedes Mal alle
+ * Striche kopieren und umwandeln.
+ */
+let savedInk: { id: string; strokes: Stroke[] } | null = null
+
+function rememberSaved(page: Page | null): void {
+  savedInk = page?.id ? { id: page.id, strokes: page.strokes } : null
+}
+
+function strokeDelta(prev: Stroke[], next: Stroke[]): { upserts: Stroke[]; removes: string[] } {
+  const before = new Set(prev)
+  const after = new Set(next)
+  const upserts = next.filter((s) => !before.has(s))
+  const changed = new Set(upserts.map((s) => s.id))
+  const removes = prev.filter((s) => !after.has(s) && !changed.has(s.id)).map((s) => s.id)
+  return { upserts, removes }
+}
 /** Die eigentliche Aufnahme lebt ausserhalb des reaktiven States (wie saveTimer) — nur ihr
  *  Vorhandensein und ihre Startzeit müssen die UI erreichen, das Handle selbst nicht. */
 let activeRecording: { handle: RecordingHandle; file: string; sectionPath: string } | null = null
@@ -405,6 +428,7 @@ export const useStore = create<State>((set, get) => ({
     // Unterabschnitts-Seite auf einem Pfad, den es gar nicht gibt, und die Navigation springt
     // auf das erste Notizbuch zurück.
     const parts = loaded.file.split('/')
+    rememberSaved(loaded.page)
     set({
       currentFile: loaded.file,
       page: loaded.page,
@@ -419,6 +443,11 @@ export const useStore = create<State>((set, get) => ({
       activeNotebook: parts.slice(0, 2).join('/') || null,
       activeSection: parts.slice(0, -1).join('/') || null
     })
+    if ((loaded.page.v ?? 1) > SCHEMA_VERSION) {
+      get().setNotice(
+        'Diese Seite wurde mit einer neueren Version von Project Notes gespeichert. Bitte die App aktualisieren, damit nichts verloren geht.'
+      )
+    }
     rememberLast({
       file: loaded.file,
       notebook: parts.slice(0, 2).join('/') || null,
@@ -461,6 +490,7 @@ export const useStore = create<State>((set, get) => ({
     const file = get().currentFile
     if (!file) return
     const loaded = await window.notes.readPage(file)
+    rememberSaved(loaded.page)
     set({ page: loaded.page, mtimeMs: loaded.mtimeMs, dirty: false, undoStack: [], redoStack: [] })
   },
 
@@ -471,7 +501,21 @@ export const useStore = create<State>((set, get) => ({
       clearTimeout(saveTimer)
       saveTimer = null
     }
-    const res = await window.notes.writePage(currentFile, page, mtimeMs)
+    let res: SaveResult
+    if (savedInk && page.id && savedInk.id === page.id) {
+      const { strokes, ...meta } = page
+      res = await window.notes.writePageDelta(
+        currentFile,
+        { page: meta, ...strokeDelta(savedInk.strokes, strokes) },
+        mtimeMs
+      )
+    } else {
+      res = await window.notes.writePage(currentFile, page, mtimeMs)
+    }
+    rememberSaved(res.id ? { ...page, id: res.id } : page)
+    // Eine alte Seite ohne ID hat beim Speichern eine bekommen — die gilt ab jetzt auch hier.
+    const live = get().page
+    if (res.id && live && !live.id) set({ page: { ...live, id: res.id } })
     // Während des Schreibens kann weitergetippt worden sein — dann bleibt "dirty" stehen.
     set({
       mtimeMs: res.mtimeMs,

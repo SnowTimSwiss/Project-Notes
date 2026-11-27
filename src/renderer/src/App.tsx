@@ -6,6 +6,7 @@ import { ResizablePane } from './components/ResizablePane.js'
 import { Ribbon } from './components/Ribbon.js'
 import { Backstage } from './components/Backstage.js'
 import { LinkPicker } from './components/LinkPicker.js'
+import { UpdateBanner } from './components/UpdateBanner.js'
 import { TagsPanel } from './components/TagsPanel.js'
 import { TAGS, TAG_SHORTCUTS } from '@shared/tags.js'
 import { applyTag } from './util/tags.js'
@@ -339,6 +340,7 @@ export default function App(): React.ReactElement {
       {backstage && <Backstage />}
       <LinkPicker />
       <TagsPanel />
+      <UpdateBanner />
       <ImportDialog />
     </div>
   )

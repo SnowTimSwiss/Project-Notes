@@ -38,6 +38,8 @@ interface Settings {
   /** Die Form vor den Speicherorten: ein einziger Ordner. Nur noch zum Übernehmen gelesen. */
   vaultPath?: string
   ai?: Partial<AiSettings> & LegacyAi
+  /** Kurze, zufällige Kennung dieses Geräts — steht im Namen der Strich-Häppchen. */
+  deviceId?: string
 }
 
 let cache: Settings | null = null
@@ -71,6 +73,15 @@ export async function spaceEntries(): Promise<SpaceEntry[]> {
   }
   await patch({ spaces: [migrated], vaultPath: undefined })
   return [migrated]
+}
+
+/** Kennung dieses Geräts; beim ersten Aufruf erzeugt und gespeichert. */
+export async function deviceTag(): Promise<string> {
+  const current = await load()
+  if (current.deviceId) return current.deviceId
+  const id = ulid().slice(-8).toLowerCase()
+  await patch({ deviceId: id })
+  return id
 }
 
 export async function setSpaceEntries(spaces: SpaceEntry[]): Promise<void> {

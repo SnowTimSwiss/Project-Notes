@@ -13,9 +13,27 @@ import {
   type SaveResult,
   type SectionNode,
   type SpaceInfo,
+  type Stroke,
   type VaultTree
 } from '../shared/types.js'
 import { PLACEHOLDER_SUFFIX, ensureLocal, hydrate } from './placeholders.js'
+import {
+  configureInk,
+  diffStrokes,
+  forgetInk,
+  moveStrokes,
+  peekPageId,
+  readStrokes,
+  writeStrokes
+} from './inkstore.js'
+import type { PageDelta } from '../shared/types.js'
+
+configureInk({ ensureLocal: (path) => ensureLocal(path, 10_000) })
+
+/** Gerätekennung für die Strich-Häppchen (siehe inkstore.ts). */
+export function setDeviceTag(tag: string): void {
+  configureInk({ device: tag })
+}
 
 const TRASH_DIR = '.trash'
 
@@ -309,46 +327,136 @@ export async function createPage(sectionPath: string, title: string): Promise<st
   return rel(file)
 }
 
-export async function readPage(relFile: string): Promise<LoadedPage> {
+export async function readPage(
+  relFile: string,
+  opts: { strokes?: boolean } = {}
+): Promise<LoadedPage> {
   const path = abs(relFile)
   await ensureLocal(path)
   const [raw, stat] = await Promise.all([fs.readFile(path, 'utf8'), fs.stat(path)])
   const page = JSON.parse(raw) as Page
   page.title = basename(path).slice(0, -PAGE_SUFFIX.length)
+  if (!Array.isArray(page.strokes)) page.strokes = []
+  if (!Array.isArray(page.elements)) page.elements = []
+  // Striche aus den Häppchen dazuholen (siehe inkstore.ts). Wer sie nicht braucht (Tag-Übersicht),
+  // spart sich das Lesen.
+  if (page.id && opts.strokes !== false) page.strokes = await readStrokes(path, page.id, page.strokes)
   return { page, file: relFile, mtimeMs: stat.mtimeMs }
 }
 
+/** Die Seitendatei ohne die Striche, in fester Schlüssel-Reihenfolge (ID vorne, siehe peekPageId). */
+function pageJson(page: Omit<Page, 'strokes'>, title: string): string {
+  const { v: _v, id, title: _t, created, modified: _m, background, elements, ...rest } = page as Page
+  void _v
+  void _t
+  void _m
+  delete (rest as Partial<Page>).strokes
+  return JSON.stringify({
+    v: SCHEMA_VERSION,
+    id,
+    title,
+    created,
+    modified: new Date().toISOString(),
+    background,
+    ...rest,
+    elements,
+    strokes: []
+  })
+}
+
 /**
- * Schreibt atomar. Wurde die Datei seit dem Laden fremd verändert (anderes Gerät über
- * Nextcloud), wird die fremde Fassung vorher als Konfliktkopie gesichert — nie überschrieben.
+ * Wurde die Seitendatei seit dem Laden fremd verändert (anderes Gerät über Nextcloud), wird die
+ * fremde Fassung vorher als Konfliktkopie gesichert — nie überschrieben. Die Kopie bekommt eine
+ * eigene ID: sonst teilte sie sich die Strich-Häppchen mit dem Original, und wer die Kopie löscht,
+ * nähme die Tinte des Originals mit. Die Striche beider Fassungen bleiben ohnehin im Original
+ * vereint (jedes Gerät schreibt eigene Häppchen).
+ */
+async function saveConflictCopy(path: string, expectedMtimeMs: number | null): Promise<string | undefined> {
+  if (expectedMtimeMs == null) return undefined
+  const stat = await fs.stat(path).catch(() => null)
+  if (!stat || Math.abs(stat.mtimeMs - expectedMtimeMs) <= 1) return undefined
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
+  const title = basename(path).slice(0, -PAGE_SUFFIX.length)
+  const target = await uniquePath(dirname(path), `${title} (Konflikt ${stamp})`, PAGE_SUFFIX)
+  const theirs = await readJson<Page>(path)
+  if (theirs) {
+    theirs.id = ulid()
+    await writeAtomic(target, JSON.stringify(theirs))
+  } else {
+    await fs.copyFile(path, target)
+  }
+  return rel(target)
+}
+
+/** Striche, die (noch) in der Seitendatei auf der Platte stehen — für alte Seiten. */
+async function inlineStrokes(path: string): Promise<Stroke[]> {
+  const onDisk = await readJson<Page>(path)
+  return Array.isArray(onDisk?.strokes) ? onDisk.strokes : []
+}
+
+/**
+ * Speichert nur, was sich geändert hat: die (kleine) Seitendatei und die betroffenen
+ * Strich-Häppchen. `onWritten` meldet jede geschriebene Datei — der Dateiwächter soll eigene
+ * Schreibvorgänge nicht für Änderungen von aussen halten.
+ */
+export async function writePageDelta(
+  relFile: string,
+  delta: PageDelta,
+  expectedMtimeMs: number | null,
+  onWritten?: (absPath: string) => void
+): Promise<SaveResult> {
+  const path = abs(relFile)
+  const conflictFile = await saveConflictCopy(path, expectedMtimeMs)
+  const page = { ...delta.page }
+  if (!page.id) page.id = ulid()
+
+  // Immer durch writeStrokes, auch ohne geänderte Striche: bei einer alten Seite ziehen dabei die
+  // Striche aus der Seitendatei in die Häppchen um. Erst danach darf die Seitendatei mit
+  // `strokes: []` geschrieben werden, sonst wäre die Tinte weg. Ohne Arbeit schreibt es nichts.
+  const written = await writeStrokes(path, page.id, delta.upserts, delta.removes, () => inlineStrokes(path))
+  for (const f of written) onWritten?.(f)
+
+  onWritten?.(path)
+  await writeAtomic(path, pageJson(page, basename(path).slice(0, -PAGE_SUFFIX.length)))
+  const stat = await fs.stat(path)
+  return { mtimeMs: stat.mtimeMs, conflictFile, id: page.id }
+}
+
+/**
+ * Speichert eine vollständige Seite (Assistent, ältere Aufrufer). Der Unterschied zu den Häppchen
+ * wird hier ermittelt, geschrieben wird wie bei writePageDelta nur das Geänderte.
  */
 export async function writePage(
   relFile: string,
   page: Page,
-  expectedMtimeMs: number | null
+  expectedMtimeMs: number | null,
+  onWritten?: (absPath: string) => void
 ): Promise<SaveResult> {
   const path = abs(relFile)
-  let conflictFile: string | undefined
+  const id = page.id || ulid()
+  const { upserts, removes } = await diffStrokes(path, id, await inlineStrokes(path), page.strokes ?? [])
+  const { strokes: _s, ...rest } = page
+  void _s
+  return writePageDelta(relFile, { page: { ...rest, id }, upserts, removes }, expectedMtimeMs, onWritten)
+}
 
-  if (expectedMtimeMs != null) {
-    const stat = await fs.stat(path).catch(() => null)
-    if (stat && Math.abs(stat.mtimeMs - expectedMtimeMs) > 1) {
-      const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
-      const title = basename(path).slice(0, -PAGE_SUFFIX.length)
-      const target = await uniquePath(dirname(path), `${title} (Konflikt ${stamp})`, PAGE_SUFFIX)
-      await fs.copyFile(path, target)
-      conflictFile = rel(target)
+/** Häppchen einer Seite mitnehmen, wenn sie in einen anderen Ordner zieht. */
+async function carryStrokes(fromPage: string, toPage: string): Promise<void> {
+  const id = await peekPageId(toPage)
+  if (!id) return
+  // Liegt im alten Ordner noch eine Seite mit derselben ID (z. B. eine Nextcloud-Konfliktkopie),
+  // braucht sie die Häppchen weiter: dann kopieren statt verschieben.
+  const dir = dirname(fromPage)
+  let share = false
+  for (const name of await fs.readdir(dir).catch(() => [] as string[])) {
+    if (!name.endsWith(PAGE_SUFFIX) || join(dir, name) === fromPage) continue
+    if ((await peekPageId(join(dir, name))) === id) {
+      share = true
+      break
     }
   }
-
-  page.v = SCHEMA_VERSION
-  page.modified = new Date().toISOString()
-  page.title = basename(path).slice(0, -PAGE_SUFFIX.length)
-  if (!page.id) page.id = ulid()
-
-  await writeAtomic(path, JSON.stringify(page))
-  const stat = await fs.stat(path)
-  return { mtimeMs: stat.mtimeMs, conflictFile }
+  await moveStrokes(fromPage, toPage, id, share).catch(() => undefined)
+  forgetInk(fromPage, id)
 }
 
 /* ---------- Handschrift-Transkription (Sidecar) ---------- */
@@ -443,6 +551,7 @@ export async function movePage(relFile: string, targetSectionPath: string): Prom
   const target = await uniquePath(targetDir, basename(from).slice(0, -PAGE_SUFFIX.length), PAGE_SUFFIX)
   await moveFile(from, target)
   await moveInkBeside(from, target)
+  await carryStrokes(from, target)
   return rel(target)
 }
 
@@ -499,7 +608,10 @@ export async function trashEntry(relPath: string): Promise<string> {
   await fs.mkdir(trashDir, { recursive: true })
   const target = join(trashDir, basename(from))
   await fs.rename(from, target)
-  if (from.endsWith(PAGE_SUFFIX)) await moveInkBeside(from, target)
+  if (from.endsWith(PAGE_SUFFIX)) {
+    await moveInkBeside(from, target)
+    await carryStrokes(from, target)
+  }
   return rel(target)
 }
 
@@ -515,7 +627,10 @@ export async function restoreEntry(trashRel: string, originalRel: string): Promi
   await fs.mkdir(dirname(wanted), { recursive: true })
   const target = await uniquePath(dirname(wanted), base, isPage ? PAGE_SUFFIX : '')
   await fs.rename(from, target)
-  if (isPage) await moveInkBeside(from, target)
+  if (isPage) {
+    await moveInkBeside(from, target)
+    await carryStrokes(from, target)
+  }
   return rel(target)
 }
 
