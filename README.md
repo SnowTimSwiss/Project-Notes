@@ -33,9 +33,16 @@ Vault/
     Analysis/                ← Abschnitt      (.section.json)
       Ableitungen.page.json  ← Seite
       Ableitungen.ink.json   ← erkannte Handschrift (abgeleitet, jederzeit löschbar)
+      .strokes/<Seiten-ID>/  ← die Striche der Seiten, in Häppchen à 250 Striche
       assets/                ← Bilder, PDFs, Anhänge, inhaltsadressiert benannt
   .trash/                    ← Gelöschtes, nach Zeitstempel
 ```
+
+Die Striche liegen seit Version 2 des Dateiformats nicht mehr in der Seitendatei, sondern in
+kleinen Häppchen-Dateien unter `.strokes/`. Nextcloud muss nach einer Schreibpause dann nur ein
+paar KB hochladen statt der ganzen Seite. Jedes Gerät schreibt neue Striche in eigene Häppchen,
+so kommen sich zwei Geräte nicht in die Quere. Seiten im alten Format werden ganz normal gelesen
+und beim nächsten Speichern umgestellt.
 
 Seiten **müssen** in einem Abschnitt liegen; eine Datei direkt im Notizbuch-Ordner taucht im
 Fenster nicht auf. Geschrieben wird atomar, und wenn dieselbe Seite auf zwei Geräten verändert
@@ -46,6 +53,10 @@ der Nextcloud und einen auf dem Firmenserver (*Datei → Speicherorte*). Die Not
 Speicherorte stehen zusammen in der Liste, jeweils unter dem Namen ihres Speicherorts. Seiten
 lassen sich über Speicherorte hinweg verschieben. Ganze Notizbücher lassen sich in der linken Spalte per Drag&Drop auf einen anderen Speicherort
 ziehen (verschieben, auch zwischen lokalem Ordner und Nextcloud).
+
+**Updates:** Das AppImage und die Windows-Version laden neue Versionen im Hintergrund und
+installieren sie beim Beenden. Bei deb, rpm und Flatpak zeigt die App einen Hinweis mit Link,
+sobald auf GitHub eine neue Version veröffentlicht ist.
 
 **Export:** Rechtsklick auf Notizbuch, Abschnitt oder Seite → *Als PDF exportieren*; ein Notizbuch
 geht auch als einzelne `.projectnotes`-Datei (zum Weitergeben oder Sichern). Ein Doppelklick auf

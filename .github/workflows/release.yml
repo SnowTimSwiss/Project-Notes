@@ -27,10 +27,11 @@ jobs:
       - name: Build rpm/deb packages
         run: npm run dist
 
+      # AppImage + latest-linux.yml: daraus aktualisiert sich das AppImage selbst (electron-updater).
       - name: Upload Linux packages to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ github.event.release.tag_name }}" release/*.rpm release/*.deb --clobber --repo "${{ github.repository }}"
+        run: gh release upload "${{ github.event.release.tag_name }}" release/*.rpm release/*.deb release/*.AppImage release/latest-linux.yml --clobber --repo "${{ github.repository }}"
 
   flatpak:
     name: Build Flatpak
@@ -92,7 +93,7 @@ jobs:
       - name: Give installer a stable name
         shell: pwsh
         run: |
-          $installer = Get-ChildItem release -Filter '*Setup*.exe' | Select-Object -First 1
+          $installer = Get-ChildItem release -Filter 'Project-Notes-Setup-*.exe' | Select-Object -First 1
           if (-not $installer) {
             throw 'No Windows installer was created.'
           }
@@ -102,4 +103,6 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ github.event.release.tag_name }}" release/Project-Notes-Setup.exe --clobber --repo "${{ github.repository }}"
+        # Der Installer mit Versionsnummer, seine .blockmap und latest.yml sind für das Selbst-Update
+        # (electron-updater); Project-Notes-Setup.exe bleibt als fester Download-Link.
+        run: gh release upload "${{ github.event.release.tag_name }}" release/Project-Notes-Setup.exe (Get-ChildItem release -Filter 'Project-Notes-Setup-*.exe').FullName (Get-ChildItem release -Filter '*.blockmap').FullName release/latest.yml --clobber --repo "${{ github.repository }}"

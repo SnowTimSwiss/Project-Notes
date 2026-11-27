@@ -18,7 +18,7 @@ export async function listTags(): Promise<TagEntry[]> {
   const perPage = await Promise.all(
     refs.map(async ({ ref, space, notebook, notebookName, trail }): Promise<TagEntry[]> => {
       try {
-        const { page } = await readPage(ref.file)
+        const { page } = await readPage(ref.file, { strokes: false })
         return page.elements.flatMap((el) =>
           el.kind === 'text'
             ? extractTags(el.html).map((t) => ({

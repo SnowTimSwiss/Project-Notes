@@ -2,7 +2,7 @@ import { promises as fs } from 'node:fs'
 import { basename, resolve } from 'node:path'
 import { dialog, ipcMain, shell, type BrowserWindow } from 'electron'
 import { ulid } from 'ulid'
-import type { AiInvokeResult, AiSettings, AskContext, Page, SpaceInfo } from '../shared/types.js'
+import type { AiInvokeResult, AiSettings, AskContext, Page, PageDelta, SpaceInfo } from '../shared/types.js'
 import { CH } from '../shared/ipc.js'
 import * as vault from './vault.js'
 import * as archive from './archive.js'
@@ -11,6 +11,7 @@ import * as settings from './settings.js'
 import { searchVault } from './search.js'
 import { listTags } from './tags.js'
 import { markSelfWrite, startWatching } from './watcher.js'
+import { installNow, openDownload } from './updater.js'
 import { ask, cancelRun, resetConversation } from './ai/agent.js'
 import { undoLastTurn } from './ai/journal.js'
 import { providerFor } from './ai/provider.js'
@@ -29,6 +30,7 @@ export function isRecordingActive(): boolean {
  */
 async function loadSpaces(win: BrowserWindow): Promise<void> {
   const entries = await settings.spaceEntries()
+  vault.setDeviceTag(await settings.deviceTag())
   await Promise.all(entries.map((e) => vault.initSpace(resolve(e.path))))
   await vault.configureSpaces(entries)
   await startWatching(vault.reachableSpaces(), win)
@@ -112,8 +114,16 @@ export function registerIpc(win: BrowserWindow): void {
 
   ipcMain.handle(CH.pageWrite, (_e, file: string, page: Page, expectedMtimeMs: number | null) => {
     markSelfWrite(vault.absPath(file))
-    return vault.writePage(file, page, expectedMtimeMs)
+    return vault.writePage(file, page, expectedMtimeMs, markSelfWrite)
   })
+
+  ipcMain.handle(
+    CH.pageWriteDelta,
+    (_e, file: string, delta: PageDelta, expectedMtimeMs: number | null) => {
+      markSelfWrite(vault.absPath(file))
+      return vault.writePageDelta(file, delta, expectedMtimeMs, markSelfWrite)
+    }
+  )
 
   ipcMain.handle(CH.assetImport, (_e, sectionPath: string, bytes: Uint8Array, ext: string) =>
     vault.importAsset(sectionPath, bytes, ext)
@@ -177,6 +187,9 @@ export function registerIpc(win: BrowserWindow): void {
 
   ipcMain.handle(CH.searchQuery, (_e, query: string) => searchVault(query))
   ipcMain.handle(CH.tagsList, () => listTags())
+
+  ipcMain.handle(CH.updateInstall, () => installNow())
+  ipcMain.handle(CH.updateOpen, () => openDownload())
 
   ipcMain.on(CH.recordingActive, (_e, active: boolean) => {
     recordingActive = active
