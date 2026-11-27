@@ -135,6 +135,26 @@ export function drawStroke(
   ctx.restore()
 }
 
+/**
+ * Füllt den fertigen Umriss eines Strichs in der aktuellen Transformation des Kontexts (Seiten-
+ * koordinaten). Ohne save/restore — für den Kachel-Cache, der tausende Striche am Stück malt.
+ * Setzt Deckkraft und Mischmodus nach dem Strich wieder zurück.
+ */
+export function paintStroke(ctx: CanvasRenderingContext2D, stroke: Stroke): void {
+  const path = cachedPath(stroke)
+  if (!path) return
+  ctx.fillStyle = stroke.color
+  if (stroke.tool === 'highlighter') {
+    ctx.globalCompositeOperation = 'multiply'
+    ctx.globalAlpha = 0.38
+    ctx.fill(path)
+    ctx.globalCompositeOperation = 'source-over'
+    ctx.globalAlpha = 1
+  } else {
+    ctx.fill(path)
+  }
+}
+
 const IDENTITY: Viewport = { tx: 0, ty: 0, zoom: 1 }
 const pathCache = new WeakMap<Stroke, Path2D | null>()
 
