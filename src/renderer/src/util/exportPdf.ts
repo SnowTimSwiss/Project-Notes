@@ -1,6 +1,6 @@
 import type { Page, SectionNode, VaultTree } from '@shared/types.js'
 import { flattenSections } from '@shared/tree.js'
-import { rasterizePage } from '../canvas/rasterize.js'
+import { rasterizeSheets } from '../canvas/rasterize.js'
 import { useStore } from '../store.js'
 import { cleanError } from './errors.js'
 
@@ -54,7 +54,7 @@ export async function exportPdf(scope: ExportScope): Promise<void> {
       const page = await loadPage(files[i])
       if (!page.elements.length && !page.strokes.length) continue
       const section = files[i].split('/').slice(0, -1).join('/')
-      images.push(await rasterizePage(page, section, { maxEdge: 2400 }))
+      images.push(...(await rasterizeSheets(page, section)))
       // Dem Fenster Luft lassen — das Rastern ist schwer, die Anzeige soll nicht einfrieren.
       await new Promise((r) => setTimeout(r, 0))
     }
