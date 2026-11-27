@@ -13,7 +13,7 @@ import {
   PenIcon,
   SparkIcon
 } from './icons.js'
-import type { AiProfile, AiSettings } from '@shared/types.js'
+import type { AiProbeStep, AiProfile, AiSettings } from '@shared/types.js'
 
 type Panel = 'info' | 'vault' | 'keys' | 'ai'
 
@@ -299,6 +299,8 @@ function AiSettingsPanel(): React.ReactElement {
   const [selected, setSelected] = useState<string | null>(null)
   const [models, setModels] = useState<string[]>([])
   const [status, setStatus] = useState<string | null>(null)
+  const [steps, setSteps] = useState<AiProbeStep[] | null>(null)
+  const [probing, setProbing] = useState(false)
   const reloadPanel = useAi((s) => s.loadProfiles)
 
   useEffect(() => {
@@ -338,6 +340,18 @@ function AiSettingsPanel(): React.ReactElement {
       activeId: cfg.activeId === id ? (profiles[0]?.id ?? '') : cfg.activeId
     })
     if (selected === id) setSelected(profiles[0]?.id ?? null)
+  }
+
+  const probe = async (id: string): Promise<void> => {
+    setProbing(true)
+    setSteps(null)
+    try {
+      setSteps(await window.notes.aiProbe(id))
+    } catch (err) {
+      setSteps([{ name: 'Test', ok: false, detail: err instanceof Error ? err.message : String(err) }])
+    } finally {
+      setProbing(false)
+    }
   }
 
   const test = async (id: string): Promise<void> => {
@@ -480,7 +494,20 @@ function AiSettingsPanel(): React.ReactElement {
           <button className="primary" onClick={() => void test(current.id)}>
             Verbindung prüfen
           </button>
+          <button className="ghost" onClick={() => void probe(current.id)} disabled={probing}>
+            {probing ? 'Teste …' : 'Assistent testen'}
+          </button>
           {status && <p className="backstage-hint">{status}</p>}
+          {steps && (
+            <ul className="ai-probe">
+              {steps.map((s) => (
+                <li key={s.name} className={s.ok ? 'is-ok' : 'is-fail'}>
+                  <span className="ai-probe-mark">{s.ok ? '✓' : '✕'}</span>
+                  <b>{s.name}:</b> {s.detail}
+                </li>
+              ))}
+            </ul>
+          )}
           <p className="backstage-hint">
             Nach dem Prüfen schlagen die beiden Modellfelder die Namen vor, die der Dienst wirklich
             anbietet. Handschrift wird vom Seh-Modell gelesen; dafür muss es Bilder verstehen

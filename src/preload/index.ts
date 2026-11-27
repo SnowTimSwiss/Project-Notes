@@ -56,6 +56,7 @@ const api: PlatformApi = {
   setOrder: (containerPath, order) => ipcRenderer.invoke(CH.orderSet, containerPath, order),
   search: (query) => ipcRenderer.invoke(CH.searchQuery, query),
   listTags: () => ipcRenderer.invoke(CH.tagsList),
+  setTag: (file, elId, index, tag) => ipcRenderer.invoke(CH.tagSet, file, elId, index, tag),
 
   onVaultChange: (cb: (change: VaultChange) => void) => {
     const listener = (_e: unknown, change: VaultChange): void => cb(change)
@@ -101,7 +102,8 @@ const api: PlatformApi = {
   aiGetSettings: () => ipcRenderer.invoke(CH.aiSettingsGet),
   aiSetSettings: (next: AiSettings) => ipcRenderer.invoke(CH.aiSettingsSet, next),
   aiSetActive: (id: string) => ipcRenderer.invoke(CH.aiActiveSet, id),
-  aiListModels: (profileId?: string) => ipcRenderer.invoke(CH.aiModels, profileId)
+  aiListModels: (profileId?: string) => ipcRenderer.invoke(CH.aiModels, profileId),
+  aiProbe: (profileId: string) => ipcRenderer.invoke(CH.aiProbe, profileId)
 }
 
 contextBridge.exposeInMainWorld('notes', api)

@@ -422,6 +422,37 @@ export async function rasterizeSheets(
   return sheets
 }
 
+/**
+ * Eine lange Seite für ein Vision-Modell: statt sie als Ganzes auf 1024 px zu stauchen (dann ist
+ * Handschrift nicht mehr lesbar), in waagrechte Bänder geschnitten, je ein Bild. Höchstens
+ * `maxTiles`; reicht das nicht, werden die Bänder höher. Eine nicht besonders lange Seite bleibt
+ * ein Bild. Liefert Ausschnitt (Seitenkoordinaten) und Base64-PNG je Band.
+ */
+export async function rasterizeTiles(
+  page: Page,
+  sectionPath: string | null,
+  opts: { maxEdge?: number; maxTiles?: number } = {}
+): Promise<{ region: [number, number, number, number]; png: string }[]> {
+  const [x0, y0, x1, y1] = contentBounds(page)
+  const w = Math.max(1, x1 - x0)
+  const h = Math.max(1, y1 - y0)
+  const maxTiles = opts.maxTiles ?? 4
+  // Bänder etwa im Hochformat (1 : 1.3); kurze Seiten bleiben ein Bild.
+  const count = Math.min(maxTiles, Math.max(1, Math.ceil(h / (w * 1.3))))
+  const band = h / count
+  const out: { region: [number, number, number, number]; png: string }[] = []
+  for (let i = 0; i < count; i++) {
+    const region: [number, number, number, number] = [
+      Math.round(x0),
+      Math.round(y0 + i * band),
+      Math.round(x1),
+      Math.round(y0 + (i + 1) * band)
+    ]
+    out.push({ region, png: await rasterizePage(page, sectionPath, { region, maxEdge: opts.maxEdge }) })
+  }
+  return out
+}
+
 /** SVG → PNG über ein <img>. Base64 statt encodeURIComponent: Umlaute und „#" im Markup. */
 function rasterizeSvg(svg: string, width: number, height: number): Promise<string> {
   return new Promise((resolve, reject) => {

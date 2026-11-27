@@ -1,10 +1,12 @@
 import { shell } from 'electron'
 import { PAGE_SUFFIX, type Page, type PageElement } from '../../shared/types.js'
-import { pageDigest, pageHandles } from '../../shared/digest.js'
+import { pageDigest, pageHandles, stripHtml } from '../../shared/digest.js'
 import { elementBox } from '../../shared/elements.js'
 import { flattenSections } from '../../shared/tree.js'
 import * as vault from '../vault.js'
 import { searchVault } from '../search.js'
+import { listTags, retagOps } from '../tags.js'
+import { tagPrefix, type TagEntry } from '../../shared/tags.js'
 import { cachedTranscripts, ensureTranscripts } from './ink.js'
 import { buildOps } from './ops.js'
 import { record } from './journal.js'
@@ -203,13 +205,15 @@ const searchNotes: Tool = {
   spec: {
     name: 'search_notes',
     description:
-      'Durchsucht alle Notizen im Vault nach einem Stichwort (Titel und Text, inklusive ' +
-      'transkribierter Handschrift). Erster Anlaufpunkt, wenn unklar ist, auf welcher Seite ' +
-      'etwas steht.',
+      'Durchsucht alle Notizen (Titel und Text, inklusive transkribierter Handschrift). Mehrere ' +
+      'Wörter in beliebiger Reihenfolge, Umlaute und kleine Tippfehler werden toleriert, die ' +
+      'besten Treffer kommen zuerst. Erster Anlaufpunkt, wenn unklar ist, wo etwas steht. ' +
+      'Findet es nichts, versuch es mit einem anderen Wort (Synonym, Oberbegriff).',
     parameters: {
       type: 'object',
       properties: {
-        query: { type: 'string', description: 'Suchbegriff.' },
+        query: { type: 'string', description: 'Suchwörter.' },
+        scope: { type: 'string', description: 'Optional: nur in diesem Notizbuch/Abschnitt (Pfad-Anfang).' },
         limit: { type: 'number', description: 'Höchstzahl an Treffern, Standard 10.' }
       },
       required: ['query']
@@ -219,7 +223,7 @@ const searchNotes: Tool = {
   async run(args) {
     const query = str(args, 'query')
     const limit = Math.min(optNum(args, 'limit') ?? 10, 25)
-    const hits = (await searchVault(query)).slice(0, limit)
+    const hits = await searchVault(query, { scope: optStr(args, 'scope'), limit })
     if (!hits.length) return { text: `Keine Treffer für „${query}".` }
     return {
       text: hits
@@ -298,6 +302,72 @@ const readPage: Tool = {
     return {
       text: pageDigest(loaded.page, { file, location: locationOf(file), inkText })
     }
+  }
+}
+
+
+/** Zeichen pro Seite bei read_pages — zusammen bleibt das unter dem Deckel je Werkzeugergebnis. */
+const READ_PAGES_BUDGET = 7000
+const READ_PAGES_MAX = 12
+
+const readPages: Tool = {
+  spec: {
+    name: 'read_pages',
+    description:
+      'Liest mehrere Seiten in EINEM Aufruf als kompakte Textübersicht — für Zusammenfassungen ' +
+      'ganzer Abschnitte, Vergleiche oder Lernzettel. Entweder `files` (Liste) oder `section` ' +
+      '(alle Seiten eines Abschnitts, mit Unterabschnitten). Höchstens 12 Seiten; bei mehr ' +
+      'in Runden lesen. Für die Details einer einzelnen Seite danach read_page.',
+    parameters: {
+      type: 'object',
+      properties: {
+        files: { type: 'array', items: { type: 'string' }, description: 'Pfade der Seiten.' },
+        section: { type: 'string', description: 'Pfad eines Abschnitts.' },
+        offset: { type: 'number', description: 'Bei section: ab der wievielten Seite (für weitere Runden).' }
+      }
+    }
+  },
+  describe: (args) => {
+    const section = optStr(args, 'section')
+    const n = Array.isArray(args.files) ? args.files.length : 0
+    return section ? `liest den Abschnitt „${section.split('/').pop()}"` : `liest ${n} Seiten`
+  },
+  async run(args) {
+    let files = Array.isArray(args.files)
+      ? args.files.filter((f): f is string => typeof f === 'string').map((f) => (f.endsWith(PAGE_SUFFIX) ? f : `${f}${PAGE_SUFFIX}`))
+      : []
+    let total = files.length
+    const offset = Math.max(0, Math.floor(optNum(args, 'offset') ?? 0))
+    const section = optStr(args, 'section')
+    if (!files.length && section) {
+      const tree = await vault.readTree()
+      const all = tree.notebooks.flatMap((nb) =>
+        flattenSections(nb.sections)
+          .filter(({ section: sec }) => sec.path === section || sec.path.startsWith(`${section}/`))
+          .flatMap(({ section: sec }) => sec.pages.map((p) => p.file))
+      )
+      if (!all.length) throw new Error(`Im Abschnitt „${section}" gibt es keine Seiten (oder den Abschnitt nicht).`)
+      total = all.length
+      files = all.slice(offset, offset + READ_PAGES_MAX)
+    }
+    if (!files.length) throw new Error('Gib `files` oder `section` an.')
+    const batch = files.slice(0, READ_PAGES_MAX)
+    const per = Math.floor(READ_PAGES_BUDGET / batch.length)
+    const parts = await Promise.all(
+      batch.map(async (file) => {
+        try {
+          const loaded = await vault.readPage(file)
+          const inkText = await cachedTranscripts(file, loaded.page)
+          const digest = pageDigest(loaded.page, { file, location: locationOf(file), inkText })
+          return digest.length > per ? `${digest.slice(0, per)}\n… (gekürzt — Details mit read_page)` : digest
+        } catch (err) {
+          return `${file}: nicht lesbar (${err instanceof Error ? err.message : String(err)})`
+        }
+      })
+    )
+    const shownTo = section ? offset + batch.length : batch.length
+    const more = total > shownTo ? `\n\n(${total - shownTo} weitere Seiten — nächste Runde mit offset=${shownTo}.)` : ''
+    return { text: parts.join('\n\n════════\n\n') + more }
   }
 }
 
@@ -413,6 +483,20 @@ const viewPage: Tool = {
     }
 
     const region = resolveRegion(args.region, loaded.page)
+    if (!region) {
+      // Ganze Seite: eine lange Seite in Bändern, damit Schrift lesbar bleibt (statt eines auf
+      // 1024 px gestauchten Bildes, auf dem Handschrift nur noch Krümel ist).
+      const tiles = await ctx.invokeRenderer<{ region: number[]; png: string }[]>('rasterTiles', { file })
+      if (tiles.length > 1) {
+        return {
+          text:
+            `Die Seite „${loaded.page.title}" ist lang und kommt in ${tiles.length} Ausschnitten, von oben ` +
+            `nach unten: ${tiles.map((t, i) => `${i + 1}: ${t.region.join(',')}`).join('; ')}. Für ` +
+            'Feinheiten einen Ausschnitt mit region noch einmal einzeln ansehen.',
+          images: tiles.map((t) => ({ data: t.png, mime: 'image/png' }))
+        }
+      }
+    }
     const image = await ctx.invokeRenderer<string>('raster', {
       file,
       ...(region ? { region } : {})
@@ -508,6 +592,115 @@ async function directImage(file: string, page: Page, handle: string): Promise<Ch
 
 /* ---------- Ändern ---------- */
 
+/**
+ * Wendet Ops auf eine Seite an: über den Store, wenn sie offen ist (Undo-Schritt, sofort
+ * sichtbar), sonst direkt auf der Platte. Jede Änderung kommt ins Fahrtenbuch, damit sie sich im
+ * Panel zurücknehmen lässt. Liefert, ob die Seite offen war.
+ */
+async function applyToPage(
+  file: string,
+  page: Page,
+  mtimeMs: number,
+  ops: Op[],
+  ctx: ToolContext,
+  label: string
+): Promise<boolean> {
+  // Was Vorhandenes überschreibt oder wegnimmt, sieht der Benutzer vorher (abschaltbar im Panel).
+  // Reines Hinzufügen läuft ohne Rückfrage: das ist harmlos und mit einem Klick zurückgenommen.
+  if (ops.some(isDestructive)) {
+    const ok = await ctx.invokeRenderer<boolean>('confirmChanges', {
+      file,
+      title: page.title,
+      items: describeOps(page, ops),
+      ids: ops.flatMap((op) => (op.t === 'updEl' ? [op.id] : op.t === 'delEl' ? [op.el.id] : []))
+    })
+    if (ctx.signal.aborted) throw new Error('Abgebrochen.')
+    if (!ok) {
+      throw new Error(
+        'Der Benutzer hat diese Änderung abgelehnt. Nicht noch einmal versuchen — frag nach, was er ' +
+          'stattdessen möchte.'
+      )
+    }
+  }
+  const applied = await ctx.invokeRenderer<boolean>('editOpenPage', { file, ops })
+  if (!applied) await vault.writePage(file, applyOps(page, ops), mtimeMs)
+  record({ kind: 'ops', file, ops, label })
+  return applied
+}
+
+function isDestructive(op: Op): boolean {
+  return op.t === 'delEl' || op.t === 'delStroke' || op.t === 'updStroke' ||
+    (op.t === 'updEl' && ('html' in op.after || 'rows' in op.after))
+}
+
+function short(text: string, max = 70): string {
+  const t = text.replace(/\s+/g, ' ').trim()
+  return t.length > max ? `${t.slice(0, max)}…` : t
+}
+
+function elText(el: Partial<PageElement>): string {
+  if ('html' in el && typeof el.html === 'string') return stripHtml(el.html)
+  if ('rows' in el && Array.isArray(el.rows)) return el.rows.flat().map((c) => stripHtml(String(c))).join(' · ')
+  return ''
+}
+
+const KIND_NAME: Record<string, string> = {
+  text: 'Textblock', table: 'Tabelle', shape: 'Form', image: 'Bild', pdf: 'PDF-Seite', file: 'Anlage', audio: 'Aufnahme'
+}
+
+/** Die Änderungen in Worten, für die Bestätigung im Panel. */
+export function describeOps(page: Page, ops: Op[]): string[] {
+  const { handleOf } = pageHandles(page)
+  const byId = new Map(page.elements.map((el) => [el.id, el]))
+  const out: string[] = []
+  let strokesAdded = 0
+  let strokesRemoved = 0
+  let strokesMoved = 0
+  for (const op of ops) {
+    switch (op.t) {
+      case 'addEl': {
+        const text = elText(op.el)
+        out.push(`+ neu: ${KIND_NAME[op.el.kind] ?? 'Element'}${text ? ` „${short(text)}"` : ''}`)
+        break
+      }
+      case 'delEl': {
+        const text = elText(op.el)
+        out.push(`− löscht ${handleOf.get(op.el.id) ?? KIND_NAME[op.el.kind]}${text ? ` „${short(text)}"` : ''}`)
+        break
+      }
+      case 'updEl': {
+        const handle = handleOf.get(op.id) ?? op.id
+        const before = byId.get(op.id)
+        if ('html' in op.after || 'rows' in op.after) {
+          out.push(`✎ ${handle}: „${short(elText(before ?? op.before), 50)}" → „${short(elText(op.after), 50)}"`)
+        } else if ('x' in op.after || 'y' in op.after) {
+          out.push(`↔ verschiebt ${handle}`)
+        } else {
+          out.push(`✎ ändert ${handle}`)
+        }
+        break
+      }
+      case 'addStroke':
+        strokesAdded++
+        break
+      case 'delStroke':
+        strokesRemoved++
+        break
+      case 'updStroke':
+        strokesMoved++
+        break
+    }
+  }
+  if (strokesRemoved) out.push(`− löscht ${strokesRemoved} Striche Handschrift`)
+  if (strokesMoved) out.push(`↔ verschiebt ${strokesMoved} Striche`)
+  if (strokesAdded) out.push(`+ ${strokesAdded} Striche`)
+  return out
+}
+
+const CLOSED_NOTE =
+  '\n(Die Seite war nicht geöffnet und wurde direkt gespeichert; zurücknehmen lässt sich das über ' +
+  '„Änderungen zurücknehmen" im Panel.)'
+
 const editPage: Tool = {
   spec: {
     name: 'edit_page',
@@ -519,7 +712,7 @@ const editPage: Tool = {
       'Mögliche Einträge in `ops`:\n' +
       '  {"op":"add_text","text":"..."}  — ohne x/y landet der Block unter dem bisherigen Inhalt.\n' +
       '        Mit "x","y" an eine feste Stelle, "w" setzt die Breite (Standard 380).\n' +
-      '        Der Text darf #, ##, -, 1. und **fett** enthalten.\n' +
+      '        Der Text darf #, ##, -, 1., **fett** und Aufgaben „[ ] …“ enthalten.\n' +
       '  {"op":"set_text","id":"t1","text":"..."}\n' +
       '  {"op":"move","id":"t1","x":100,"y":200}  — auch für Tintenblöcke (ink1 …)\n' +
       '  {"op":"delete","id":"t1"}  — geht auch für Handschrift: {"op":"delete","id":"ink1"}\n' +
@@ -553,24 +746,103 @@ const editPage: Tool = {
     // entsteht ein Undo-Schritt und nur dort sieht man sie sofort. Eine geschlossene Seite wird
     // direkt auf der Platte geändert — dasselbe Muster wie bei einer Tonaufnahme, die auf einer
     // inzwischen verlassenen Seite landet.
-    const applied = await ctx.invokeRenderer<boolean>('editOpenPage', { file, ops })
-
-    if (!applied) {
-      const next = applyOps(loaded.page, ops)
-      await vault.writePage(file, next, loaded.mtimeMs)
-    }
-    // Ins Fahrtenbuch, damit auch eine Änderung an einer geschlossenen Seite zurücknehmbar ist —
-    // die kennt das Strg+Z des Fensters nämlich nicht.
-    record({ kind: 'ops', file, ops, label: `${ops.length} Änderung(en) an ${file}` })
-
+    const applied = await applyToPage(
+      file,
+      loaded.page,
+      loaded.mtimeMs,
+      ops,
+      ctx,
+      `${ops.length} Änderung(en) an ${file}`
+    )
     return {
       text:
         `${ops.length} Änderung(en) angewendet:\n` +
         notes.map((n) => `- ${n}`).join('\n') +
-        (applied
-          ? ''
-          : '\n(Die Seite war nicht geöffnet und wurde direkt gespeichert; zurücknehmen ' +
-            'lässt sich das über „Änderungen zurücknehmen" im Panel.)')
+        (applied ? '' : CLOSED_NOTE)
+    }
+  }
+}
+
+
+const convertInk: Tool = {
+  spec: {
+    name: 'convert_ink',
+    description:
+      'Wandelt Handschrift in getippten Text um: liest die Tintenblöcke (wie read_ink) und setzt ' +
+      'den Text als Textblock auf die Seite. mode "beside" (Standard) stellt ihn rechts neben die ' +
+      'Tinte, "below" darunter, "replace" ersetzt die Tinte durch den Text (die Striche werden ' +
+      'gelöscht, Strg+Z holt sie zurück). Zeichnungen bleiben unangetastet. Ohne `ids` alle ' +
+      'Blöcke der Seite — ist Handschrift ausgewählt, nimm deren Blöcke. `tidy`: true glättet den ' +
+      'Text (Rechtschreibung, Satzzeichen, Aufzählungen) statt ihn wörtlich zu übernehmen; dann ' +
+      'gibst du die geglätteten Texte selbst in `texts` mit (gleiche Reihenfolge wie ids).',
+    parameters: {
+      type: 'object',
+      properties: {
+        file: { type: 'string', description: 'Pfad der Seite.' },
+        ids: { type: 'array', items: { type: 'string' }, description: 'Tintenblöcke, z. B. ["ink1","ink2"].' },
+        mode: { type: 'string', enum: ['beside', 'below', 'replace'], description: 'Wohin der Text kommt.' },
+        texts: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Optional: eigene (geglättete) Fassung je Block statt der wörtlichen Abschrift.'
+        }
+      },
+      required: ['file']
+    }
+  },
+  describe: (args) => `wandelt Handschrift in „${(optStr(args, 'file') ?? '').split('/').pop()}" in Text um`,
+  async run(args, ctx) {
+    const file = pageFile(args)
+    const mode = optStr(args, 'mode') ?? 'beside'
+    const ids = Array.isArray(args.ids) ? args.ids.filter((v): v is string => typeof v === 'string') : undefined
+    const own = Array.isArray(args.texts) ? args.texts.filter((v): v is string => typeof v === 'string') : null
+    const loaded = await vault.readPage(file)
+    if (!loaded.page.strokes.length) return { text: 'Auf dieser Seite steht keine Handschrift.' }
+
+    const handles = pageHandles(loaded.page)
+    const wanted = ids ?? [...handles.ink.keys()]
+    const { transcripts, deferred } = await ensureTranscripts(file, loaded.page, ctx, wanted)
+
+    const raw: Record<string, unknown>[] = []
+    const done: string[] = []
+    const skipped: string[] = []
+    wanted.forEach((handle, i) => {
+      const block = handles.ink.get(handle)
+      const t = transcripts.get(handle)
+      if (!block || !t) return
+      const text = own?.[i]?.trim() || t.text.trim()
+      if (t.kind === 'drawing' || !text) {
+        skipped.push(handle)
+        return
+      }
+      const [x0, y0, x1, y1] = block.bbox
+      const width = Math.max(220, Math.min(600, Math.round(x1 - x0)))
+      const at =
+        mode === 'replace'
+          ? { x: Math.round(x0), y: Math.round(y0), w: width }
+          : mode === 'below'
+            ? { x: Math.round(x0), y: Math.round(y1 + 16), w: width }
+            : { x: Math.round(x1 + 32), y: Math.round(y0), w: 380 }
+      raw.push({ op: 'add_text', text, ...at })
+      if (mode === 'replace') raw.push({ op: 'delete', id: handle })
+      done.push(handle)
+    })
+    if (!raw.length) {
+      return {
+        text:
+          'Nichts umgewandelt' +
+          (skipped.length ? ` — ${skipped.join(', ')} sind Zeichnungen oder unleserlich.` : '.') +
+          (deferred.length ? ` Noch nicht gelesen: ${deferred.join(', ')} (nochmal aufrufen).` : '')
+      }
+    }
+    const { ops } = buildOps(loaded.page, raw)
+    const applied = await applyToPage(file, loaded.page, loaded.mtimeMs, ops, ctx, `Handschrift → Text in ${file}`)
+    return {
+      text:
+        `Umgewandelt: ${done.join(', ')}${mode === 'replace' ? ' (Tinte ersetzt)' : ''}.` +
+        (skipped.length ? ` Ausgelassen (Zeichnung/unleserlich): ${skipped.join(', ')}.` : '') +
+        (deferred.length ? ` Noch nicht gelesen: ${deferred.join(', ')} — nochmal aufrufen.` : '') +
+        (applied ? '' : CLOSED_NOTE)
     }
   }
 }
@@ -1100,6 +1372,127 @@ const recentPages: Tool = {
   }
 }
 
+
+/* ---------- Aufgaben und Tags ---------- */
+
+/** Kennung einer getaggten Zeile für das Modell: Seite, Textblock und Position darin. */
+function taskRef(t: TagEntry): string {
+  return `${t.file}#${t.elId}:${t.index}`
+}
+
+function parseTaskRef(raw: string): { file: string; elId: string; index: number } {
+  const m = /^(.+)#([^#:]+):(\d+)$/.exec(raw.trim())
+  if (!m) throw new Error(`„${raw}" ist keine gültige Aufgaben-Kennung — list_tasks zeigt sie (ref: …).`)
+  return { file: m[1], elId: m[2], index: Number(m[3]) }
+}
+
+const listTasks: Tool = {
+  spec: {
+    name: 'list_tasks',
+    description:
+      'Listet Aufgaben (Kästchen) und andere markierte Zeilen (Wichtig, Frage, Idee, Definition) ' +
+      'aus allen Notizen. Für „was steht noch an?", „welche offenen Fragen habe ich?" und vor ' +
+      'set_task. Jede Zeile trägt eine ref, mit der set_task sie abhakt.',
+    parameters: {
+      type: 'object',
+      properties: {
+        status: {
+          type: 'string',
+          enum: ['open', 'done', 'all'],
+          description: 'Nur für Aufgaben: offene (Standard), erledigte oder alle.'
+        },
+        tag: {
+          type: 'string',
+          enum: ['todo', 'important', 'question', 'idea', 'definition', 'any'],
+          description: 'Welche Markierung. Standard: todo (Aufgaben).'
+        },
+        scope: {
+          type: 'string',
+          description: 'Optional: nur in diesem Notizbuch/Abschnitt (Pfad-Anfang) oder auf dieser Seite.'
+        }
+      }
+    }
+  },
+  describe: (args) => (optStr(args, 'tag') && optStr(args, 'tag') !== 'todo' ? 'sieht markierte Zeilen durch' : 'sieht die Aufgaben durch'),
+  async run(args) {
+    const status = optStr(args, 'status') ?? 'open'
+    const tag = optStr(args, 'tag') ?? 'todo'
+    const scope = optStr(args, 'scope')
+    const all = await listTags()
+    const picked = all.filter((t) => {
+      if (scope && !t.file.startsWith(scope)) return false
+      if (tag === 'any') return true
+      if (tag === 'todo') {
+        if (status === 'open') return t.tag === 'todo'
+        if (status === 'done') return t.tag === 'done'
+        return t.tag === 'todo' || t.tag === 'done'
+      }
+      return t.tag === tag
+    })
+    if (!picked.length) return { text: 'Keine passenden Einträge gefunden.' }
+    const lines = picked.slice(0, 150).map(
+      (t) => `${tagPrefix(t.tag) || '- '}${t.text}\n   ${t.notebook} / ${t.section} / ${t.title}  (ref: ${taskRef(t)})`
+    )
+    if (picked.length > 150) lines.push(`… und ${picked.length - 150} weitere (mit scope eingrenzen).`)
+    return { text: lines.join('\n') }
+  }
+}
+
+const setTask: Tool = {
+  spec: {
+    name: 'set_task',
+    description:
+      'Hakt Aufgaben ab oder öffnet sie wieder. `refs` kommen aus list_tasks. Mehrere auf einmal ' +
+      'sind ein einziger Aufruf.',
+    parameters: {
+      type: 'object',
+      properties: {
+        refs: { type: 'array', items: { type: 'string' }, description: 'Kennungen aus list_tasks.' },
+        done: { type: 'boolean', description: 'true = erledigt (Standard), false = wieder offen.' }
+      },
+      required: ['refs']
+    }
+  },
+  describe: (args) => {
+    const n = Array.isArray(args.refs) ? args.refs.length : 0
+    return args.done === false ? `öffnet ${n} Aufgabe(n) wieder` : `hakt ${n} Aufgabe(n) ab`
+  },
+  async run(args, ctx) {
+    const refs = Array.isArray(args.refs) ? args.refs.filter((r): r is string => typeof r === 'string') : []
+    if (!refs.length) throw new Error('Argument „refs" fehlt.')
+    const tag = args.done === false ? 'todo' : 'done'
+    const byFile = new Map<string, { elId: string; index: number }[]>()
+    for (const raw of refs) {
+      const r = parseTaskRef(raw)
+      byFile.set(r.file, [...(byFile.get(r.file) ?? []), r])
+    }
+    const done: string[] = []
+    const missing: string[] = []
+    for (const [file, items] of byFile) {
+      const loaded = await vault.readPage(file)
+      let page = loaded.page
+      const ops: Op[] = []
+      for (const it of items) {
+        const step = retagOps(page, it.elId, it.index, tag)
+        if (!step) {
+          missing.push(`${file}#${it.elId}:${it.index}`)
+          continue
+        }
+        page = applyOps(page, step)
+        ops.push(...step)
+      }
+      if (!ops.length) continue
+      await applyToPage(file, loaded.page, loaded.mtimeMs, ops, ctx, `${ops.length} Aufgabe(n) in ${file}`)
+      done.push(`${ops.length} in ${file.split('/').pop()}`)
+    }
+    return {
+      text:
+        (done.length ? `Erledigt: ${done.join(', ')}.` : 'Nichts geändert.') +
+        (missing.length ? ` Nicht gefunden (Seite inzwischen geändert? list_tasks neu aufrufen): ${missing.join(', ')}` : '')
+    }
+  }
+}
+
 const openPageTool: Tool = {
   spec: {
     name: 'open_page',
@@ -1127,11 +1520,15 @@ export const TOOLS: Tool[] = [
   recentPages,
   listPages,
   readPage,
+  readPages,
   readInk,
   viewPage,
   readPdf,
   readAttachment,
+  listTasks,
   editPage,
+  setTask,
+  convertInk,
   editAttachment,
   editOffice,
   createPage,
