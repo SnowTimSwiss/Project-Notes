@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { app, net, shell, type BrowserWindow } from 'electron'
 import updaterPkg from 'electron-updater'
 import { CH } from '../shared/ipc.js'
@@ -6,11 +8,16 @@ import type { UpdateStatus } from '../shared/types.js'
 /**
  * Updates, so unauffällig wie möglich.
  *
- * - AppImage und Windows (NSIS) aktualisieren sich selbst: das Update wird im Hintergrund geladen
+ * - Windows (NSIS) und AppImage aktualisieren sich selbst: das Update wird im Hintergrund geladen
  *   und beim Beenden installiert. Die App zeigt nur einen kleinen Hinweis, dass es bereitliegt,
  *   mit der Möglichkeit, sofort neu zu starten.
- * - deb, rpm und Flatpak können das nicht (Paketverwaltung bzw. Root-Rechte). Dort fragt die App
- *   bei GitHub nach der neuesten Version und bietet den Download an.
+ * - deb und rpm: ebenfalls im Hintergrund geladen. Installieren braucht Root-Rechte, das System
+ *   fragt also nach dem Passwort (pkexec). Damit diese Abfrage nicht überraschend beim Schliessen
+ *   kommt, wird erst auf Klick im Hinweis installiert und danach neu gestartet.
+ *   electron-builder legt beim Bauen von deb/rpm die Datei resources/package-type an — daran
+ *   erkennt electron-updater, welches Paket es holen muss.
+ * - Flatpak aktualisiert die Software-Verwaltung. Dort fragt die App nur bei GitHub nach und weist
+ *   auf die neue Version hin.
  *
  * Geprüft wird kurz nach dem Start und danach alle paar Stunden. Ohne Netz passiert einfach nichts.
  */
@@ -28,11 +35,35 @@ function send(status: UpdateStatus): void {
   if (win && !win.isDestroyed()) win.webContents.send(CH.updateStatus, status)
 }
 
+type Install = 'windows' | 'appimage' | 'deb' | 'rpm' | 'flatpak' | 'other'
+
+/** Wie ist diese Kopie installiert? */
+function installKind(): Install {
+  if (!app.isPackaged) return 'other'
+  if (process.platform === 'win32') return 'windows'
+  if (process.platform !== 'linux') return 'other'
+  if (process.env.FLATPAK_ID) return 'flatpak'
+  if (process.env.APPIMAGE) return 'appimage'
+  try {
+    const file = join(process.resourcesPath, 'package-type')
+    const type = existsSync(file) ? readFileSync(file, 'utf8').trim() : ''
+    if (type === 'deb' || type === 'rpm') return type
+  } catch {
+    // keine Kennung: dann eben nur der Hinweis
+  }
+  return 'other'
+}
+
+const kind = installKind()
+
 /** Kann sich diese Installation selbst aktualisieren? */
 function selfUpdating(): boolean {
-  if (!app.isPackaged) return false
-  if (process.platform === 'win32') return true
-  return process.platform === 'linux' && !!process.env.APPIMAGE && !process.env.FLATPAK_ID
+  return kind === 'windows' || kind === 'appimage' || kind === 'deb' || kind === 'rpm'
+}
+
+/** Braucht das Installieren Root-Rechte (Passwortabfrage)? */
+function needsPassword(): boolean {
+  return kind === 'deb' || kind === 'rpm'
 }
 
 /** "v26.7.0" / "26.7.0" → [26, 7, 0]; neuer als die laufende Version? */
@@ -60,7 +91,7 @@ async function checkRelease(): Promise<void> {
       kind: 'available',
       version: data.tag_name.replace(/^v/i, ''),
       url: data.html_url ?? `https://github.com/${REPO}/releases/latest`,
-      how: process.env.FLATPAK_ID ? 'flatpak' : 'download'
+      how: kind === 'flatpak' ? 'flatpak' : 'download'
     })
   } catch {
     // Offline oder GitHub nicht erreichbar: später wieder.
@@ -79,9 +110,17 @@ export function startUpdates(window: BrowserWindow): void {
   win = window
   if (selfUpdating()) {
     autoUpdater.autoDownload = true
-    autoUpdater.autoInstallOnAppQuit = true
-    autoUpdater.on('update-downloaded', (info) => send({ kind: 'ready', version: info.version }))
-    autoUpdater.on('error', () => undefined)
+    // deb/rpm: keine Passwortabfrage aus heiterem Himmel beim Schliessen — erst auf Klick.
+    autoUpdater.autoInstallOnAppQuit = !needsPassword()
+    autoUpdater.on('update-downloaded', (info) =>
+      send({ kind: 'ready', version: info.version, needsPassword: needsPassword() })
+    )
+    // Klappt das Selbst-Update nicht (offline, kein pkexec, Datei fehlt im Release …), bleibt
+    // wenigstens der Hinweis mit Download-Link. Ein schon geladenes Update bleibt angeboten —
+    // etwa wenn nur die Passwortabfrage abgebrochen wurde.
+    autoUpdater.on('error', () => {
+      if (last?.kind !== 'ready') void checkRelease()
+    })
   }
   // Ein Fenster, das neu lädt, soll einen schon bekannten Stand wieder sehen.
   window.webContents.on('did-finish-load', () => {
@@ -93,7 +132,9 @@ export function startUpdates(window: BrowserWindow): void {
 
 /** Jetzt neu starten und das geladene Update installieren. */
 export function installNow(): void {
-  if (last?.kind === 'ready') autoUpdater.quitAndInstall()
+  if (last?.kind !== 'ready') return
+  // Windows: ohne Installer-Fenster. Danach in allen Fällen die neue Version starten.
+  autoUpdater.quitAndInstall(kind === 'windows', true)
 }
 
 export function openDownload(): void {

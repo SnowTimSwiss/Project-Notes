@@ -218,7 +218,7 @@ export interface PageDelta {
 /** Stand der Aktualisierung (siehe main/updater.ts). */
 export type UpdateStatus =
   /** Selbst-Update (AppImage/Windows) geladen, wird beim Beenden installiert. */
-  | { kind: 'ready'; version: string }
+  | { kind: 'ready'; version: string; needsPassword?: boolean }
   /** Neue Version für deb/rpm/Flatpak — die Paketverwaltung bzw. ein Download installiert sie. */
   | { kind: 'available'; version: string; url: string; how: 'download' | 'flatpak' }
 

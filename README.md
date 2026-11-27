@@ -54,9 +54,10 @@ Speicherorte stehen zusammen in der Liste, jeweils unter dem Namen ihres Speiche
 lassen sich über Speicherorte hinweg verschieben. Ganze Notizbücher lassen sich in der linken Spalte per Drag&Drop auf einen anderen Speicherort
 ziehen (verschieben, auch zwischen lokalem Ordner und Nextcloud).
 
-**Updates:** Das AppImage und die Windows-Version laden neue Versionen im Hintergrund und
-installieren sie beim Beenden. Bei deb, rpm und Flatpak zeigt die App einen Hinweis mit Link,
-sobald auf GitHub eine neue Version veröffentlicht ist.
+**Updates:** Neue Versionen werden im Hintergrund geladen. Windows und AppImage installieren sie
+beim Beenden. Bei deb und rpm erscheint ein Hinweis «Installieren und neu starten»; weil das
+Root-Rechte braucht, fragt das System dabei nach dem Passwort. Flatpak aktualisiert die
+Software-Verwaltung, die App weist nur auf die neue Version hin.
 
 **Export:** Rechtsklick auf Notizbuch, Abschnitt oder Seite → *Als PDF exportieren*; ein Notizbuch
 geht auch als einzelne `.projectnotes`-Datei (zum Weitergeben oder Sichern). Ein Doppelklick auf

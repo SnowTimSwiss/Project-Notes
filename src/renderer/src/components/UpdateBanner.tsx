@@ -43,7 +43,14 @@ export function UpdateBanner(): React.ReactElement | null {
 
   return (
     <div className="update-banner" role="status">
-      {status.kind === 'ready' ? (
+      {status.kind === 'ready' && status.needsPassword ? (
+        <>
+          <span>Version {status.version} ist geladen. Zum Installieren fragt das System nach deinem Passwort.</span>
+          <button className="small" onClick={() => void restart()}>
+            Installieren und neu starten
+          </button>
+        </>
+      ) : status.kind === 'ready' ? (
         <>
           <span>Version {status.version} ist bereit und wird beim Beenden installiert.</span>
           <button className="small" onClick={() => void restart()}>
