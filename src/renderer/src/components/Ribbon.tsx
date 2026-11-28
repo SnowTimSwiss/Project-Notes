@@ -12,7 +12,7 @@ import {
   stepFontSize
 } from '../util/richtext.js'
 import { SearchBox } from './SearchBox.js'
-import { TAGS, TAG_SHORTCUTS } from '@shared/tags.js'
+import { TAGS, TAG_SHORTCUTS, type TagId } from '@shared/tags.js'
 import { applyTag } from '../util/tags.js'
 import type { PageBackground, ShapeKind } from '@shared/types.js'
 import {
@@ -219,6 +219,90 @@ function ColorMenu({
               }}
             />
           ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function TagChip({ id }: { id: TagId }): React.ReactElement {
+  const t = TAGS.find((d) => d.id === id)!
+  return (
+    <span className={`tag-chip tag-chip-${t.id}`} style={{ '--tag-color': t.color } as React.CSSProperties}>
+      {t.glyph}
+    </span>
+  )
+}
+
+/**
+ * Tags in einer schmalen Gruppe: die Aufgabe (das häufigste Tag) direkt, alle anderen und die
+ * Übersicht im Menü dahinter. Als eigene Schaltflächen nebeneinander war die Gruppe so breit,
+ * dass das Menüband in eine zweite Zeile umbrach.
+ */
+function TagMenu({
+  onPick,
+  onOverview
+}: {
+  onPick: (id: TagId) => void
+  onOverview: () => void
+}): React.ReactElement {
+  const [open, setOpen] = useState(false)
+  const wrap = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const onDoc = (e: MouseEvent): void => {
+      if (!wrap.current?.contains(e.target as Node)) setOpen(false)
+    }
+    window.addEventListener('mousedown', onDoc)
+    return () => window.removeEventListener('mousedown', onDoc)
+  }, [open])
+
+  return (
+    <div className="rb-menu-wrap rb-split" ref={wrap}>
+      <button
+        className="rb-btn rb-btn-wide"
+        onPointerDown={keepFocus}
+        onClick={() => onPick('todo')}
+        title={`Aufgabe (Strg+${TAG_SHORTCUTS.todo})`}
+      >
+        <TagChip id="todo" />
+        <span>Aufgabe</span>
+      </button>
+      <button
+        className={`rb-btn rb-split-caret${open ? ' is-open' : ''}`}
+        onPointerDown={keepFocus}
+        onClick={() => setOpen((v) => !v)}
+        title="Weitere Tags"
+      >
+        ▾
+      </button>
+      {open && (
+        <div className="rb-menu rb-menu-list" onPointerDown={keepFocus}>
+          {TAGS.map((t) => (
+            <button
+              key={t.id}
+              className="rb-menu-item"
+              onClick={() => {
+                onPick(t.id)
+                setOpen(false)
+              }}
+            >
+              <TagChip id={t.id} />
+              <span className="rb-menu-item-label">{t.label}</span>
+              {TAG_SHORTCUTS[t.id] && <span className="rb-menu-item-key">Strg+{TAG_SHORTCUTS[t.id]}</span>}
+            </button>
+          ))}
+          <div className="rb-menu-sep" />
+          <button
+            className="rb-menu-item"
+            onClick={() => {
+              setOpen(false)
+              onOverview()
+            }}
+          >
+            <span className="rb-menu-item-label">Übersicht aller Aufgaben …</span>
+          </button>
         </div>
       )}
     </div>
@@ -601,32 +685,13 @@ export function Ribbon(): React.ReactElement {
               </button>
             </Group>
 
-            <Group label="Tags" rows={2}>
-              {TAGS.map((t) => (
-                <button
-                  key={t.id}
-                  className="rb-btn rb-btn-tag"
-                  onPointerDown={keepFocus}
-                  onClick={() => {
-                    if (!applyTag(t.id)) setNotice('Für ein Tag zuerst in einen Textblock klicken.')
-                  }}
-                  title={`${t.label}${TAG_SHORTCUTS[t.id] ? ` (Strg+${TAG_SHORTCUTS[t.id]})` : ''}`}
-                >
-                  <span
-                    className={`tag-chip tag-chip-${t.id}`}
-                    style={{ '--tag-color': t.color } as React.CSSProperties}
-                  >
-                    {t.glyph}
-                  </span>
-                </button>
-              ))}
-              <button
-                className="rb-btn rb-btn-label"
-                onClick={() => setTagsOpen(true)}
-                title="Alle Aufgaben und Tags ansehen"
-              >
-                Übersicht
-              </button>
+            <Group label="Tags">
+              <TagMenu
+                onPick={(id) => {
+                  if (!applyTag(id)) setNotice('Für ein Tag zuerst in einen Textblock klicken.')
+                }}
+                onOverview={() => setTagsOpen(true)}
+              />
             </Group>
 
             <Group label="Stift">

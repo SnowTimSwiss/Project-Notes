@@ -1,15 +1,15 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ulid } from 'ulid'
 import type { Stroke } from '@shared/types.js'
 import { useStore, type Op } from '../store.js'
 import { InkLayer, type InkHandle } from './InkLayer.js'
-import { TextBlock } from './TextBlock.js'
-import { ImageBlock } from './ImageBlock.js'
-import { PdfPageBlock } from './PdfPageBlock.js'
-import { TableBlock } from './TableBlock.js'
-import { MIN_SHAPE, ShapeBlock, ShapePreview, newShape } from './ShapeBlock.js'
-import { FileBlock } from './FileBlock.js'
-import { AudioBlock } from './AudioBlock.js'
+import { TextBlock as TextBlockRaw } from './TextBlock.js'
+import { ImageBlock as ImageBlockRaw } from './ImageBlock.js'
+import { PdfPageBlock as PdfPageBlockRaw } from './PdfPageBlock.js'
+import { TableBlock as TableBlockRaw } from './TableBlock.js'
+import { MIN_SHAPE, ShapeBlock as ShapeBlockRaw, ShapePreview, newShape } from './ShapeBlock.js'
+import { FileBlock as FileBlockRaw } from './FileBlock.js'
+import { AudioBlock as AudioBlockRaw } from './AudioBlock.js'
 import { containsPdf, filesToElements } from '../util/insert.js'
 import { pointInPolygon, strokeHitsPoint, toPage, type Viewport } from '../canvas/ink.js'
 import { SelectionOverlay } from './SelectionOverlay.js'
@@ -17,6 +17,18 @@ import { ContextMenu, type MenuState } from './ContextMenu.js'
 import { TrashIcon } from './icons.js'
 import { elementBox } from '@shared/elements.js'
 import { startStrokeDrag } from '../util/groupDrag.js'
+import { useAi } from '../aiStore.js'
+
+// Jede Änderung an der Seite (Tippen, ein neuer Strich, Scrollen) rendert PageCanvas neu. Ohne
+// memo bauten dabei alle Blöcke der Seite ihren Inhalt neu auf, auch die unveränderten. applyOps
+// lässt unveränderte Elemente als dasselbe Objekt stehen, also reicht der flache Vergleich.
+const TextBlock = memo(TextBlockRaw)
+const ImageBlock = memo(ImageBlockRaw)
+const PdfPageBlock = memo(PdfPageBlockRaw)
+const TableBlock = memo(TableBlockRaw)
+const ShapeBlock = memo(ShapeBlockRaw)
+const FileBlock = memo(FileBlockRaw)
+const AudioBlock = memo(AudioBlockRaw)
 
 type Gesture =
   | { kind: 'ink' }
@@ -566,6 +578,21 @@ export function PageCanvas(): React.ReactElement {
       y: e.clientY,
       entries: hasTarget
         ? [
+            // Die Auswahl geht bei jeder Frage ohnehin als Kontext mit („das hier").
+            { kind: 'item', label: 'Assistent fragen …', onSelect: () => useAi.getState().compose('Zur Auswahl: ') },
+            ...(useStore.getState().selectedStrokes.length
+              ? [
+                  {
+                    kind: 'item' as const,
+                    label: 'Handschrift in Text umwandeln',
+                    onSelect: () =>
+                      useAi
+                        .getState()
+                        .quick('Wandle die ausgewählte Handschrift in getippten Text um und stell ihn daneben.')
+                  }
+                ]
+              : []),
+            { kind: 'sep' },
             { kind: 'item', label: 'Duplizieren (Strg+D)', onSelect: () => duplicateSelected() },
             { kind: 'item', label: 'In den Vordergrund', onSelect: () => raiseSelected(true) },
             { kind: 'item', label: 'In den Hintergrund', onSelect: () => raiseSelected(false) },

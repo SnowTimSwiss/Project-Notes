@@ -4,11 +4,10 @@ import {
   bboxOf,
   drawStroke,
   flatten,
-  strokeIntersectsRect,
-  toPage,
   type RawPoint,
   type Viewport
 } from '../canvas/ink.js'
+import { InkTiles } from '../canvas/inkTiles.js'
 
 export interface InkHandle {
   begin(pt: RawPoint, style: { tool: InkTool; color: string; size: number }): void
@@ -43,9 +42,12 @@ export const InkLayer = forwardRef<InkHandle, Props>(function InkLayer({ strokes
   const live = useRef<{ points: RawPoint[]; style: Parameters<InkHandle['begin']>[1] } | null>(null)
   const frame = useRef<number | null>(null)
   const redrawAll = useRef<() => void>(() => {})
-  // Was zuletzt auf die feste Ebene gezeichnet wurde — damit ein neuer Strich nur angehängt
-  // werden muss, statt alle Striche neu zu malen.
-  const drawn = useRef<{ strokes: Stroke[]; viewport: Viewport; w: number; h: number } | null>(null)
+  const tiles = useRef<InkTiles | null>(null)
+  const settle = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const committedFrame = useRef<number | null>(null)
+  // Aktueller Stand für den rAF-Rückruf, der erst nach dem Render läuft.
+  const latest = useRef({ strokes, viewport })
+  latest.current = { strokes, viewport }
 
   const drawCommitted = (): void => {
     const canvas = committedRef.current
@@ -53,33 +55,34 @@ export const InkLayer = forwardRef<InkHandle, Props>(function InkLayer({ strokes
     const ctx = fitCanvas(canvas)
     if (!ctx) return
     const rect = canvas.getBoundingClientRect()
+    const dpr = window.devicePixelRatio || 1
+    const { strokes: list, viewport: v } = latest.current
 
-    // Schnellpfad: gleicher Ausschnitt, Strichliste nur um neue Striche am Ende erweitert
-    // (typisch beim Schreiben) → nur die neuen Striche dazuzeichnen.
-    const prev = drawn.current
-    if (
-      prev &&
-      prev.viewport === viewport &&
-      prev.w === rect.width &&
-      prev.h === rect.height &&
-      strokes.length > prev.strokes.length &&
-      prev.strokes.every((s, i) => s === strokes[i])
-    ) {
-      for (let i = prev.strokes.length; i < strokes.length; i++) drawStroke(ctx, strokes[i], viewport)
-      drawn.current = { strokes, viewport, w: rect.width, h: rect.height }
-      return
-    }
+    tiles.current ??= new InkTiles()
+    const cache = tiles.current
+    cache.setStrokes(list)
+    const sharp = cache.draw(ctx, v, rect.width, rect.height, dpr)
 
-    ctx.clearRect(0, 0, rect.width, rect.height)
-    drawn.current = { strokes, viewport, w: rect.width, h: rect.height }
+    // Während gezoomt wird, sind die Kacheln nur skaliert. Kurz nach dem letzten Zoomschritt
+    // scharf neu malen.
+    if (settle.current) clearTimeout(settle.current)
+    settle.current = sharp
+      ? null
+      : setTimeout(() => {
+          settle.current = null
+          cache.rebase(latest.current.viewport.zoom, window.devicePixelRatio || 1)
+          drawCommitted()
+        }, 160)
+  }
 
-    const [x0, y0] = toPage(viewport, 0, 0)
-    const [x1, y1] = toPage(viewport, rect.width, rect.height)
-    const visible = { x0, y0, x1, y1 }
-
-    for (const stroke of strokes) {
-      if (strokeIntersectsRect(stroke, visible)) drawStroke(ctx, stroke, viewport)
-    }
+  // Mehrere Scroll-Ereignisse in einem Bild nur einmal malen. Der rAF läuft vor dem nächsten
+  // Zeichnen des Fensters, also im selben Bild wie die verschobenen Textblöcke.
+  const scheduleCommitted = (): void => {
+    if (committedFrame.current != null) return
+    committedFrame.current = requestAnimationFrame(() => {
+      committedFrame.current = null
+      drawCommitted()
+    })
   }
 
   const drawLive = (): void => {
@@ -115,16 +118,23 @@ export const InkLayer = forwardRef<InkHandle, Props>(function InkLayer({ strokes
     })
   }
 
-  useEffect(drawCommitted, [strokes, viewport])
+  useEffect(scheduleCommitted, [strokes, viewport])
 
+  useEffect(
+    () => () => {
+      if (settle.current) clearTimeout(settle.current)
+      if (committedFrame.current != null) cancelAnimationFrame(committedFrame.current)
+    },
+    []
+  )
+
+  // Nur einmal beobachten: ein ResizeObserver meldet sich beim Anlegen sofort. Neu angelegt in
+  // jedem Render hätte er bei jedem Scrollschritt zusätzlich alles gemalt.
   useEffect(() => {
-    const observer = new ResizeObserver(() => {
-      drawCommitted()
-      drawLive()
-    })
+    const observer = new ResizeObserver(() => redrawAll.current())
     if (committedRef.current) observer.observe(committedRef.current)
     return () => observer.disconnect()
-  })
+  }, [])
 
   // Die Zeichenfunktionen hängen am aktuellen Render — für die Ereignis-Listener unten, die nur
   // einmal registriert werden, muss der jeweils frische Stand über eine Ref erreichbar sein.
@@ -138,7 +148,10 @@ export const InkLayer = forwardRef<InkHandle, Props>(function InkLayer({ strokes
   // Nach einem GPU-Reset (Standby, Treiberabsturz) ist der Inhalt beider Ebenen verloren: die
   // Striche wären weg, obwohl sie in der Datei stehen. Also komplett neu zeichnen.
   useEffect(() => {
-    const again = (): void => redrawAll.current()
+    const again = (): void => {
+      tiles.current?.reset()
+      redrawAll.current()
+    }
     // Ohne preventDefault stellt Chromium den 2D-Kontext gar nicht erst wieder her.
     const keepContext = (e: Event): void => e.preventDefault()
     const canvases = [committedRef.current, liveRef.current].filter((c) => c !== null)

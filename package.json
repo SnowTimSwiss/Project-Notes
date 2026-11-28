@@ -1,6 +1,6 @@
 {
   "name": "project-notes",
-  "version": "26.6.0",
+  "version": "26.7.0",
   "description": "OneNote-artige Notizapp mit freiem Canvas, Stift und PDF-Ausdrucken",
   "author": "Tim <182372604+SnowTimSwiss@users.noreply.github.com>",
   "main": "./out/main/index.js",
@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "chokidar": "5.0.0",
+    "electron-updater": "6.8.12",
     "pdfjs-dist": "6.3.289",
     "perfect-freehand": "1.2.3",
     "ulid": "3.0.2"
@@ -50,7 +51,9 @@
     ],
     "publish": [
       {
-        "provider": "github"
+        "provider": "github",
+        "owner": "SnowTimSwiss",
+        "repo": "Project-Notes"
       }
     ],
     "linux": {
@@ -73,7 +76,7 @@
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
-      "artifactName": "${productName}-Setup-${version}.${ext}"
+      "artifactName": "Project-Notes-Setup-${version}.${ext}"
     },
     "fileAssociations": [
       {
@@ -89,6 +92,9 @@
     },
     "rpm": {
       "afterInstall": "build/linux/after-install.sh"
+    },
+    "appImage": {
+      "artifactName": "Project-Notes-${version}.${ext}"
     }
   }
 }
