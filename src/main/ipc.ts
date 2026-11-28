@@ -2,15 +2,18 @@ import { promises as fs } from 'node:fs'
 import { basename, resolve } from 'node:path'
 import { dialog, ipcMain, shell, type BrowserWindow } from 'electron'
 import { ulid } from 'ulid'
-import type { AiInvokeResult, AiSettings, AskContext, Page, SpaceInfo } from '../shared/types.js'
+import type { AiInvokeResult, AiSettings, AskContext, Page, PageDelta, SpaceInfo } from '../shared/types.js'
 import { CH } from '../shared/ipc.js'
 import * as vault from './vault.js'
 import * as archive from './archive.js'
 import { buildPdf } from './pdf.js'
 import * as settings from './settings.js'
 import { searchVault } from './search.js'
-import { listTags } from './tags.js'
+import { listTags, retagOnDisk } from './tags.js'
+import type { TagId } from '../shared/tags.js'
 import { markSelfWrite, startWatching } from './watcher.js'
+import { installNow, openDownload } from './updater.js'
+import { probeProfile } from './ai/probe.js'
 import { ask, cancelRun, resetConversation } from './ai/agent.js'
 import { undoLastTurn } from './ai/journal.js'
 import { providerFor } from './ai/provider.js'
@@ -29,6 +32,7 @@ export function isRecordingActive(): boolean {
  */
 async function loadSpaces(win: BrowserWindow): Promise<void> {
   const entries = await settings.spaceEntries()
+  vault.setDeviceTag(await settings.deviceTag())
   await Promise.all(entries.map((e) => vault.initSpace(resolve(e.path))))
   await vault.configureSpaces(entries)
   await startWatching(vault.reachableSpaces(), win)
@@ -112,8 +116,16 @@ export function registerIpc(win: BrowserWindow): void {
 
   ipcMain.handle(CH.pageWrite, (_e, file: string, page: Page, expectedMtimeMs: number | null) => {
     markSelfWrite(vault.absPath(file))
-    return vault.writePage(file, page, expectedMtimeMs)
+    return vault.writePage(file, page, expectedMtimeMs, markSelfWrite)
   })
+
+  ipcMain.handle(
+    CH.pageWriteDelta,
+    (_e, file: string, delta: PageDelta, expectedMtimeMs: number | null) => {
+      markSelfWrite(vault.absPath(file))
+      return vault.writePageDelta(file, delta, expectedMtimeMs, markSelfWrite)
+    }
+  )
 
   ipcMain.handle(CH.assetImport, (_e, sectionPath: string, bytes: Uint8Array, ext: string) =>
     vault.importAsset(sectionPath, bytes, ext)
@@ -177,6 +189,13 @@ export function registerIpc(win: BrowserWindow): void {
 
   ipcMain.handle(CH.searchQuery, (_e, query: string) => searchVault(query))
   ipcMain.handle(CH.tagsList, () => listTags())
+  ipcMain.handle(CH.tagSet, (_e, file: string, elId: string, index: number, tag: TagId) => {
+    markSelfWrite(vault.absPath(file))
+    return retagOnDisk(file, elId, index, tag)
+  })
+
+  ipcMain.handle(CH.updateInstall, () => installNow())
+  ipcMain.handle(CH.updateOpen, () => openDownload())
 
   ipcMain.on(CH.recordingActive, (_e, active: boolean) => {
     recordingActive = active
@@ -199,6 +218,7 @@ const pendingInvokes = new Map<
 
 /** Reissleine, falls der Renderer eine Anfrage nie beantwortet (Neuladen mitten im Lauf). */
 const INVOKE_TIMEOUT_MS = 30_000
+const CONFIRM_TIMEOUT_MS = 15 * 60_000
 
 function registerAiIpc(win: BrowserWindow): void {
   ipcMain.on(CH.aiInvokeResult, (_e, result: AiInvokeResult) => {
@@ -217,10 +237,11 @@ function registerAiIpc(win: BrowserWindow): void {
         return
       }
       const id = ++invokeSeq
+      // Eine Rückfrage an den Benutzer (Änderung bestätigen) darf dauern — er liest ja erst.
       const timer = setTimeout(() => {
         pendingInvokes.delete(id)
         reject(new Error(`Der Renderer hat „${kind}" nicht beantwortet.`))
-      }, INVOKE_TIMEOUT_MS)
+      }, kind === 'confirmChanges' ? CONFIRM_TIMEOUT_MS : INVOKE_TIMEOUT_MS)
       pendingInvokes.set(id, {
         resolve: resolvePromise as (value: unknown) => void,
         reject,
@@ -261,6 +282,7 @@ function registerAiIpc(win: BrowserWindow): void {
     const cfg = await settings.profileById(profileId)
     return providerFor(cfg).listModels()
   })
+  ipcMain.handle(CH.aiProbe, async (_e, profileId: string) => probeProfile(await settings.profileById(profileId)))
 }
 
 /**

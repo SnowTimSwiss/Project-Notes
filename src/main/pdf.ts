@@ -1,17 +1,24 @@
 import { nativeImage } from 'electron'
 
 /**
- * Baut aus Seitenbildern (PNG als data:-URL) ein PDF — eine Seite pro Bild, im Format des
- * Bildes (A4-Breite, Höhe nach Seitenverhältnis). Die Seiten der App sind freie Flächen ohne
- * festes Papierformat, deshalb wird nichts auf A4 gestückelt. Bewusst von Hand geschrieben:
- * ein PDF aus lauter JPEG-Bildern braucht kein zusätzliches Paket.
+ * Baut aus Blattbildern (PNG, Base64 mit oder ohne data:-Präfix) ein PDF — eine Seite pro Bild,
+ * in A4-Breite, Höhe nach Seitenverhältnis. Das Zerschneiden in Blätter macht schon der Renderer
+ * (rasterizeSheets). Bewusst von Hand geschrieben: ein PDF aus lauter JPEG-Bildern braucht kein
+ * zusätzliches Paket.
  */
 const WIDTH_PT = 595.28
 const MAX_HEIGHT_PT = 14000
 
-export function buildPdf(dataUrls: string[]): Buffer {
-  const pages = dataUrls.map((url) => {
-    const image = nativeImage.createFromDataURL(url)
+/** Der Renderer liefert reines Base64. createFromDataURL() erwartete ein data:-Präfix und gab für
+ *  reines Base64 ein leeres Bild zurück — deshalb schlug der Export bei jeder Seite fehl. */
+function decodePng(image: string): Electron.NativeImage {
+  const comma = image.startsWith('data:') ? image.indexOf(',') : -1
+  return nativeImage.createFromBuffer(Buffer.from(image.slice(comma + 1), 'base64'))
+}
+
+export function buildPdf(images: string[]): Buffer {
+  const pages = images.map((data) => {
+    const image = decodePng(data)
     const { width, height } = image.getSize()
     if (!width || !height) throw new Error('Eine Seite liess sich nicht in ein Bild umwandeln.')
     let w = WIDTH_PT

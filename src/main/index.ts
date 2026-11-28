@@ -9,6 +9,7 @@ import { applySpaces, importExternalFile, isRecordingActive, registerIpc } from 
 import { ensureLocal } from './placeholders.js'
 import * as vault from './vault.js'
 import { stopWatching } from './watcher.js'
+import { startUpdates } from './updater.js'
 
 // Nativer Wayland-Betrieb: nötig, damit Chromium das Tablet-Protokoll (Stiftdruck) sieht.
 app.commandLine.appendSwitch('ozone-platform-hint', 'auto')
@@ -205,6 +206,7 @@ app.whenReady().then(async () => {
 
   win = createWindow()
   registerIpc(win)
+  startUpdates(win)
   await applySpaces(win).catch(() => undefined)
 
   // Beim Start mit einer .projectnotes-Datei: erst importieren, wenn das Fenster zuhört.

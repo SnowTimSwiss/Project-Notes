@@ -17,6 +17,64 @@ const STARTERS = [
   { icon: '✏️', text: 'Lies die Handschrift auf dieser Seite vor.' }
 ]
 
+/**
+ * Kurzbefehle: ein Klick statt jedes Mal einen Satz. Sie beziehen sich auf die Auswahl, wenn es
+ * eine gibt, sonst auf die offene Seite.
+ */
+function quickActions(hasSelection: boolean, hasInk: boolean): { label: string; prompt: string }[] {
+  const target = hasSelection ? 'die Auswahl' : 'diese Seite'
+  return [
+    { label: 'Zusammenfassen', prompt: `Fasse ${target} kurz zusammen.` },
+    {
+      label: 'Lernkarten',
+      prompt: `Erstelle aus ${target} Lernkarten (Frage und Antwort) und schreib sie als Tabelle unten auf die Seite.`
+    },
+    {
+      label: 'To-dos herausziehen',
+      prompt: `Zieh aus ${target} alle Aufgaben heraus und schreib sie unten als Aufgabenliste mit Kästchen auf die Seite.`
+    },
+    { label: 'Übersetzen', prompt: `Übersetze ${target} ins Englische und schreib die Übersetzung daneben.` },
+    ...(hasInk
+      ? [
+          {
+            label: 'Handschrift → Text',
+            prompt: hasSelection
+              ? 'Wandle die ausgewählte Handschrift in getippten Text um und stell ihn daneben.'
+              : 'Wandle die Handschrift auf dieser Seite in getippten Text um und stell ihn daneben.'
+          }
+        ]
+      : []),
+    { label: 'Offene Aufgaben', prompt: 'Welche Aufgaben sind in meinen Notizen noch offen? Gruppiere sie nach Notizbuch.' }
+  ]
+}
+
+function ConfirmCard(): React.ReactElement | null {
+  const pending = useAi((s) => s.pending)
+  const resolve = useAi((s) => s.resolveConfirm)
+  if (!pending) return null
+  return (
+    <div className="ai-confirm" role="alertdialog" aria-label="Änderung bestätigen">
+      <div className="ai-confirm-head">Der Assistent möchte „{pending.title}" ändern:</div>
+      <ul>
+        {pending.items.slice(0, 12).map((item, i) => (
+          <li key={i} data-kind={item[0]}>
+            {item}
+          </li>
+        ))}
+        {pending.items.length > 12 && <li>… und {pending.items.length - 12} weitere</li>}
+      </ul>
+      <div className="ai-confirm-bar">
+        <button className="ghost small" onClick={() => resolve(false)}>
+          Verwerfen
+        </button>
+        <button className="primary small" onClick={() => resolve(true)} autoFocus>
+          Übernehmen
+        </button>
+      </div>
+    </div>
+  )
+}
+
 function ToolRow({ run }: { run: AiToolRun }): React.ReactElement {
   const [open, setOpen] = useState(false)
   const state = run.ok === undefined ? 'busy' : run.ok ? 'ok' : 'fail'
@@ -93,7 +151,13 @@ export function AiPanel({ onCollapse }: { onCollapse: () => void }): React.React
   const setActive = useAi((s) => s.setActive)
   const loadProfiles = useAi((s) => s.loadProfiles)
   const pageTitle = useStore((s) => s.page?.title)
+  const hasSelection = useStore((s) => s.selection.length + s.selectedStrokes.length > 0)
+  const hasInk = useStore((s) => (s.page?.strokes.length ?? 0) > 0)
   const open = useAi((s) => s.open)
+  const quick = useAi((s) => s.quick)
+  const prefill = useAi((s) => s.prefill)
+  const confirmEdits = useAi((s) => s.confirmEdits)
+  const setConfirmEdits = useAi((s) => s.setConfirmEdits)
 
   const [draft, setDraft] = useState('')
   const log = useRef<HTMLDivElement>(null)
@@ -108,6 +172,18 @@ export function AiPanel({ onCollapse }: { onCollapse: () => void }): React.React
   useEffect(() => {
     if (open) input.current?.focus()
   }, [open])
+
+  // Von aussen vorbelegt (Rechtsklick „Assistent fragen …"): Text setzen, Cursor ans Ende.
+  useEffect(() => {
+    if (!prefill) return
+    setDraft(prefill.text)
+    requestAnimationFrame(() => {
+      const el = input.current
+      if (!el) return
+      el.focus()
+      el.setSelectionRange(el.value.length, el.value.length)
+    })
+  }, [prefill])
 
   // Ans Ende scrollen, solange Text nachläuft.
   useEffect(() => {
@@ -164,11 +240,21 @@ export function AiPanel({ onCollapse }: { onCollapse: () => void }): React.React
         {messages.map((m, i) => (
           <Message key={i} message={m} onUndo={() => void undoLast()} />
         ))}
+        <ConfirmCard />
         {busy && <div className="ai-thinking">denkt nach …</div>}
         {error && <div className="ai-error">{error}</div>}
       </div>
 
       <div className="ai-compose">
+        {!busy && pageTitle && (
+          <div className="ai-quick">
+            {quickActions(hasSelection, hasInk).map((a) => (
+              <button key={a.label} className="ai-quick-btn" onClick={() => quick(a.prompt)} title={a.prompt}>
+                {a.label}
+              </button>
+            ))}
+          </div>
+        )}
         <textarea
           ref={input}
           value={draft}
@@ -210,6 +296,13 @@ export function AiPanel({ onCollapse }: { onCollapse: () => void }): React.React
           >
             <PlusIcon size={14} />
           </button>
+          <label
+            className="ai-confirm-toggle"
+            title="Bevor der Assistent etwas überschreibt oder löscht, zeigt er die Änderung und wartet auf dein OK"
+          >
+            <input type="checkbox" checked={confirmEdits} onChange={(e) => setConfirmEdits(e.target.checked)} />
+            vorher fragen
+          </label>
           {busy ? (
             <button className="ghost small" onClick={stop}>
               Stopp

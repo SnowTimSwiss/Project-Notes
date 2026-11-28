@@ -72,9 +72,9 @@ export function contentBounds(page: Page): [number, number, number, number] {
   for (const el of page.elements) {
     const size = elementBox(el)
     // elementBox() schätzt Textblöcke pauschal auf 60px hoch — das reicht fürs Lasso, würde hier
-    // aber einen langen Absatz unten abschneiden. Grob aus der Zeichenzahl hochrechnen.
+    // aber einen langen Absatz unten abschneiden. Deshalb die echte Höhe messen.
     const height =
-      el.kind === 'text' ? Math.max(size.h, estimateTextHeight(el.html, el.w)) : size.h
+      el.kind === 'text' ? Math.max(size.h, textHeight(el.html, el.w)) : size.h
     add(el.x, el.y, el.x + size.w, el.y + height)
   }
   for (const s of page.strokes) add(s.bbox[0], s.bbox[1], s.bbox[2], s.bbox[3])
@@ -87,6 +87,41 @@ function estimateTextHeight(html: string, width: number): number {
   const perLine = Math.max(10, Math.floor(width / 8))
   return Math.ceil(chars / perLine) * 28 + 28
 }
+
+let measureHost: HTMLDivElement | null = null
+
+/**
+ * Echte Höhe eines Textblocks: einmal unsichtbar im Dokument setzen und messen. Die Schätzung
+ * oben lag bei Überschriften, Listen und kurzen Zeilen oft deutlich daneben, und dann fehlte im
+ * PDF unten ein Stück Text. Fällt auf die Schätzung zurück, wenn es kein Dokument gibt.
+ */
+function textHeight(html: string, width: number): number {
+  const estimate = estimateTextHeight(html, width)
+  if (typeof document === 'undefined' || !document.body) return estimate
+  if (!measureHost) {
+    measureHost = document.createElement('div')
+    measureHost.setAttribute('aria-hidden', 'true')
+    measureHost.style.cssText = 'position:absolute;left:-100000px;top:0;visibility:hidden;pointer-events:none'
+    document.body.appendChild(measureHost)
+  }
+  const body = document.createElement('div')
+  body.className = 'text-block-body'
+  body.style.width = `${width}px`
+  body.style.boxSizing = 'border-box'
+  body.innerHTML = sanitizeHtml(html)
+  measureHost.appendChild(body)
+  const measured = body.scrollHeight
+  body.remove()
+  // Etwas Luft: die Schrift im Bild (Systemschrift) läuft nicht exakt so breit wie in der App.
+  return measured > 0 ? Math.ceil(measured * 1.1) + 14 : estimate
+}
+
+/**
+ * Zeichen, die in XML verboten sind (z. B. \v aus eingefügtem Word-Text). Ein einziges davon
+ * macht das ganze SVG ungültig, und die Seite liess sich dann gar nicht rastern.
+ */
+// eslint-disable-next-line no-control-regex
+const XML_INVALID = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g
 
 /* ---------- Bausteine ---------- */
 
@@ -257,24 +292,16 @@ async function pdfHref(
 
 /* ---------- Zusammenbau ---------- */
 
-export async function rasterizePage(
+/** Alle Bausteine der Seite als SVG-Markup in Seitenkoordinaten. `scale` nur für PDF-Auflösung. */
+async function pageParts(
   page: Page,
   sectionPath: string | null,
-  opts: RasterOptions = {}
+  inkOnly: boolean,
+  scale: number
 ): Promise<string> {
-  const region = opts.region ?? contentBounds(page)
-  const x0 = region[0] - PADDING
-  const y0 = region[1] - PADDING
-  const w = Math.max(1, region[2] - region[0] + PADDING * 2)
-  const h = Math.max(1, region[3] - region[1] + PADDING * 2)
-
-  const scale = Math.min(1.5, (opts.maxEdge ?? MAX_EDGE) / Math.max(w, h))
-  const outW = Math.max(1, Math.round(w * scale))
-  const outH = Math.max(1, Math.round(h * scale))
-
   const parts: string[] = []
 
-  if (!opts.inkOnly) {
+  if (!inkOnly) {
     // In z-Reihenfolge, damit Überlappungen stimmen wie auf dem Bildschirm.
     for (const el of [...page.elements].sort((a, b) => a.z - b.z)) {
       switch (el.kind) {
@@ -319,16 +346,111 @@ export async function rasterizePage(
 
   // Tinte immer zuoberst — so, wie sie auch auf dem Bildschirm über allem liegt.
   for (const stroke of page.strokes) parts.push(strokeSvg(stroke))
+  return parts.join('').replace(XML_INVALID, '')
+}
 
-  const svg =
+function svgDocument(
+  body: string,
+  view: [number, number, number, number],
+  outW: number,
+  outH: number
+): string {
+  const [x, y, w, h] = view
+  return (
     `<svg xmlns="http://www.w3.org/2000/svg" width="${outW}" height="${outH}" ` +
-    `viewBox="${x0} ${y0} ${w} ${h}">` +
+    `viewBox="${x} ${y} ${w} ${h}">` +
     `<style>${INLINE_CSS}</style>` +
-    `<rect x="${x0}" y="${y0}" width="${w}" height="${h}" fill="#ffffff"/>` +
-    parts.join('') +
+    `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#ffffff"/>` +
+    body +
     `</svg>`
+  )
+}
 
-  return rasterizeSvg(svg, outW, outH)
+/** Ein Bild der ganzen Seite (bzw. des Ausschnitts), als Base64-PNG ohne data:-Präfix. */
+export async function rasterizePage(
+  page: Page,
+  sectionPath: string | null,
+  opts: RasterOptions = {}
+): Promise<string> {
+  const region = opts.region ?? contentBounds(page)
+  const x0 = region[0] - PADDING
+  const y0 = region[1] - PADDING
+  const w = Math.max(1, region[2] - region[0] + PADDING * 2)
+  const h = Math.max(1, region[3] - region[1] + PADDING * 2)
+
+  const scale = Math.min(1.5, (opts.maxEdge ?? MAX_EDGE) / Math.max(w, h))
+  const outW = Math.max(1, Math.round(w * scale))
+  const outH = Math.max(1, Math.round(h * scale))
+
+  const body = await pageParts(page, sectionPath, !!opts.inkOnly, scale)
+  return rasterizeSvg(svgDocument(body, [x0, y0, w, h], outW, outH), outW, outH)
+}
+
+/**
+ * Die Seite für den Druck: in voller Breite und in Blätter im Seitenverhältnis von A4 geschnitten.
+ * Vorher wurde die ganze Seite in ein einziges Bild mit höchstens 2400 px Kantenlänge gestaucht,
+ * und eine lange Seite war im PDF dann nicht mehr lesbar.
+ * Liefert ein Base64-PNG (ohne data:-Präfix) pro Blatt.
+ */
+export async function rasterizeSheets(
+  page: Page,
+  sectionPath: string | null,
+  opts: { widthPx?: number; aspect?: number } = {}
+): Promise<string[]> {
+  const region = contentBounds(page)
+  // Mindestens so breit wie ein Blatt, damit wenig Inhalt nicht auf A4-Breite aufgeblasen wird.
+  const minWidth = 800
+  const x0 = region[0] - PADDING
+  const y0 = region[1] - PADDING
+  const w = Math.max(minWidth, region[2] - region[0] + PADDING * 2)
+  const h = Math.max(1, region[3] - region[1] + PADDING * 2)
+
+  // 1600 px auf A4-Breite sind gut 190 dpi — scharf genug für Text und Handschrift.
+  const scale = Math.min(2, (opts.widthPx ?? 1600) / w)
+  const sheetH = w * (opts.aspect ?? Math.SQRT2)
+  const body = await pageParts(page, sectionPath, false, scale)
+
+  const sheets: string[] = []
+  for (let top = 0; top < h; top += sheetH) {
+    const sliceH = Math.min(sheetH, h - top)
+    const outW = Math.max(1, Math.round(w * scale))
+    const outH = Math.max(1, Math.round(sliceH * scale))
+    sheets.push(await rasterizeSvg(svgDocument(body, [x0, y0 + top, w, sliceH], outW, outH), outW, outH))
+    // Dem Fenster zwischendurch Luft lassen.
+    await new Promise((r) => setTimeout(r, 0))
+  }
+  return sheets
+}
+
+/**
+ * Eine lange Seite für ein Vision-Modell: statt sie als Ganzes auf 1024 px zu stauchen (dann ist
+ * Handschrift nicht mehr lesbar), in waagrechte Bänder geschnitten, je ein Bild. Höchstens
+ * `maxTiles`; reicht das nicht, werden die Bänder höher. Eine nicht besonders lange Seite bleibt
+ * ein Bild. Liefert Ausschnitt (Seitenkoordinaten) und Base64-PNG je Band.
+ */
+export async function rasterizeTiles(
+  page: Page,
+  sectionPath: string | null,
+  opts: { maxEdge?: number; maxTiles?: number } = {}
+): Promise<{ region: [number, number, number, number]; png: string }[]> {
+  const [x0, y0, x1, y1] = contentBounds(page)
+  const w = Math.max(1, x1 - x0)
+  const h = Math.max(1, y1 - y0)
+  const maxTiles = opts.maxTiles ?? 4
+  // Bänder etwa im Hochformat (1 : 1.3); kurze Seiten bleiben ein Bild.
+  const count = Math.min(maxTiles, Math.max(1, Math.ceil(h / (w * 1.3))))
+  const band = h / count
+  const out: { region: [number, number, number, number]; png: string }[] = []
+  for (let i = 0; i < count; i++) {
+    const region: [number, number, number, number] = [
+      Math.round(x0),
+      Math.round(y0 + i * band),
+      Math.round(x1),
+      Math.round(y0 + (i + 1) * band)
+    ]
+    out.push({ region, png: await rasterizePage(page, sectionPath, { region, maxEdge: opts.maxEdge }) })
+  }
+  return out
 }
 
 /** SVG → PNG über ein <img>. Base64 statt encodeURIComponent: Umlaute und „#" im Markup. */

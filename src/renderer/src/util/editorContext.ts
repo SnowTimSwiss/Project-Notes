@@ -28,6 +28,8 @@ export interface EditorContext {
   /** Ausgewählte Elemente als Kürzel. */
   selection: string[]
   selectedStrokes: number
+  /** Tintenblöcke, zu denen ausgewählte Striche gehören — „wandle das hier in Text um". */
+  selectedInk: string[]
   editing: string | null
 }
 
@@ -74,6 +76,9 @@ export function editorContext(): EditorContext {
     hidden,
     selection: state.selection.map((id) => handles?.handleOf.get(id) ?? id),
     selectedStrokes: state.selectedStrokes.length,
+    selectedInk: [...(handles?.ink ?? [])]
+      .filter(([, block]) => block.strokeIds.some((id) => state.selectedStrokes.includes(id)))
+      .map(([handle]) => handle),
     editing: state.editingId ? (handles?.handleOf.get(state.editingId) ?? null) : null
   }
 }

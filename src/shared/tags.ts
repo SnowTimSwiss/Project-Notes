@@ -61,7 +61,11 @@ export function tagPrefix(id: string): string {
 export interface FoundTag {
   tag: TagId
   text: string
+  /** Position unter den getaggten Zeilen dieses Textblocks — zum gezielten Ändern (setTagAt). */
+  index: number
 }
+
+const TAGGED_LINE = /<(div|p|li|h[1-3])\b[^>]*\sdata-tag="(\w+)"[^>]*>([\s\S]*?)<\/\1>/gi
 
 function plain(html: string): string {
   return html
@@ -80,16 +84,35 @@ function plain(html: string): string {
 /** Alle getaggten Zeilen eines Textblocks, in Lesereihenfolge. Läuft ohne DOM. */
 export function extractTags(html: string): FoundTag[] {
   const out: FoundTag[] = []
-  const re = /<(div|p|li|h[1-3])\b[^>]*\sdata-tag="(\w+)"[^>]*>([\s\S]*?)<\/\1>/gi
-  for (const m of html.matchAll(re)) {
+  let index = 0
+  for (const m of html.matchAll(TAGGED_LINE)) {
     if (!TAG_IDS.has(m[2])) continue
-    out.push({ tag: m[2] as TagId, text: plain(m[3]) })
+    out.push({ tag: m[2] as TagId, text: plain(m[3]), index: index++ })
   }
   return out
 }
 
+/**
+ * Setzt das Tag der `index`-ten getaggten Zeile (Zählung wie extractTags) — etwa eine Aufgabe auf
+ * erledigt. Ohne DOM, damit es auch der Hauptprozess für geschlossene Seiten kann. Liefert null,
+ * wenn es die Zeile nicht gibt.
+ */
+export function setTagAt(html: string, index: number, tag: TagId): string | null {
+  let i = 0
+  let result: string | null = null
+  const next = html.replace(TAGGED_LINE, (whole: string, _name: string, current: string) => {
+    if (!TAG_IDS.has(current)) return whole
+    if (i++ !== index) return whole
+    result = 'ok'
+    return whole.replace(/\sdata-tag="\w+"/, ` data-tag="${tag}"`)
+  })
+  return result ? next : null
+}
+
 export interface TagEntry extends FoundTag {
   file: string
+  /** Textblock, in dem die Zeile steht. */
+  elId: string
   title: string
   space: string
   notebook: string

@@ -1,4 +1,9 @@
-export const SCHEMA_VERSION = 1
+/**
+ * Version des Dateiformats. 2: Striche liegen in Häppchen unter .strokes/ (siehe main/inkstore.ts),
+ * die Seitendatei hat `strokes: []`. Version-1-Seiten werden weiter gelesen und beim nächsten
+ * Speichern umgestellt.
+ */
+export const SCHEMA_VERSION = 2
 
 export const PAGE_SUFFIX = '.page.json'
 
@@ -196,7 +201,26 @@ export interface SaveResult {
   mtimeMs: number
   /** Gesetzt, wenn eine fremde Fassung als Konfliktkopie gesichert wurde. */
   conflictFile?: string
+  /** ID der Seite — neu vergeben, wenn eine alte Seite noch keine hatte. */
+  id?: string
 }
+
+/**
+ * Was sich seit dem letzten Speichern geändert hat: die Seite ohne Striche (klein) und nur die
+ * neuen/geänderten bzw. gelöschten Striche. Spart dem Fenster das Kopieren aller Striche.
+ */
+export interface PageDelta {
+  page: Omit<Page, 'strokes'>
+  upserts: Stroke[]
+  removes: string[]
+}
+
+/** Stand der Aktualisierung (siehe main/updater.ts). */
+export type UpdateStatus =
+  /** Selbst-Update (AppImage/Windows) geladen, wird beim Beenden installiert. */
+  | { kind: 'ready'; version: string; needsPassword?: boolean }
+  /** Neue Version für deb/rpm/Flatpak — die Paketverwaltung bzw. ein Download installiert sie. */
+  | { kind: 'available'; version: string; url: string; how: 'download' | 'flatpak' }
 
 export type VaultChange = { kind: 'tree' } | { kind: 'page'; file: string }
 
@@ -282,6 +306,13 @@ export type AiEvent =
   | { t: 'done' }
   | { t: 'error'; message: string }
 
+/** Ein Schritt aus „Assistent testen" in den Einstellungen. */
+export interface AiProbeStep {
+  name: string
+  ok: boolean
+  detail: string
+}
+
 /** Anfrage des Hauptprozesses an den Renderer (Rastern, Ändern der offenen Seite). */
 export interface AiInvokeRequest {
   id: number
@@ -315,6 +346,8 @@ export interface AskContext {
   /** Ausgewählte Elemente als Kürzel (t1, ink2 …). */
   selection?: string[]
   selectedStrokes?: number
+  /** Tintenblöcke der ausgewählten Striche. */
+  selectedInk?: string[]
   editing?: string | null
   /** Was sich seit der vorigen Frage auf dieser Seite getan hat. */
   changes?: { added: string[]; changed: string[]; removed: string[] }
@@ -334,6 +367,7 @@ export interface PlatformApi {
 
   readPage(file: string): Promise<LoadedPage>
   writePage(file: string, page: Page, expectedMtimeMs: number | null): Promise<SaveResult>
+  writePageDelta(file: string, delta: PageDelta, expectedMtimeMs: number | null): Promise<SaveResult>
 
   /** Legt Bytes inhaltsadressiert unter <Abschnitt>/assets ab und liefert den Dateinamen. */
   importAsset(sectionPath: string, bytes: Uint8Array, ext: string): Promise<string>
@@ -359,6 +393,11 @@ export interface PlatformApi {
   savePdf(name: string, images: string[]): Promise<string | null>
   /** Meldungen des Hauptprozesses (z. B. „Notizbuch importiert"). */
   onNotice(cb: (text: string) => void): () => void
+  onUpdateStatus(cb: (status: UpdateStatus) => void): () => void
+  /** Neu starten und das geladene Update installieren. */
+  installUpdate(): Promise<void>
+  /** Download-Seite der neuen Version im Browser öffnen. */
+  openUpdate(): Promise<void>
   /** Verschiebt in <Vault>/.trash statt zu löschen. */
   trashEntry(path: string): Promise<void>
   setOrder(containerPath: string, order: string[]): Promise<void>
@@ -367,6 +406,8 @@ export interface PlatformApi {
   search(query: string): Promise<SearchHit[]>
   /** Alle getaggten Zeilen im Vault (Aufgaben, Wichtig, Frage …). */
   listTags(): Promise<import('./tags.js').TagEntry[]>
+  /** Setzt das Tag einer Zeile auf einer (geschlossenen) Seite — z. B. Aufgabe abhaken. */
+  setTag(file: string, elId: string, index: number, tag: import('./tags.js').TagId): Promise<boolean>
 
   onVaultChange(cb: (change: VaultChange) => void): () => void
   /**
@@ -400,6 +441,8 @@ export interface PlatformApi {
   aiSetActive(id: string): Promise<void>
   /** Modellnamen, die der Dienst anbietet; ohne id für das aktive Profil. */
   aiListModels(profileId?: string): Promise<string[]>
+  /** Prüft ein Profil: Antwort, Werkzeuge, Bilder. */
+  aiProbe(profileId: string): Promise<AiProbeStep[]>
 }
 
 export function newPage(title: string): Page {
