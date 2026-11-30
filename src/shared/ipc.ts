@@ -27,6 +27,8 @@ export const CH = {
   assetImport: 'asset:import',
   assetOpen: 'asset:open',
   assetRead: 'asset:read',
+  assetSize: 'asset:size',
+  assetReadRange: 'asset:read-range',
   searchQuery: 'search:query',
   tagsList: 'tags:list',
   vaultChanged: 'vault:changed',

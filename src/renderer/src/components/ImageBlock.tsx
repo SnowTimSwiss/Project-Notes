@@ -7,13 +7,11 @@ interface Props {
   el: ImageElement
   sectionPath: string
   selected: boolean
-  zoom: number
 }
 
-export function ImageBlock({ el, sectionPath, selected, zoom }: Props): React.ReactElement {
+export function ImageBlock({ el, sectionPath, selected }: Props): React.ReactElement {
   const commit = useStore((s) => s.commit)
   const patchEl = useStore((s) => s.patchEl)
-  const selection = useStore((s) => s.selection)
   const setSelection = useStore((s) => s.setSelection)
 
   const drag = (e: React.PointerEvent): void => {
@@ -21,8 +19,8 @@ export function ImageBlock({ el, sectionPath, selected, zoom }: Props): React.Re
     e.stopPropagation()
     // Ist das Bild schon Teil einer Mehrfachauswahl, bleibt die Gruppe erhalten (sonst würde
     // jeder Griff die Auswahl sofort auf sich allein zurücksetzen).
-    if (!selection.includes(el.id)) setSelection([el.id])
-    startGroupDrag(e, el.id, zoom)
+    if (!useStore.getState().selection.includes(el.id)) setSelection([el.id])
+    startGroupDrag(e, el.id, useStore.getState().viewport.zoom)
   }
 
   const resize = (e: React.PointerEvent): void => {
@@ -32,6 +30,8 @@ export function ImageBlock({ el, sectionPath, selected, zoom }: Props): React.Re
     const ratio = el.h / el.w
     const originX = e.clientX
     let latest = before
+
+    const zoom = useStore.getState().viewport.zoom
 
     const move = (ev: PointerEvent): void => {
       const w = Math.max(60, before.w + (ev.clientX - originX) / zoom)
@@ -54,7 +54,7 @@ export function ImageBlock({ el, sectionPath, selected, zoom }: Props): React.Re
       data-el-id={el.id}
       onPointerDown={drag}
     >
-      <img src={assetUrl(sectionPath, el.asset)} alt="" draggable={false} />
+      <img src={assetUrl(sectionPath, el.asset)} alt="" draggable={false} loading="lazy" decoding="async" />
       <div className="image-block-resize" onPointerDown={resize} title="Größe ändern" />
     </div>
   )

@@ -140,6 +140,11 @@ export function registerIpc(win: BrowserWindow): void {
     vault.readAsset(sectionPath, asset)
   )
 
+  ipcMain.handle(CH.assetSize, (_e, sectionPath: string, asset: string) => vault.assetSize(sectionPath, asset))
+  ipcMain.handle(CH.assetReadRange, (_e, sectionPath: string, asset: string, start: number, end: number) =>
+    vault.readAssetRange(sectionPath, asset, start, end)
+  )
+
   ipcMain.handle(CH.entryRename, (_e, path: string, name: string) => vault.renameEntry(path, name))
   ipcMain.handle(CH.pageMove, (_e, file: string, targetSectionPath: string) =>
     vault.movePage(file, targetSectionPath)

@@ -669,6 +669,34 @@ export async function readAsset(sectionPath: string, asset: string): Promise<Buf
   return fs.readFile(file)
 }
 
+/** Grösse einer Anlage in Bytes — pdf.js braucht sie, bevor es Stücke anfordert. */
+export async function assetSize(sectionPath: string, asset: string): Promise<number> {
+  const file = assetFile(sectionPath, asset)
+  await ensureLocal(file)
+  return (await fs.stat(file)).size
+}
+
+/**
+ * Liest nur den Bereich [start, end) einer Anlage. Damit muss eine 150-MB-PDF nicht am Stück durch
+ * die IPC — das Kopieren hat die Oberfläche beim Öffnen spürbar einfrieren lassen.
+ */
+export async function readAssetRange(
+  sectionPath: string,
+  asset: string,
+  start: number,
+  end: number
+): Promise<Buffer> {
+  const handle = await fs.open(assetFile(sectionPath, asset), 'r')
+  try {
+    const length = Math.max(0, end - start)
+    const buffer = Buffer.alloc(length)
+    const { bytesRead } = await handle.read(buffer, 0, length, start)
+    return buffer.subarray(0, bytesRead)
+  } finally {
+    await handle.close()
+  }
+}
+
 /** Setzt oder löscht die Farbe eines Notizbuchs/Abschnitts — dieselbe Metadatei wie setOrder. */
 export async function setColor(relPath: string, color: string | null): Promise<void> {
   const dir = abs(relPath)

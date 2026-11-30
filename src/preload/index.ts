@@ -31,6 +31,9 @@ const api: PlatformApi = {
     ipcRenderer.invoke(CH.assetImport, sectionPath, bytes, ext),
   openAsset: (sectionPath, asset) => ipcRenderer.invoke(CH.assetOpen, sectionPath, asset),
   readAsset: (sectionPath, asset) => ipcRenderer.invoke(CH.assetRead, sectionPath, asset),
+  assetSize: (sectionPath, asset) => ipcRenderer.invoke(CH.assetSize, sectionPath, asset),
+  readAssetRange: (sectionPath, asset, start, end) =>
+    ipcRenderer.invoke(CH.assetReadRange, sectionPath, asset, start, end),
   notifyRecording: (active) => ipcRenderer.send(CH.recordingActive, active),
 
   renameEntry: (path, newName) => ipcRenderer.invoke(CH.entryRename, path, newName),
