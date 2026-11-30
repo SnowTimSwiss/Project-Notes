@@ -155,6 +155,27 @@ export function PageCanvas(): React.ReactElement {
     return () => ro.disconnect()
   }, [])
 
+  // overflow:hidden verhindert nur Bildlaufleisten, nicht das Scrollen selbst: läuft der
+  // Cursor beim Tippen über den Rand, scrollt der Browser die Stage, um ihn sichtbar zu halten.
+  // Dann rutschen Raster und Bildlaufleisten mit weg, obwohl der Viewport gleich bleibt. Den
+  // Versatz deshalb sofort in ein Verschieben des Viewports umrechnen und zurücksetzen — so
+  // folgt die Ansicht dem Cursor, und alles bleibt an seinem Platz.
+  useLayoutEffect(() => {
+    const el = stage.current
+    if (!el) return
+    const onScroll = (): void => {
+      const dx = el.scrollLeft
+      const dy = el.scrollTop
+      if (!dx && !dy) return
+      el.scrollLeft = 0
+      el.scrollTop = 0
+      const { viewport: vp, setViewport: set } = useStore.getState()
+      set({ ...vp, tx: vp.tx - dx, ty: vp.ty - dy })
+    }
+    el.addEventListener('scroll', onScroll)
+    return () => el.removeEventListener('scroll', onScroll)
+  }, [])
+
   const bounds = useMemo(() => {
     let w = 1400
     let h = 2000
