@@ -78,7 +78,9 @@ function createWindow(): BrowserWindow {
   }
   installDisplayRecovery(window)
   window.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url)
+    // Nur Web- und Mailadressen: eine file:- oder andere Schema-URL aus einer synchronisierten
+    // Seite soll nicht das System etwas starten lassen.
+    if (/^(https?:|mailto:)/i.test(url)) void shell.openExternal(url)
     return { action: 'deny' }
   })
 

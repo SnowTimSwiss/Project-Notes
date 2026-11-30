@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from '../store.js'
 import { insertHtmlAtCaret, restoreTextFocus } from '../util/richtext.js'
 import { linkTargets, matchTargets, noteHref, type NoteTarget } from '../util/notelink.js'
-import { NotebookIcon, PageIcon, SectionIcon } from './icons.js'
+import { normalizeUrl } from '../util/weblink.js'
+import { LinkIcon, NotebookIcon, PageIcon, SectionIcon } from './icons.js'
 
 const MAX_HITS = 9
 
@@ -33,6 +34,9 @@ export function LinkPicker(): React.ReactElement | null {
 
   const targets = useMemo(() => linkTargets(tree), [tree])
   const hits = useMemo(() => matchTargets(targets, query).slice(0, MAX_HITS), [targets, query])
+  const url = normalizeUrl(query)
+  // Eine Webadresse steht als erster Treffer ganz oben; die Seitentreffer folgen danach.
+  const rows: (NoteTarget | 'url')[] = url ? ['url', ...hits] : hits
 
   useEffect(() => {
     setQuery('')
@@ -45,6 +49,14 @@ export function LinkPicker(): React.ReactElement | null {
   }, [query])
 
   if (!picker) return null
+
+  const insertUrl = (href: string): void => {
+    const html = `<a href="${escapeHtml(href)}">${escapeHtml(query.trim())}</a>`
+    if (!insertHtmlAtCaret(html, picker.fromAt)) {
+      setNotice('Für eine Verknüpfung zuerst in einen Textblock klicken.')
+    }
+    setPicker(null)
+  }
 
   const insert = (target: NoteTarget): void => {
     const html = `<a href="${noteHref(target.kind, target.path)}" title="${escapeHtml(target.trail)}">@${escapeHtml(
@@ -69,7 +81,7 @@ export function LinkPicker(): React.ReactElement | null {
     }
     if (e.key === 'ArrowDown') {
       e.preventDefault()
-      setIndex((i) => Math.min(i + 1, hits.length - 1))
+      setIndex((i) => Math.min(i + 1, rows.length - 1))
       return
     }
     if (e.key === 'ArrowUp') {
@@ -77,9 +89,11 @@ export function LinkPicker(): React.ReactElement | null {
       setIndex((i) => Math.max(i - 1, 0))
       return
     }
-    if (e.key === 'Enter' && hits[index]) {
+    if (e.key === 'Enter' && rows[index]) {
       e.preventDefault()
-      insert(hits[index])
+      const row = rows[index]
+      if (row === 'url' && url) insertUrl(url)
+      else if (row !== 'url') insert(row)
     }
   }
 
@@ -95,14 +109,30 @@ export function LinkPicker(): React.ReactElement | null {
         <input
           ref={input}
           className="linkpicker-input"
-          placeholder="Verknüpfen mit … z. B. studium/analysis/vorlesung 12"
+          placeholder="Seite suchen oder Webadresse einfügen … z. B. studium/analysis oder https://…"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={onKey}
         />
         <div className="linkpicker-list">
-          {hits.length === 0 && <div className="linkpicker-empty">Nichts gefunden.</div>}
-          {hits.map((target, i) => (
+          {rows.length === 0 && <div className="linkpicker-empty">Nichts gefunden.</div>}
+          {rows.map((target, i) =>
+            target === 'url' ? (
+              <button
+                key="url"
+                className={`linkpicker-hit${i === index ? ' is-active' : ''}`}
+                onMouseEnter={() => setIndex(i)}
+                onClick={() => url && insertUrl(url)}
+              >
+                <span className="linkpicker-icon">
+                  <LinkIcon size={15} />
+                </span>
+                <span className="linkpicker-text">
+                  <span className="linkpicker-name">Webadresse einfügen</span>
+                  <span className="linkpicker-trail">{url}</span>
+                </span>
+              </button>
+            ) : (
             <button
               key={`${target.kind}:${target.path}`}
               className={`linkpicker-hit${i === index ? ' is-active' : ''}`}
@@ -115,7 +145,8 @@ export function LinkPicker(): React.ReactElement | null {
                 <span className="linkpicker-trail">{target.trail}</span>
               </span>
             </button>
-          ))}
+            )
+          )}
         </div>
         <div className="linkpicker-hint">↑↓ wählen · Enter einfügen · Esc schliessen</div>
       </div>

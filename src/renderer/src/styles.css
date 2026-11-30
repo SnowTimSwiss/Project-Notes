@@ -1587,6 +1587,19 @@ button:disabled {
   background: var(--color-accent-tint);
 }
 
+/* Webadressen: klassisch unterstrichen, damit sie sich von Verknüpfungen auf Seiten abheben. */
+.text-block-body a[href^='http'],
+.text-block-body a[href^='mailto:'] {
+  color: var(--color-accent-700);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+:root[data-theme='dark'] .text-block-body a[href^='http'],
+:root[data-theme='dark'] .text-block-body a[href^='mailto:'] {
+  color: #a3220c;
+}
+
 
 /* ---------- Tags (Aufgabe, Wichtig, Frage …) ----------
    Das Symbol steht im linken Innenabstand der Zeile; die Aufgabe ist ein anklickbares Kästchen

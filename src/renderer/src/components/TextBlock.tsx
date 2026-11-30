@@ -5,6 +5,7 @@ import { sanitizeHtml } from '../util/sanitize.js'
 import { saveSelectionNow } from '../util/richtext.js'
 import { startGroupDrag } from '../util/groupDrag.js'
 import { followNoteLink } from '../util/notelink.js'
+import { isWebHref, normalizeUrl } from '../util/weblink.js'
 import { endTagRun, reopenAfterParagraph, toggleTodo } from '../util/tags.js'
 
 interface Props {
@@ -99,7 +100,12 @@ export function TextBlock({ el, selected, editing, zoom }: Props): React.ReactEl
     e.preventDefault()
     const html = e.clipboardData.getData('text/html')
     const text = e.clipboardData.getData('text/plain')
-    if (html) document.execCommand('insertHTML', false, sanitizeHtml(html))
+    const url = normalizeUrl(text)
+    if (url && !html.includes('<a ')) {
+      // Eine eingefügte Adresse wird gleich zum Link.
+      const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;')
+      document.execCommand('insertHTML', false, `<a href="${esc(url)}">${esc(text.trim())}</a>&nbsp;`)
+    } else if (html) document.execCommand('insertHTML', false, sanitizeHtml(html))
     else document.execCommand('insertText', false, text)
   }
 
@@ -108,6 +114,13 @@ export function TextBlock({ el, selected, editing, zoom }: Props): React.ReactEl
   const onClick = (e: React.MouseEvent): void => {
     const anchor = (e.target as HTMLElement).closest('a')
     const href = anchor?.getAttribute('href')
+    if (isWebHref(href)) {
+      // Ohne diesen Griff passiert in einem editierbaren Feld gar nichts. window.open landet im
+      // Hauptprozess (setWindowOpenHandler) und öffnet den Standardbrowser.
+      e.preventDefault()
+      window.open(href, '_blank')
+      return
+    }
     if (!href?.startsWith('note://')) return
     e.preventDefault()
     void followNoteLink(href)
