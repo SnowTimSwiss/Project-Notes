@@ -6,6 +6,7 @@ import { saveSelectionNow } from '../util/richtext.js'
 import { startGroupDrag } from '../util/groupDrag.js'
 import { followNoteLink } from '../util/notelink.js'
 import { isWebHref, normalizeUrl } from '../util/weblink.js'
+import { autoFormatList, indentSelection } from '../util/lists.js'
 import { endTagRun, reopenAfterParagraph, toggleTodo } from '../util/tags.js'
 
 interface Props {
@@ -55,6 +56,9 @@ export function TextBlock({ el, selected, editing, zoom }: Props): React.ReactEl
     if ((e.nativeEvent as InputEvent).inputType === 'insertParagraph' && body.current) {
       reopenAfterParagraph(body.current)
     }
+    // „- “ / „1. “ am Zeilenanfang werden zur Liste.
+    const inputType = (e.nativeEvent as InputEvent).inputType
+    if (inputType === 'insertText' && (e.nativeEvent as InputEvent).data === ' ') autoFormatList()
     // „@“ ist der Einstieg in eine Verknüpfung — wie eine Erwähnung in einem Chat.
     if ((e.nativeEvent as InputEvent).data === '@') {
       // Die Schreibmarke jetzt merken, nicht später: selectionchange feuert in Chromium erst am
@@ -93,7 +97,7 @@ export function TextBlock({ el, selected, editing, zoom }: Props): React.ReactEl
     if (e.key !== 'Tab') return
     e.preventDefault()
     e.stopPropagation()
-    document.execCommand(e.shiftKey ? 'outdent' : 'indent')
+    indentSelection(e.shiftKey ? -1 : 1)
   }
 
   const onPaste = (e: React.ClipboardEvent): void => {

@@ -4,6 +4,7 @@ import { useAi } from '../aiStore.js'
 import { containsPdf, filesToElements } from '../util/insert.js'
 import { newTable } from './TableBlock.js'
 import { ShapePreview } from './ShapeBlock.js'
+import { indentSelection } from '../util/lists.js'
 import {
   FONT_SIZES,
   applyFontSize,
@@ -645,7 +646,7 @@ export function Ribbon(): React.ReactElement {
               <button
                 className="rb-btn"
                 onPointerDown={keepFocus}
-                onClick={() => exec('outdent')}
+                onClick={() => indentSelection(-1)}
                 title="Einzug verkleinern"
               >
                 ⇤
@@ -653,7 +654,7 @@ export function Ribbon(): React.ReactElement {
               <button
                 className="rb-btn"
                 onPointerDown={keepFocus}
-                onClick={() => exec('indent')}
+                onClick={() => indentSelection(1)}
                 title="Einzug vergrössern"
               >
                 ⇥
