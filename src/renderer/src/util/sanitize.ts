@@ -25,7 +25,8 @@ const ALLOWED_ATTRS: Record<string, Set<string>> = {
   H2: STYLE_TAG,
   H3: STYLE_TAG,
   UL: STYLE_ONLY,
-  OL: STYLE_ONLY,
+  // start: Nummerierung ab einer anderen Zahl als 1 („5. “ am Zeilenanfang).
+  OL: new Set(['style', 'start']),
   LI: STYLE_TAG,
   BLOCKQUOTE: STYLE_ONLY
 }
@@ -85,6 +86,10 @@ export function sanitizeHtml(html: string): string {
           const safe = safeStyle(attr.value)
           if (safe) el.setAttribute('style', safe)
           else el.removeAttribute('style')
+        }
+        if (attr.name === 'start' && !/^\d{1,4}$/.test(attr.value)) {
+          el.removeAttribute('start')
+          continue
         }
         // note:// sind interne Verknüpfungen auf Seite/Abschnitt/Notizbuch im selben Vault.
         if (attr.name === 'href' && !/^(https?:|mailto:|note:)/i.test(attr.value)) {

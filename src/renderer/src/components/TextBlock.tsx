@@ -6,7 +6,7 @@ import { saveSelectionNow } from '../util/richtext.js'
 import { startGroupDrag } from '../util/groupDrag.js'
 import { followNoteLink } from '../util/notelink.js'
 import { isWebHref, normalizeUrl } from '../util/weblink.js'
-import { autoFormatList, indentSelection } from '../util/lists.js'
+import { autoFormatList, exitEmptyListItem, indentSelection } from '../util/lists.js'
 import { endTagRun, reopenAfterParagraph, toggleTodo } from '../util/tags.js'
 
 interface Props {
@@ -93,6 +93,7 @@ export function TextBlock({ el, selected, editing }: Props): React.ReactElement 
   // eigenen Griff springt der Fokus aus dem Block heraus.
   const onKeyDown = (e: React.KeyboardEvent): void => {
     if (e.key === 'Enter' && !e.shiftKey && body.current && endTagRun(body.current, e)) return
+    if (e.key === 'Enter' && !e.shiftKey && body.current && exitEmptyListItem(body.current, e)) return
     if (e.key !== 'Tab') return
     e.preventDefault()
     e.stopPropagation()

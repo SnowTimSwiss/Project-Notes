@@ -1987,6 +1987,23 @@ button:disabled {
   pointer-events: auto;
 }
 
+/* Linie/Pfeil: statt eines Rahmens zwei runde Griffe an den Enden. */
+.shape-block.is-open.is-selected {
+  outline: none;
+}
+
+.shape-end {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  margin: -6px 0 0 -6px;
+  border-radius: 50%;
+  background: var(--color-paper);
+  border: 1.5px solid var(--color-accent);
+  cursor: crosshair;
+  pointer-events: auto;
+}
+
 /* Freihandpfad während des Lasso-Ziehens — ebenfalls in Seitenkoordinaten. */
 .lasso-path {
   position: absolute;

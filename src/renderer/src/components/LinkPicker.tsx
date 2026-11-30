@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from '../store.js'
-import { insertHtmlAtCaret, restoreTextFocus } from '../util/richtext.js'
+import { insertHtmlAtCaret, restoreTextFocus, savedSelectionText } from '../util/richtext.js'
 import { linkTargets, matchTargets, noteHref, type NoteTarget } from '../util/notelink.js'
 import { normalizeUrl } from '../util/weblink.js'
 import { LinkIcon, NotebookIcon, PageIcon, SectionIcon } from './icons.js'
@@ -30,6 +30,8 @@ export function LinkPicker(): React.ReactElement | null {
 
   const [query, setQuery] = useState('')
   const [index, setIndex] = useState(0)
+  // Über Strg+K mit markiertem Text geöffnet: die Markierung wird zum Linktext (wie in Word).
+  const [label, setLabel] = useState('')
   const input = useRef<HTMLInputElement>(null)
 
   const targets = useMemo(() => linkTargets(tree), [tree])
@@ -41,6 +43,8 @@ export function LinkPicker(): React.ReactElement | null {
   useEffect(() => {
     setQuery('')
     setIndex(0)
+    // Über „@“ geöffnet gibt es keine Markierung — dort ist die Auswahl nur die Schreibmarke.
+    setLabel(picker && !picker.fromAt ? savedSelectionText() : '')
     if (picker) input.current?.focus()
   }, [picker])
 
@@ -51,7 +55,7 @@ export function LinkPicker(): React.ReactElement | null {
   if (!picker) return null
 
   const insertUrl = (href: string): void => {
-    const html = `<a href="${escapeHtml(href)}">${escapeHtml(query.trim())}</a>`
+    const html = `<a href="${escapeHtml(href)}">${escapeHtml(label || query.trim())}</a>`
     if (!insertHtmlAtCaret(html, picker.fromAt)) {
       setNotice('Für eine Verknüpfung zuerst in einen Textblock klicken.')
     }
@@ -59,8 +63,9 @@ export function LinkPicker(): React.ReactElement | null {
   }
 
   const insert = (target: NoteTarget): void => {
-    const html = `<a href="${noteHref(target.kind, target.path)}" title="${escapeHtml(target.trail)}">@${escapeHtml(
-      target.name
+    const text = label || `@${target.name}`
+    const html = `<a href="${noteHref(target.kind, target.path)}" title="${escapeHtml(target.trail)}">${escapeHtml(
+      text
     )}</a>`
     // Das auslösende „@“ steht noch im Text und wird beim Einfügen verschluckt.
     if (!insertHtmlAtCaret(html, picker.fromAt)) {
@@ -109,7 +114,11 @@ export function LinkPicker(): React.ReactElement | null {
         <input
           ref={input}
           className="linkpicker-input"
-          placeholder="Seite suchen oder Webadresse einfügen … z. B. studium/analysis oder https://…"
+          placeholder={
+            label
+              ? `„${label.length > 40 ? `${label.slice(0, 40)}…` : label}“ verknüpfen mit … Seite oder https://…`
+              : 'Seite suchen oder Webadresse einfügen … z. B. studium/analysis oder https://…'
+          }
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={onKey}
