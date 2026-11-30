@@ -1,10 +1,9 @@
 # Contributing to Project Notes
 
-Thanks for your interest! Project Notes is a personal project: I build it mainly for my own
-use and share it in case it helps others. So reviews may take a while, and ideas that don't fit
-how I use the app may be declined — that's not a judgement on the idea. Opening an issue first
-is the best way to avoid wasted work. And of course, under the GPL you're always free to fork it
-and make it your own.
+Thanks for your interest! Project Notes is a personal project: I build it in my spare time,
+mainly for my own use, and share it in case it helps others. I'm happy about every idea and
+contribution — it just might take a while until I get to it. For bigger changes, opening an
+issue first helps us find a good approach together before you put in a lot of work.
 
 ## Ways to help
 

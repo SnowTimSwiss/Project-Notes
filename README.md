@@ -11,9 +11,8 @@ inserted PDF pages and attached Office files, and it can create and edit pages. 
 entirely locally via [Ollama](https://ollama.com).
 
 > **Status:** This is a personal project. I build Project Notes for myself and use it every day,
-> and I keep it open source in case it's useful to someone else too. There is no roadmap, no
-> support promise and no guarantee that a feature you'd like will happen — but issues, ideas and
-> pull requests are welcome. The file format and features may still change, so keep backups of
+> and I keep it open source in case it's useful to someone else too. I work on it in my spare
+> time, so things may take a while — but issues, ideas and pull requests are very welcome. The file format and features may still change, so keep backups of
 > notes you care about.
 >
 > **Language:** The user interface is currently German only. Translations are welcome — see

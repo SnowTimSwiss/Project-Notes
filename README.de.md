@@ -11,9 +11,9 @@ eingefügte PDF-Seiten und angehängte Office-Dateien, und er kann Seiten anlege
 Wahlweise vollständig lokal über [Ollama](https://ollama.com).
 
 > **Stand:** Ein persönliches Projekt. Ich baue Project Notes für mich selbst und nutze es jeden
-> Tag. Offen ist es, falls es auch für jemand anderen praktisch ist. Es gibt keinen Fahrplan,
-> kein Support-Versprechen und keine Garantie, dass ein Wunsch umgesetzt wird — Issues, Ideen und
-> Pull Requests sind trotzdem willkommen. Dateiformat und Funktionen können sich noch ändern,
+> Tag. Offen ist es, falls es auch für jemand anderen praktisch ist. Ich arbeite in meiner Freizeit
+> daran, darum kann manches etwas dauern — Issues, Ideen und Pull Requests sind aber sehr
+> willkommen. Dateiformat und Funktionen können sich noch ändern,
 > also wichtige Notizen sichern.
 
 ## Was drin ist
