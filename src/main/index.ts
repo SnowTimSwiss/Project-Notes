@@ -10,6 +10,7 @@ import { ensureLocal } from './placeholders.js'
 import * as vault from './vault.js'
 import { stopWatching } from './watcher.js'
 import { startUpdates } from './updater.js'
+import { warmSearchCache } from './search.js'
 
 // Nativer Wayland-Betrieb: nötig, damit Chromium das Tablet-Protokoll (Stiftdruck) sieht.
 app.commandLine.appendSwitch('ozone-platform-hint', 'auto')
@@ -210,6 +211,8 @@ app.whenReady().then(async () => {
   registerIpc(win)
   startUpdates(win)
   await applySpaces(win).catch(() => undefined)
+  // Erst wenn das Fenster steht: Suchtext aller Seiten vorladen.
+  setTimeout(() => void warmSearchCache(), 4000)
 
   // Beim Start mit einer .projectnotes-Datei: erst importieren, wenn das Fenster zuhört.
   const startup = archivesIn(process.argv.slice(1))
