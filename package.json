@@ -3,6 +3,15 @@
   "version": "26.8.0",
   "description": "OneNote-artige Notizapp mit freiem Canvas, Stift und PDF-Ausdrucken",
   "author": "Tim <182372604+SnowTimSwiss@users.noreply.github.com>",
+  "license": "GPL-3.0-or-later",
+  "homepage": "https://github.com/SnowTimSwiss/Project-Notes",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/SnowTimSwiss/Project-Notes.git"
+  },
+  "bugs": {
+    "url": "https://github.com/SnowTimSwiss/Project-Notes/issues"
+  },
   "main": "./out/main/index.js",
   "private": true,
   "type": "module",

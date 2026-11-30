@@ -4,7 +4,10 @@
   <name>Project Notes</name>
   <summary>OneNote-artige Notizapp mit freiem Canvas, Stift und PDF-Ausdrucken</summary>
   <metadata_license>CC0-1.0</metadata_license>
-  <project_license>MIT</project_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <url type="homepage">https://github.com/SnowTimSwiss/Project-Notes</url>
+  <url type="bugtracker">https://github.com/SnowTimSwiss/Project-Notes/issues</url>
+  <url type="vcs-browser">https://github.com/SnowTimSwiss/Project-Notes</url>
   <description>
     <p>
       Project Notes ist eine Notizapp mit freiem Canvas, Stift-Unterstützung und
