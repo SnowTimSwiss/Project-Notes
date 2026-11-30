@@ -11,13 +11,35 @@ import * as pdfjs from 'pdfjs-dist'
  */
 const docCache = new Map<string, Promise<pdfjs.PDFDocumentProxy>>()
 
+/** Ab dieser Grösse wird stückweise gelesen; kleinere PDFs sind am Stück schneller da. */
+const RANGE_THRESHOLD = 8 * 1024 * 1024
+const CHUNK = 512 * 1024
+
+/**
+ * Grosse PDFs lesen wir über einen eigenen Bereichs-Transport: pdf.js fordert nur die Stücke an,
+ * die es für die gerade sichtbaren Seiten braucht, und die kommen einzeln per IPC. Vorher ging die
+ * ganze Datei auf einmal durch die IPC — bei 150 MB fror die Oberfläche dabei eine halbe Sekunde ein.
+ */
+async function openRanged(sectionPath: string, asset: string, size: number): Promise<pdfjs.PDFDocumentProxy> {
+  const head = await window.notes.readAssetRange(sectionPath, asset, 0, Math.min(size, CHUNK))
+  const transport = new pdfjs.PDFDataRangeTransport(size, head)
+  transport.requestDataRange = (begin: number, end: number): void => {
+    void window.notes
+      .readAssetRange(sectionPath, asset, begin, end)
+      .then((bytes) => transport.onDataRange(begin, bytes))
+  }
+  return pdfjs.getDocument({ range: transport, rangeChunkSize: CHUNK, disableAutoFetch: true }).promise
+}
+
 export function loadPdfDoc(sectionPath: string, asset: string): Promise<pdfjs.PDFDocumentProxy> {
   const key = `${sectionPath}/${asset}`
   let doc = docCache.get(key)
   if (!doc) {
-    doc = window.notes
-      .readAsset(sectionPath, asset)
-      .then((bytes) => pdfjs.getDocument({ data: bytes }).promise)
+    doc = window.notes.assetSize(sectionPath, asset).then((size) =>
+      size > RANGE_THRESHOLD
+        ? openRanged(sectionPath, asset, size)
+        : window.notes.readAsset(sectionPath, asset).then((bytes) => pdfjs.getDocument({ data: bytes }).promise)
+    )
     doc.catch(() => docCache.delete(key))
     docCache.set(key, doc)
   }

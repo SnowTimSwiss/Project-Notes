@@ -8,7 +8,6 @@ interface Props {
   el: FileElement
   sectionPath: string
   selected: boolean
-  zoom: number
 }
 
 function extensionOf(name: string): string {
@@ -43,16 +42,15 @@ function formatSize(bytes: number): string {
  * Seite, wird wie jedes andere Element verschoben und öffnet sich per Doppelklick im Programm
  * des Systems — die Bytes selbst liegen im Vault und wandern mit der Nextcloud-Synchronisierung.
  */
-export function FileBlock({ el, sectionPath, selected, zoom }: Props): React.ReactElement {
-  const selection = useStore((s) => s.selection)
+export function FileBlock({ el, sectionPath, selected }: Props): React.ReactElement {
   const setSelection = useStore((s) => s.setSelection)
   const setNotice = useStore((s) => s.setNotice)
 
   const drag = (e: React.PointerEvent): void => {
     if (e.pointerType === 'pen' || e.button !== 0) return
     e.stopPropagation()
-    if (!selection.includes(el.id)) setSelection([el.id])
-    startGroupDrag(e, el.id, zoom)
+    if (!useStore.getState().selection.includes(el.id)) setSelection([el.id])
+    startGroupDrag(e, el.id, useStore.getState().viewport.zoom)
   }
 
   const open = async (): Promise<void> => {

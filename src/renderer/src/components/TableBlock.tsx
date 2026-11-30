@@ -8,7 +8,6 @@ import { startGroupDrag } from '../util/groupDrag.js'
 interface Props {
   el: TableElement
   selected: boolean
-  zoom: number
 }
 
 const MIN_COL = 60
@@ -76,10 +75,9 @@ function TableCell({ row, col, html, onInput, onCommit }: CellProps): React.Reac
   )
 }
 
-export function TableBlock({ el, selected, zoom }: Props): React.ReactElement {
+export function TableBlock({ el, selected }: Props): React.ReactElement {
   const commit = useStore((s) => s.commit)
   const patchEl = useStore((s) => s.patchEl)
-  const selection = useStore((s) => s.selection)
   const setSelection = useStore((s) => s.setSelection)
 
   const currentTable = (): TableElement | null => {
@@ -91,8 +89,8 @@ export function TableBlock({ el, selected, zoom }: Props): React.ReactElement {
   const startDrag = (e: React.PointerEvent): void => {
     if (e.pointerType === 'pen') return
     e.stopPropagation()
-    if (!selection.includes(el.id)) setSelection([el.id])
-    startGroupDrag(e, el.id, zoom)
+    if (!useStore.getState().selection.includes(el.id)) setSelection([el.id])
+    startGroupDrag(e, el.id, useStore.getState().viewport.zoom)
   }
 
   const startColResize = (e: React.PointerEvent, col: number): void => {
@@ -102,6 +100,8 @@ export function TableBlock({ el, selected, zoom }: Props): React.ReactElement {
     const startW = el.colWidths[col]
     const originX = e.clientX
     let latest = before
+
+    const zoom = useStore.getState().viewport.zoom
 
     const move = (ev: PointerEvent): void => {
       const w = Math.max(MIN_COL, startW + (ev.clientX - originX) / zoom)
@@ -190,7 +190,7 @@ export function TableBlock({ el, selected, zoom }: Props): React.ReactElement {
       style={{ left: el.x, top: el.y, width: totalWidth, zIndex: el.z }}
       data-el-id={el.id}
       onPointerDown={() => {
-        if (!selection.includes(el.id)) setSelection([el.id])
+        if (!useStore.getState().selection.includes(el.id)) setSelection([el.id])
       }}
     >
       <div className="table-block-handle" onPointerDown={startDrag} title="Verschieben" />

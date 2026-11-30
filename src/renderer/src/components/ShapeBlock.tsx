@@ -5,7 +5,6 @@ import { startGroupDrag } from '../util/groupDrag.js'
 interface Props {
   el: ShapeElement
   selected: boolean
-  zoom: number
 }
 
 /** Mindestgröße beim Aufziehen und Skalieren — darunter wäre eine Form nicht mehr greifbar. */
@@ -129,17 +128,16 @@ export function ShapePreview({
   )
 }
 
-export function ShapeBlock({ el, selected, zoom }: Props): React.ReactElement {
+export function ShapeBlock({ el, selected }: Props): React.ReactElement {
   const commit = useStore((s) => s.commit)
   const patchEl = useStore((s) => s.patchEl)
-  const selection = useStore((s) => s.selection)
   const setSelection = useStore((s) => s.setSelection)
 
   const drag = (e: React.PointerEvent): void => {
     if (e.pointerType === 'pen' || e.button !== 0) return
     e.stopPropagation()
-    if (!selection.includes(el.id)) setSelection([el.id])
-    startGroupDrag(e, el.id, zoom)
+    if (!useStore.getState().selection.includes(el.id)) setSelection([el.id])
+    startGroupDrag(e, el.id, useStore.getState().viewport.zoom)
   }
 
   const resize = (e: React.PointerEvent): void => {
@@ -148,6 +146,8 @@ export function ShapeBlock({ el, selected, zoom }: Props): React.ReactElement {
     const before = { w: el.w, h: el.h }
     const origin = { x: e.clientX, y: e.clientY }
     let latest = before
+
+    const zoom = useStore.getState().viewport.zoom
 
     const move = (ev: PointerEvent): void => {
       latest = {

@@ -13,10 +13,9 @@ interface Props {
   el: TextElement
   selected: boolean
   editing: boolean
-  zoom: number
 }
 
-export function TextBlock({ el, selected, editing, zoom }: Props): React.ReactElement {
+export function TextBlock({ el, selected, editing }: Props): React.ReactElement {
   const body = useRef<HTMLDivElement>(null)
   const snapshot = useRef<string>(el.html)
   const syncTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -152,7 +151,7 @@ export function TextBlock({ el, selected, editing, zoom }: Props): React.ReactEl
   const startDrag = (e: React.PointerEvent): void => {
     if (e.pointerType === 'pen') return
     e.stopPropagation()
-    startGroupDrag(e, el.id, zoom)
+    startGroupDrag(e, el.id, useStore.getState().viewport.zoom)
   }
 
   const startResize = (e: React.PointerEvent): void => {
@@ -161,6 +160,8 @@ export function TextBlock({ el, selected, editing, zoom }: Props): React.ReactEl
     const before = { w: el.w }
     const originX = e.clientX
     let latest = before
+
+    const zoom = useStore.getState().viewport.zoom
 
     const move = (ev: PointerEvent): void => {
       latest = { w: Math.max(120, before.w + (ev.clientX - originX) / zoom) }

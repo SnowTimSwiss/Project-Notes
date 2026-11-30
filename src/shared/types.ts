@@ -381,6 +381,9 @@ export interface PlatformApi {
   openAsset(sectionPath: string, asset: string): Promise<string>
   /** Liest die Rohbytes einer Anlage — z.B. damit pdf.js eine PDF-Seite rastern kann. */
   readAsset(sectionPath: string, asset: string): Promise<Uint8Array>
+  assetSize(sectionPath: string, asset: string): Promise<number>
+  /** Bytes [start, end) einer Anlage. */
+  readAssetRange(sectionPath: string, asset: string, start: number, end: number): Promise<Uint8Array>
 
   renameEntry(path: string, newName: string): Promise<string>
   /** Verschiebt eine Seite in einen anderen Abschnitt (auch über Notizbücher hinweg) — nimmt

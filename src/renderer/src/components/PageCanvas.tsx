@@ -764,7 +764,6 @@ export function PageCanvas(): React.ReactElement {
                 el={el}
                 selected={selection.includes(el.id)}
                 editing={editingId === el.id}
-                zoom={viewport.zoom}
               />
             )
           }
@@ -775,7 +774,6 @@ export function PageCanvas(): React.ReactElement {
                 el={el}
                 sectionPath={sectionPath}
                 selected={selection.includes(el.id)}
-                zoom={viewport.zoom}
               />
             ) : null
           }
@@ -786,7 +784,6 @@ export function PageCanvas(): React.ReactElement {
                 el={el}
                 sectionPath={sectionPath}
                 selected={selection.includes(el.id)}
-                zoom={viewport.zoom}
               />
             ) : null
           }
@@ -797,7 +794,6 @@ export function PageCanvas(): React.ReactElement {
                 el={el}
                 sectionPath={sectionPath}
                 selected={selection.includes(el.id)}
-                zoom={viewport.zoom}
               />
             ) : null
           }
@@ -808,14 +804,13 @@ export function PageCanvas(): React.ReactElement {
                 el={el}
                 sectionPath={sectionPath}
                 selected={selection.includes(el.id)}
-                zoom={viewport.zoom}
               />
             ) : null
           }
           if (el.kind === 'shape') {
-            return <ShapeBlock key={el.id} el={el} selected={selection.includes(el.id)} zoom={viewport.zoom} />
+            return <ShapeBlock key={el.id} el={el} selected={selection.includes(el.id)} />
           }
-          return <TableBlock key={el.id} el={el} selected={selection.includes(el.id)} zoom={viewport.zoom} />
+          return <TableBlock key={el.id} el={el} selected={selection.includes(el.id)} />
         })}
         <SelectionOverlay zoom={viewport.zoom} />
         {shapeDraft && (

@@ -10,7 +10,6 @@ interface Props {
   el: AudioElement
   sectionPath: string
   selected: boolean
-  zoom: number
 }
 
 function formatDate(iso: string): string {
@@ -33,8 +32,7 @@ function formatDuration(seconds: number): string {
  * Eine in der App aufgenommene Tonspur — anders als FileBlock öffnet sie sich nicht extern,
  * sondern spielt direkt auf der Seite über den nativen <audio>-Player.
  */
-export function AudioBlock({ el, sectionPath, selected, zoom }: Props): React.ReactElement {
-  const selection = useStore((s) => s.selection)
+export function AudioBlock({ el, sectionPath, selected }: Props): React.ReactElement {
   const setSelection = useStore((s) => s.setSelection)
   const player = useRef<HTMLAudioElement>(null)
 
@@ -59,8 +57,8 @@ export function AudioBlock({ el, sectionPath, selected, zoom }: Props): React.Re
     if (e.target !== e.currentTarget && (e.target as HTMLElement).closest('audio')) return
     if (e.pointerType === 'pen' || e.button !== 0) return
     e.stopPropagation()
-    if (!selection.includes(el.id)) setSelection([el.id])
-    startGroupDrag(e, el.id, zoom)
+    if (!useStore.getState().selection.includes(el.id)) setSelection([el.id])
+    startGroupDrag(e, el.id, useStore.getState().viewport.zoom)
   }
 
   return (
