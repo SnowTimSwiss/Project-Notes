@@ -3,7 +3,7 @@
 [Deutsch](README.de.md) · [Contributing](CONTRIBUTING.md) · [AI disclosure](AI_DISCLOSURE.md) · [License: GPL-3.0-or-later](LICENSE)
 
 A desktop note-taking app in the spirit of OneNote: an open canvas instead of page margins, pen
-and keyboard as equals, and everything stored as readable files in a folder of your choice —
+and keyboard as equals, and everything stored as readable files in a folder of your choice -
 Nextcloud, Dropbox or a git repository work fine.
 
 It comes with a built-in assistant that actually knows your notes: it reads text, handwriting,
@@ -12,10 +12,10 @@ entirely locally via [Ollama](https://ollama.com).
 
 > **Status:** This is a personal project. I build Project Notes for myself and use it every day,
 > and I keep it open source in case it's useful to someone else too. I work on it in my spare
-> time, so things may take a while — but issues, ideas and pull requests are very welcome. The file format and features may still change, so keep backups of
+> time, so things may take a while - but issues, ideas and pull requests are very welcome. The file format and features may still change, so keep backups of
 > notes you care about.
 >
-> **Language:** The user interface is currently German only. Translations are welcome — see
+> **Language:** The user interface is currently German only. Translations are welcome - see
 > [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Features
@@ -28,11 +28,11 @@ entirely locally via [Ollama](https://ollama.com).
 - **Tags and tasks**: mark lines as a task (clickable checkbox), important, question, idea or
   definition (ribbon or Ctrl+1…5). *Overview* in the ribbon collects all open tasks and tags
   across all notebooks.
-- **Links** between pages via `@` — like a mention in a chat.
+- **Links** between pages via `@` - like a mention in a chat.
 - **Full-text search** across the whole vault, including transcribed handwriting.
 - **Assistant** in the right-hand column: ask questions, let it search, let it make changes
   (see below).
-- **Undo** for everything the app does — including what the assistant does.
+- **Undo** for everything the app does - including what the assistant does.
 
 ## How notes are stored
 
@@ -65,7 +65,7 @@ notebooks can be dragged onto another location in the left column (move, includi
 local folder and Nextcloud).
 
 A folder that is currently unreachable is shown as *unreachable* and is never silently
-recreated. Removing a storage location only removes it from the list — the files stay where
+recreated. Removing a storage location only removes it from the list - the files stay where
 they are.
 
 **Updates:** New versions are downloaded in the background. Windows and AppImage install them on
@@ -98,14 +98,14 @@ For local use, `ollama serve` and a model with tool use and vision are enough, e
 best vision model are rarely the same.
 
 The assistant works from cheap to expensive: first the text outline of a page, then stored
-handwriting, then a PDF's text layer — and only as a last resort an image. Handwriting is
+handwriting, then a PDF's text layer - and only as a last resort an image. Handwriting is
 recognised exactly once and remembered in `<page>.ink.json`; it is only recomputed when the
 strokes change. What the assistant does is shown, expandable, in the history, and every answer
 that changed something has an **"undo"** link.
 
 **Privacy:** API keys stay in the main process and are never passed to the window. The assistant
 cannot access anything outside the vault folder. With a cloud provider, the content being queried
-leaves your computer — with local Ollama it does not.
+leaves your computer - with local Ollama it does not.
 
 ## Keyboard shortcuts
 
