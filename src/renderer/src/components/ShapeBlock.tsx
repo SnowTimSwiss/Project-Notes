@@ -19,7 +19,14 @@ export const MIN_SHAPE = 12
  * zeichnen muss — nachgebaut würden die beiden über kurz oder lang auseinanderlaufen und das
  * Modell sähe etwas anderes als der Mensch.
  */
-export function geometry(shape: ShapeKind, w: number, h: number, inset: number): React.ReactNode {
+export function geometry(
+  shape: ShapeKind,
+  w: number,
+  h: number,
+  inset: number,
+  flipX = false,
+  flipY = false
+): React.ReactNode {
   const x0 = inset
   const y0 = inset
   const x1 = Math.max(inset, w - inset)
@@ -46,27 +53,34 @@ export function geometry(shape: ShapeKind, w: number, h: number, inset: number):
       return <polygon points={`${cx},${y0} ${x1},${y1} ${x0},${y1}`} />
     case 'diamond':
       return <polygon points={`${cx},${y0} ${x1},${cy} ${cx},${y1} ${x0},${cy}`} />
-    case 'line':
-      return <line x1={x0} y1={y1} x2={x1} y2={y0} />
+    case 'line': {
+      // Start = Punkt, an dem das Ziehen begann; Ende = gegenüberliegende Ecke.
+      const sx = flipX ? x1 : x0
+      const sy = flipY ? y0 : y1
+      const ex = flipX ? x0 : x1
+      const ey = flipY ? y1 : y0
+      return <line x1={sx} y1={sy} x2={ex} y2={ey} />
+    }
     case 'arrow': {
-      // Pfeil zeigt entlang der aufgezogenen Diagonale nach rechts oben. Gerechnet wird in
-      // Bildschirmkoordinaten (y wächst nach unten) — sonst landet die Spitze woanders als
-      // der Schaft, und der Pfeil sieht vorne zerbrochen aus.
-      const ax = x0
-      const ay = y1
-      const len = Math.hypot(x1 - ax, y0 - ay) || 1
+      // Pfeil zeigt vom Ziehbeginn zur Zielecke. Gerechnet wird in Bildschirmkoordinaten
+      // (y wächst nach unten) — sonst landet die Spitze woanders als der Schaft.
+      const ax = flipX ? x1 : x0
+      const ay = flipY ? y0 : y1
+      const tx = flipX ? x0 : x1
+      const ty = flipY ? y1 : y0
+      const len = Math.hypot(tx - ax, ty - ay) || 1
       const head = Math.min(24, len / 3)
-      const ux = (x1 - ax) / len
-      const uy = (y0 - ay) / len
+      const ux = (tx - ax) / len
+      const uy = (ty - ay) / len
       // Fusspunkt der Spitze und die Senkrechte dazu.
-      const bx = x1 - ux * head
-      const by = y0 - uy * head
+      const bx = tx - ux * head
+      const by = ty - uy * head
       const nx = -uy * head * 0.42
       const ny = ux * head * 0.42
       return (
         <>
           <line x1={ax} y1={ay} x2={bx} y2={by} />
-          <polyline points={`${bx + nx},${by + ny} ${x1},${y0} ${bx - nx},${by - ny}`} fill="none" />
+          <polyline points={`${bx + nx},${by + ny} ${tx},${ty} ${bx - nx},${by - ny}`} fill="none" />
         </>
       )
     }
@@ -86,7 +100,9 @@ export function ShapePreview({
   h,
   stroke,
   fill,
-  strokeWidth
+  strokeWidth,
+  flipX,
+  flipY
 }: {
   shape: ShapeKind
   w: number
@@ -94,6 +110,8 @@ export function ShapePreview({
   stroke: string
   fill: string | null
   strokeWidth: number
+  flipX?: boolean
+  flipY?: boolean
 }): React.ReactElement {
   const open = shape === 'line' || shape === 'arrow'
   return (
@@ -105,7 +123,7 @@ export function ShapePreview({
         strokeLinejoin="round"
         strokeLinecap="round"
       >
-        {geometry(shape, w, h, strokeWidth / 2)}
+        {geometry(shape, w, h, strokeWidth / 2, flipX, flipY)}
       </g>
     </svg>
   )
@@ -168,7 +186,7 @@ export function ShapeBlock({ el, selected, zoom }: Props): React.ReactElement {
           strokeLinejoin="round"
           strokeLinecap="round"
         >
-          {geometry(el.shape, el.w, el.h, inset)}
+          {geometry(el.shape, el.w, el.h, inset, el.flipX, el.flipY)}
         </g>
         {/* Unsichtbare, dicke Kopie: fängt Klicks nahe der Kontur ein, lässt aber die leere
             Mitte einer ungefüllten Form durch — sonst käme man an den Text darunter nie heran. */}
@@ -179,7 +197,7 @@ export function ShapeBlock({ el, selected, zoom }: Props): React.ReactElement {
           strokeWidth={Math.max(HIT_WIDTH, el.strokeWidth)}
           strokeLinejoin="round"
         >
-          {geometry(el.shape, el.w, el.h, inset)}
+          {geometry(el.shape, el.w, el.h, inset, el.flipX, el.flipY)}
         </g>
       </svg>
       {selected && <div className="shape-resize" onPointerDown={resize} title="Größe ändern" />}
@@ -192,9 +210,13 @@ export function newShape(
   box: { x: number; y: number; w: number; h: number },
   z: number,
   style: { stroke: string; fill: string | null; strokeWidth: number },
-  id: string
+  id: string,
+  flip?: { flipX: boolean; flipY: boolean }
 ): ShapeElement {
+  const open = shape === 'line' || shape === 'arrow'
   return {
+    ...(open && flip?.flipX ? { flipX: true } : {}),
+    ...(open && flip?.flipY ? { flipY: true } : {}),
     kind: 'shape',
     id,
     x: Math.round(box.x),
