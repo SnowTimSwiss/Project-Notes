@@ -10,8 +10,11 @@ It comes with a built-in assistant that actually knows your notes: it reads text
 inserted PDF pages and attached Office files, and it can create and edit pages. It can run
 entirely locally via [Ollama](https://ollama.com).
 
-> **Status:** Project Notes is a personal project under active development. It is used daily,
-> but the file format and features may still change. Keep backups of notes you care about.
+> **Status:** This is a personal project. I build Project Notes for myself and use it every day,
+> and I keep it open source in case it's useful to someone else too. There is no roadmap, no
+> support promise and no guarantee that a feature you'd like will happen — but issues, ideas and
+> pull requests are welcome. The file format and features may still change, so keep backups of
+> notes you care about.
 >
 > **Language:** The user interface is currently German only. Translations are welcome — see
 > [CONTRIBUTING.md](CONTRIBUTING.md).

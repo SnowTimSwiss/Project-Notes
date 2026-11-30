@@ -10,6 +10,12 @@ Dazu ein eingebauter Assistent, der deine Notizen wirklich kennt: er liest Text,
 eingefügte PDF-Seiten und angehängte Office-Dateien, und er kann Seiten anlegen und ändern.
 Wahlweise vollständig lokal über [Ollama](https://ollama.com).
 
+> **Stand:** Ein persönliches Projekt. Ich baue Project Notes für mich selbst und nutze es jeden
+> Tag. Offen ist es, falls es auch für jemand anderen praktisch ist. Es gibt keinen Fahrplan,
+> kein Support-Versprechen und keine Garantie, dass ein Wunsch umgesetzt wird — Issues, Ideen und
+> Pull Requests sind trotzdem willkommen. Dateiformat und Funktionen können sich noch ändern,
+> also wichtige Notizen sichern.
+
 ## Was drin ist
 
 - **Freie Fläche** mit Zoom und Verschieben, Hintergrund wahlweise liniert, kariert, punktiert
