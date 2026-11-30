@@ -156,7 +156,7 @@ function shapeSvg(el: Extract<PageElement, { kind: 'shape' }>): string {
       strokeLinecap="round"
       strokeLinejoin="round"
     >
-      {geometry(el.shape, el.w, el.h, el.strokeWidth / 2)}
+      {geometry(el.shape, el.w, el.h, el.strokeWidth / 2, el.flipX, el.flipY)}
     </g>
   )
   return `<g transform="translate(${el.x},${el.y})">${inner}</g>`

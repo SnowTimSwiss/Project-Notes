@@ -76,6 +76,9 @@ export interface ShapeElement {
   /** null = ohne Füllung; damit lässt sich eine Form als Rahmen über Text legen. */
   fill: string | null
   strokeWidth: number
+  /** Nur Linie/Pfeil: Richtung wurde von rechts nach links bzw. von unten nach oben aufgezogen. */
+  flipX?: boolean
+  flipY?: boolean
 }
 
 /**

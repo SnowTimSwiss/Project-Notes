@@ -244,7 +244,14 @@ export function PageCanvas(): React.ReactElement {
           ? { x: sx, y: sy, w: 220, h: 140 }
           : { x: Math.min(sx, px), y: Math.min(sy, py), w: Math.abs(px - sx), h: Math.abs(py - sy) }
       addElements([
-        newShape(shapeKind, box, topZ(), { stroke: shapeStroke, fill: shapeFill, strokeWidth: shapeWidth }, ulid())
+        newShape(
+          shapeKind,
+          box,
+          topZ(),
+          { stroke: shapeStroke, fill: shapeFill, strokeWidth: shapeWidth },
+          ulid(),
+          { flipX: px < sx, flipY: py > sy }
+        )
       ])
       setShapeDraft(null)
       // Nach dem Zeichnen zurück zum Zeiger — sonst zieht der nächste Klick versehentlich die
@@ -830,6 +837,8 @@ export function PageCanvas(): React.ReactElement {
               stroke={shapeStroke}
               fill={shapeFill}
               strokeWidth={shapeWidth}
+              flipX={shapeDraft.x1 < shapeDraft.x0}
+              flipY={shapeDraft.y1 > shapeDraft.y0}
             />
           </div>
         )}
