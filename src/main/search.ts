@@ -1,4 +1,8 @@
-import { readPage, readTree } from './vault.js'
+import { promises as fs } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { absPath, readPage, readTree } from './vault.js'
+import { INK_SUFFIX, PAGE_SUFFIX } from '../shared/types.js'
+import { STROKES_DIR } from './inkstore.js'
 import { flattenSections } from '../shared/tree.js'
 import { stripHtml } from '../shared/digest.js'
 import { cachedTranscripts } from './ai/ink.js'
@@ -122,12 +126,84 @@ export function scorePage(
   return { score: score + (matched === tokens.length ? 10 : 0), at }
 }
 
+/**
+ * Durchsuchbarer Text je Seite, solange sich nichts daran geändert hat. Vorher las jede Suche
+ * (bei jedem Tastendruck) alle Seiten samt allen Strich-Häppchen neu ein und parste sie — bei
+ * vielen vollgeschriebenen Seiten spürbar. Jetzt reichen ein paar stat()-Aufrufe pro Seite.
+ */
+interface CachedText {
+  key: string
+  pageId: string | undefined
+  text: string
+}
+const textCache = new Map<string, CachedText>()
+
+const mtime = (path: string): Promise<number> => fs.stat(path).then((s) => s.mtimeMs, () => 0)
+
+/**
+ * Fingerabdruck einer Seite: die Seitendatei, der Sidecar mit den Handschrift-Transkripten und der
+ * Ordner ihrer Strich-Häppchen. Häppchen werden atomar per rename() geschrieben, dabei ändert
+ * sich die mtime des Ordners mit.
+ */
+function strokesMtime(file: string, pageId: string | undefined): Promise<number> {
+  return pageId ? mtime(join(dirname(absPath(file)), STROKES_DIR, pageId)) : Promise.resolve(0)
+}
+
+async function fingerprint(file: string, pageId: string | undefined): Promise<string> {
+  const path = absPath(file)
+  const base = path.slice(0, -PAGE_SUFFIX.length)
+  const parts = await Promise.all([mtime(path), mtime(`${base}${INK_SUFFIX}`), strokesMtime(file, pageId)])
+  return parts.join(':')
+}
+
+async function pageText(file: string): Promise<string> {
+  const cached = textCache.get(file)
+  // Fingerabdruck VOR dem Lesen: ändert sich die Seite währenddessen, passt er beim nächsten Mal
+  // nicht mehr, und es wird neu gelesen — statt einen veralteten Text für aktuell zu halten.
+  const key = await fingerprint(file, cached?.pageId)
+  if (cached && cached.key === key) return cached.text
+
+  const loaded = await readPage(file)
+  const elementText = loaded.page.elements
+    .map((e) =>
+      e.kind === 'text' ? stripHtml(e.html) : e.kind === 'table' ? e.rows.flat().map(stripHtml).join(' ') : ''
+    )
+    .join(' ')
+  // Handschrift zählt mit, soweit sie schon transkribiert ist — dieselbe Sidecar-Datei,
+  // die auch der Assistent füllt. Ohne Modellaufruf: die Suche soll schnell bleiben.
+  const inkText = [...(await cachedTranscripts(file, loaded.page)).values()].join(' ')
+  const text = inkText ? `${elementText} ${inkText}` : elementText
+  // War die Seiten-ID vorher unbekannt, fehlt im Schlüssel noch der Strich-Ordner: jetzt ergänzen
+  // (Seitendatei und Sidecar bleiben beim Stand von vor dem Lesen).
+  const fullKey =
+    cached?.pageId === loaded.page.id ? key : `${key.slice(0, key.lastIndexOf(':'))}:${await strokesMtime(file, loaded.page.id)}`
+  textCache.set(file, { key: fullKey, pageId: loaded.page.id, text })
+  return text
+}
+
 function snippetAt(text: string, at: number): string {
   text = text.replace(/\s+/g, ' ')
   if (at < 0) return text.slice(0, 90)
   const start = Math.max(0, at - 30)
   const end = Math.min(text.length, at + 90)
   return (start > 0 ? '…' : '') + text.slice(start, end) + (end < text.length ? '…' : '')
+}
+
+/**
+ * Füllt den Text-Cache im Hintergrund, damit schon die erste Suche nach dem Start schnell ist.
+ * Seite für Seite nacheinander und mit kleinen Pausen — der Start soll davon nichts merken.
+ */
+export async function warmSearchCache(): Promise<void> {
+  const tree = await readTree().catch(() => null)
+  if (!tree) return
+  for (const nb of tree.notebooks) {
+    for (const { section } of flattenSections(nb.sections)) {
+      for (const ref of section.pages) {
+        await pageText(ref.file).catch(() => undefined)
+        await new Promise((r) => setTimeout(r, 5))
+      }
+    }
+  }
 }
 
 export async function searchVault(
@@ -153,20 +229,7 @@ export async function searchVault(
       scoped.map(async ({ ref, space, notebook, trail }): Promise<(SearchHit & { score: number }) | null> => {
         let bodyText = ''
         try {
-          const loaded = await readPage(ref.file)
-          const elementText = loaded.page.elements
-            .map((e) =>
-              e.kind === 'text'
-                ? stripHtml(e.html)
-                : e.kind === 'table'
-                  ? e.rows.flat().map(stripHtml).join(' ')
-                  : ''
-            )
-            .join(' ')
-          // Handschrift zählt mit, soweit sie schon transkribiert ist — dieselbe Sidecar-Datei,
-          // die auch der Assistent füllt. Ohne Modellaufruf: die Suche soll schnell bleiben.
-          const inkText = [...(await cachedTranscripts(ref.file, loaded.page)).values()].join(' ')
-          bodyText = inkText ? `${elementText} ${inkText}` : elementText
+          bodyText = await pageText(ref.file)
         } catch {
           // Seite kaputt/unlesbar — nur noch der Titel zählt.
         }
