@@ -155,9 +155,7 @@ the maintainer's direction and review. Details in [AI_DISCLOSURE.md](AI_DISCLOSU
 
 ## License
 
-Copyright (C) 2026 Tim Bleuer
-
-Project Notes is free software: you can redistribute it and/or modify it under the terms of the
+Project Notes is free and open-source software: you can redistribute it and/or modify it under the terms of the
 GNU General Public License as published by the Free Software Foundation, either version 3 of the
 License, or (at your option) any later version.
 
