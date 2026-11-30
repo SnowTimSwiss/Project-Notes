@@ -86,6 +86,49 @@ export function geometry(
   }
 }
 
+type Pt = { x: number; y: number }
+
+/** Linie/Pfeil: Anfangs- und Endpunkt in Seitenkoordinaten (so wie geometry() sie zeichnet). */
+export function endpoints(el: ShapeElement): { start: Pt; end: Pt } {
+  const i = el.strokeWidth / 2
+  const left = el.x + i
+  const right = el.x + Math.max(i, el.w - i)
+  const top = el.y + i
+  const bottom = el.y + Math.max(i, el.h - i)
+  return {
+    start: { x: el.flipX ? right : left, y: el.flipY ? top : bottom },
+    end: { x: el.flipX ? left : right, y: el.flipY ? bottom : top }
+  }
+}
+
+/** Umkehrung von endpoints(): Rahmen und Richtung aus zwei Punkten. */
+export function boxFromEndpoints(
+  start: Pt,
+  end: Pt,
+  strokeWidth: number
+): Pick<ShapeElement, 'x' | 'y' | 'w' | 'h' | 'flipX' | 'flipY'> {
+  const i = strokeWidth / 2
+  return {
+    x: Math.round(Math.min(start.x, end.x) - i),
+    y: Math.round(Math.min(start.y, end.y) - i),
+    // Eine Linie darf ganz flach sein — anders als bei Rechteck & Co. gibt es keine Mindesthöhe,
+    // sonst liesse sich keine waagrechte oder senkrechte Linie ziehen.
+    w: Math.max(Math.round(strokeWidth), Math.round(Math.abs(end.x - start.x) + strokeWidth)),
+    h: Math.max(Math.round(strokeWidth), Math.round(Math.abs(end.y - start.y) + strokeWidth)),
+    flipX: end.x < start.x,
+    flipY: end.y > start.y
+  }
+}
+
+/** Mit gedrückter Umschalttaste rastet die Richtung auf Vielfache von 45° ein. */
+function snap45(anchor: Pt, p: Pt): Pt {
+  const dx = p.x - anchor.x
+  const dy = p.y - anchor.y
+  const len = Math.hypot(dx, dy)
+  const angle = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4)
+  return { x: anchor.x + Math.cos(angle) * len, y: anchor.y + Math.sin(angle) * len }
+}
+
 /** Formen ohne Füllung sind nur eine dünne Linie — der Trefferbereich muss breiter sein. */
 const HIT_WIDTH = 14
 
@@ -167,12 +210,43 @@ export function ShapeBlock({ el, selected }: Props): React.ReactElement {
     window.addEventListener('pointerup', up)
   }
 
+  /** Ein Ende einer Linie/eines Pfeils ziehen; das andere bleibt stehen. */
+  const dragEnd = (which: 'start' | 'end') => (e: React.PointerEvent): void => {
+    if (e.pointerType === 'pen' || e.button !== 0) return
+    e.stopPropagation()
+    const zoom = useStore.getState().viewport.zoom
+    const before = { x: el.x, y: el.y, w: el.w, h: el.h, flipX: el.flipX ?? false, flipY: el.flipY ?? false }
+    const ends = endpoints(el)
+    const fixed = which === 'start' ? ends.end : ends.start
+    const grabbed = ends[which]
+    const origin = { x: e.clientX, y: e.clientY }
+    let latest = before
+
+    const move = (ev: PointerEvent): void => {
+      let p = { x: grabbed.x + (ev.clientX - origin.x) / zoom, y: grabbed.y + (ev.clientY - origin.y) / zoom }
+      if (ev.shiftKey) p = snap45(fixed, p)
+      const box = boxFromEndpoints(which === 'start' ? p : fixed, which === 'start' ? fixed : p, el.strokeWidth)
+      latest = { ...box, flipX: box.flipX ?? false, flipY: box.flipY ?? false }
+      patchEl(el.id, latest)
+    }
+    const up = (): void => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      if (JSON.stringify(latest) !== JSON.stringify(before)) {
+        commit([{ t: 'updEl', id: el.id, before, after: latest }])
+      }
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+  }
+
   const inset = el.strokeWidth / 2
   const open = el.shape === 'line' || el.shape === 'arrow'
+  const local = open ? endpoints({ ...el, x: 0, y: 0 }) : null
 
   return (
     <div
-      className={`shape-block${selected ? ' is-selected' : ''}`}
+      className={`shape-block${selected ? ' is-selected' : ''}${open ? ' is-open' : ''}`}
       style={{ left: el.x, top: el.y, width: el.w, height: el.h, zIndex: el.z }}
       data-el-id={el.id}
       onPointerDown={drag}
@@ -200,7 +274,23 @@ export function ShapeBlock({ el, selected }: Props): React.ReactElement {
           {geometry(el.shape, el.w, el.h, inset, el.flipX, el.flipY)}
         </g>
       </svg>
-      {selected && <div className="shape-resize" onPointerDown={resize} title="Größe ändern" />}
+      {selected && local && (
+        <>
+          <div
+            className="shape-end"
+            style={{ left: local.start.x, top: local.start.y }}
+            onPointerDown={dragEnd('start')}
+            title="Anfang verschieben (Umschalt: 45°)"
+          />
+          <div
+            className="shape-end"
+            style={{ left: local.end.x, top: local.end.y }}
+            onPointerDown={dragEnd('end')}
+            title="Ende verschieben (Umschalt: 45°)"
+          />
+        </>
+      )}
+      {selected && !open && <div className="shape-resize" onPointerDown={resize} title="Größe ändern" />}
     </div>
   )
 }
@@ -221,8 +311,9 @@ export function newShape(
     id,
     x: Math.round(box.x),
     y: Math.round(box.y),
-    w: Math.max(MIN_SHAPE, Math.round(box.w)),
-    h: Math.max(MIN_SHAPE, Math.round(box.h)),
+    // Linien dürfen flach sein (waagrecht/senkrecht), andere Formen brauchen eine greifbare Grösse.
+    w: Math.max(open ? Math.round(style.strokeWidth) : MIN_SHAPE, Math.round(box.w)),
+    h: Math.max(open ? Math.round(style.strokeWidth) : MIN_SHAPE, Math.round(box.h)),
     z,
     shape,
     stroke: style.stroke,

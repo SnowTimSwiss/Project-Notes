@@ -44,6 +44,12 @@ export function saveSelectionNow(): void {
   if (bodyOf(range.startContainer)) saved = range.cloneRange()
 }
 
+/** Text der zuletzt gemerkten Auswahl — leer, wenn nur die Schreibmarke steht. */
+export function savedSelectionText(): string {
+  if (!saved || saved.collapsed || !document.contains(saved.startContainer)) return ''
+  return saved.toString().trim()
+}
+
 /** Setzt den Cursor zurück in den zuletzt bearbeiteten Textblock. */
 export function restoreTextFocus(): void {
   focusSaved()
