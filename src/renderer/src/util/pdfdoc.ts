@@ -23,3 +23,29 @@ export function loadPdfDoc(sectionPath: string, asset: string): Promise<pdfjs.PD
   }
   return doc
 }
+
+/**
+ * Höchstens so viele Seiten werden gleichzeitig gerastert. Eine 150-seitige PDF legt 150 Elemente
+ * auf die Seite; wurden alle auf einmal angestossen, hing die Oberfläche, bis die letzte fertig
+ * war. Mit wenigen Plätzen bleibt zwischen den Seiten Luft für Eingaben und Zeichnen.
+ */
+const MAX_PARALLEL = 2
+let running = 0
+const waiting: Array<() => void> = []
+
+export function acquireRenderSlot(): Promise<() => void> {
+  const release = (): void => {
+    running--
+    waiting.shift()?.()
+  }
+  if (running < MAX_PARALLEL) {
+    running++
+    return Promise.resolve(release)
+  }
+  return new Promise((resolve) => {
+    waiting.push(() => {
+      running++
+      resolve(release)
+    })
+  })
+}

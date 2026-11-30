@@ -118,7 +118,7 @@ export function TextBlock({ el, selected, editing, zoom }: Props): React.ReactEl
   const onClick = (e: React.MouseEvent): void => {
     const anchor = (e.target as HTMLElement).closest('a')
     const href = anchor?.getAttribute('href')
-    if (isWebHref(href)) {
+    if (href && isWebHref(href)) {
       // Ohne diesen Griff passiert in einem editierbaren Feld gar nichts. window.open landet im
       // Hauptprozess (setWindowOpenHandler) und öffnet den Standardbrowser.
       e.preventDefault()

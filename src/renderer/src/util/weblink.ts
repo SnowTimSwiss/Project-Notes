@@ -11,6 +11,6 @@ export function normalizeUrl(input: string): string | null {
   return null
 }
 
-export function isWebHref(href: string | null | undefined): href is string {
+export function isWebHref(href: string | null | undefined): boolean {
   return !!href && /^(https?:|mailto:)/i.test(href)
 }
