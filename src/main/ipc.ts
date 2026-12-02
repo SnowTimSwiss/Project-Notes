@@ -12,7 +12,7 @@ import { searchVault } from './search.js'
 import { listTags, retagOnDisk } from './tags.js'
 import type { TagId } from '../shared/tags.js'
 import { markSelfWrite, startWatching } from './watcher.js'
-import { installNow, openDownload } from './updater.js'
+import { installNow, openDownload, restartApp } from './updater.js'
 import { probeProfile } from './ai/probe.js'
 import { ask, cancelRun, resetConversation } from './ai/agent.js'
 import { undoLastTurn } from './ai/journal.js'
@@ -200,6 +200,7 @@ export function registerIpc(win: BrowserWindow): void {
   })
 
   ipcMain.handle(CH.updateInstall, () => installNow())
+  ipcMain.handle(CH.updateRestart, () => restartApp())
   ipcMain.handle(CH.updateOpen, () => openDownload())
 
   ipcMain.on(CH.recordingActive, (_e, active: boolean) => {

@@ -1731,18 +1731,111 @@ button:disabled {
   bottom: 16px;
   z-index: 60;
   display: flex;
-  align-items: center;
-  gap: 10px;
-  max-width: min(560px, calc(100vw - 32px));
+  flex-direction: column;
+  gap: 6px;
+  width: min(460px, calc(100vw - 32px));
   padding: 8px 10px 8px 14px;
   background: var(--color-paper);
   border: 1px solid var(--color-divider);
   border-left: 3px solid var(--color-accent);
   box-shadow: var(--shadow-md);
   font-size: 13px;
+  animation: update-banner-in 0.25s ease-out;
 }
-.update-banner span {
+
+.update-banner.is-done {
+  border-left-color: #2e9d5b;
+}
+
+@keyframes update-banner-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+.update-banner-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.update-banner-row > span:not(.update-check) {
   flex: 1;
+}
+
+.update-banner-meta {
+  font-size: 11px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.update-banner-error {
+  font-size: 12px;
+  color: var(--color-accent);
+}
+
+.update-check {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #2e9d5b;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  animation: update-check-pop 0.35s cubic-bezier(0.2, 1.6, 0.4, 1);
+}
+
+@keyframes update-check-pop {
+  from {
+    transform: scale(0);
+  }
+}
+
+/* Fortschrittsbalken: beim Laden mit echtem Wert, beim Installieren ein wandernder Streifen. */
+.update-progress {
+  position: relative;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-text) 10%, transparent);
+}
+
+.update-progress-bar {
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--color-accent), color-mix(in srgb, var(--color-accent) 60%, #ffb36b));
+  transition: width 0.3s ease-out;
+}
+
+.update-progress.is-indeterminate .update-progress-bar {
+  position: absolute;
+  width: 35%;
+  animation: update-progress-slide 1.2s ease-in-out infinite;
+}
+
+@keyframes update-progress-slide {
+  from {
+    left: -35%;
+  }
+  to {
+    left: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .update-banner,
+  .update-check,
+  .update-progress.is-indeterminate .update-progress-bar {
+    animation: none;
+  }
+  .update-progress.is-indeterminate .update-progress-bar {
+    left: 0;
+    width: 100%;
+    opacity: 0.6;
+  }
 }
 
 .main {

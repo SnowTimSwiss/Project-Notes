@@ -220,8 +220,22 @@ export interface PageDelta {
 
 /** Stand der Aktualisierung (siehe main/updater.ts). */
 export type UpdateStatus =
-  /** Selbst-Update (AppImage/Windows) geladen, wird beim Beenden installiert. */
-  | { kind: 'ready'; version: string; needsPassword?: boolean }
+  /** Selbst-Update wird im Hintergrund geladen. */
+  | {
+      kind: 'downloading'
+      version: string
+      percent: number
+      transferred: number
+      total: number
+      bytesPerSecond: number
+    }
+  /** Selbst-Update geladen. AppImage/Windows installieren beim Beenden, deb/rpm auf Klick.
+   *  `error`: der letzte Installationsversuch ist gescheitert (z. B. Passwort abgebrochen). */
+  | { kind: 'ready'; version: string; needsPassword?: boolean; error?: string }
+  /** deb/rpm wird gerade installiert: erst Passwortabfrage, dann die Paketverwaltung. */
+  | { kind: 'installing'; version: string; phase: 'auth' | 'install' }
+  /** deb/rpm ist installiert; die neue Version läuft nach einem Neustart. */
+  | { kind: 'installed'; version: string }
   /** Neue Version für deb/rpm/Flatpak — die Paketverwaltung bzw. ein Download installiert sie. */
   | { kind: 'available'; version: string; url: string; how: 'download' | 'flatpak' }
 
@@ -402,6 +416,8 @@ export interface PlatformApi {
   onUpdateStatus(cb: (status: UpdateStatus) => void): () => void
   /** Neu starten und das geladene Update installieren. */
   installUpdate(): Promise<void>
+  /** Nach einem installierten deb/rpm-Update die App neu starten. */
+  restartApp(): Promise<void>
   /** Download-Seite der neuen Version im Browser öffnen. */
   openUpdate(): Promise<void>
   /** Verschiebt in <Vault>/.trash statt zu löschen. */

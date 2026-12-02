@@ -53,6 +53,7 @@ const api: PlatformApi = {
     return () => ipcRenderer.off(CH.updateStatus, listener)
   },
   installUpdate: () => ipcRenderer.invoke(CH.updateInstall),
+  restartApp: () => ipcRenderer.invoke(CH.updateRestart),
   openUpdate: () => ipcRenderer.invoke(CH.updateOpen),
   trashEntry: (path) => ipcRenderer.invoke(CH.entryTrash, path),
   setColor: (path, color) => ipcRenderer.invoke(CH.entrySetColor, path, color),

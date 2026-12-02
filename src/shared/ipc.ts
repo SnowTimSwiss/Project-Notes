@@ -13,6 +13,7 @@ export const CH = {
   tagSet: 'tags:set',
   updateStatus: 'update:status',
   updateInstall: 'update:install',
+  updateRestart: 'update:restart',
   updateOpen: 'update:open',
   entryRename: 'entry:rename',
   pageMove: 'page:move',
