@@ -3,12 +3,11 @@
 [Deutsch](README.de.md) · [Contributing](CONTRIBUTING.md) · [AI disclosure](AI_DISCLOSURE.md) · [License: GPL-3.0-or-later](LICENSE)
 
 A desktop note-taking app in the spirit of OneNote: an open canvas instead of page margins, pen
-and keyboard as equals, and everything stored as readable files in a folder of your choice -
-Nextcloud, Dropbox or a git repository work fine.
+and keyboard as equals, and everything stored as readable files in a folder of your choice with easy sync over proton-drive, nextcloud or similar
 
-It comes with a built-in assistant that actually knows your notes: it reads text, handwriting,
+It comes with a built-in ai-assistant: it reads text, handwriting,
 inserted PDF pages and attached Office files, and it can create and edit pages. It can run
-entirely locally via [Ollama](https://ollama.com).
+entirely locally via [Ollama](https://ollama.com) or via an openai-compatible api.
 
 > **Status:** This is a personal project. I build Project Notes for myself and use it every day,
 > and I keep it open source in case it's useful to someone else too. I work on it in my spare
@@ -28,7 +27,7 @@ entirely locally via [Ollama](https://ollama.com).
 - **Tags and tasks**: mark lines as a task (clickable checkbox), important, question, idea or
   definition (ribbon or Ctrl+1…5). *Overview* in the ribbon collects all open tasks and tags
   across all notebooks.
-- **Links** between pages via `@` - like a mention in a chat.
+- **Links** between pages via `@` -> like a mention in a chat.
 - **Full-text search** across the whole vault, including transcribed handwriting.
 - **Assistant** in the right-hand column: ask questions, let it search, let it make changes
   (see below).
@@ -50,7 +49,7 @@ Vault/
 ```
 
 Since version 2 of the file format, strokes no longer live in the page file but in small chunk
-files under `.strokes/`. After a pause in writing, Nextcloud only has to upload a few KB instead
+files under `.strokes/`. After a pause in writing, your cloud only has to upload a few KB instead
 of the whole page. Each device writes new strokes into its own chunks, so two devices don't get
 in each other's way. Pages in the old format are read normally and converted on the next save.
 
@@ -127,17 +126,6 @@ Prebuilt packages (rpm, deb, AppImage, Flatpak, Windows installer) are attached 
 [GitHub releases](https://github.com/SnowTimSwiss/Project-Notes/releases).
 
 ## Development
-
-Requires Node 20 or newer.
-
-```bash
-npm install
-npm run dev        # development window with hot reload
-npm run typecheck  # tsc --noEmit
-npm run build      # electron-vite build
-npm run dist       # build packages: .rpm, .deb, AppImage (Linux)
-npm run dist:win   # Windows installer
-```
 
 Layout:
 
