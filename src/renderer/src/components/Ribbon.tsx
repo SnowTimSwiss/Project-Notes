@@ -786,7 +786,7 @@ export function Ribbon(): React.ReactElement {
 
         {tab === 'insert' && (
           <>
-            <Group label="Objekte" rows={2}>
+            <Group label="Objekte">
               <button
                 className="rb-btn rb-btn-wide"
                 onClick={() => fileInput.current?.click()}
@@ -829,7 +829,7 @@ export function Ribbon(): React.ReactElement {
 
             {/* Jede Schaltfläche zeigt die Form so, wie sie mit dem aktuellen Stil entsteht —
                 man muss sie nicht erst aufziehen, um Farbe und Strichstärke zu sehen. */}
-            <Group label="Formen" rows={2}>
+            <Group label="Formen">
               {SHAPES.map((sh) => (
                 <button
                   key={sh.id}
@@ -850,7 +850,7 @@ export function Ribbon(): React.ReactElement {
               ))}
             </Group>
 
-            <Group label="Formstil" rows={2}>
+            <Group label="Formstil">
               <ColorMenu
                 label="Kontur"
                 title="Konturfarbe"
