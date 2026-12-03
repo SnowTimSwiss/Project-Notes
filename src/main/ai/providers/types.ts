@@ -84,7 +84,7 @@ export function describeFetchError(err: unknown, baseUrl: string): ProviderError
   const msg = err instanceof Error ? err.message : String(err)
   if (/ECONNREFUSED|fetch failed|Failed to fetch/i.test(msg)) {
     return new ProviderError(
-      `Keine Verbindung zu ${baseUrl}. Läuft Ollama (\`ollama serve\`), bzw. stimmt die Adresse in den Einstellungen?`
+      `Keine Verbindung zu ${baseUrl}. Läuft Ollama (\`ollama serve\`) und stimmt die Adresse in den Einstellungen?`
     )
   }
   if (err instanceof Error && err.name === 'AbortError') return new ProviderError('Abgebrochen.')

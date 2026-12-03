@@ -236,7 +236,7 @@ async function installPackage(version: string, file: string): Promise<void> {
   const pkexec = asRoot ? null : findBin('pkexec')
   if (!downloadedSha512 || !/^[0-9a-f]{128}$/.test(downloadedSha512)) {
     // Ohne Prüfsumme aus dem Release wird nichts mit Root-Rechten installiert.
-    send({ kind: 'ready', version, needsPassword: true, error: 'Für dieses Update fehlt die Prüfsumme. Bitte von der Download-Seite installieren.' })
+    send({ kind: 'ready', version, needsPassword: true, error: 'Für dieses Update fehlt die Prüfsumme. Bitte lade es von der Download-Seite herunter und installiere es von Hand.' })
     return
   }
   if (!script || (!asRoot && !pkexec)) {
@@ -277,7 +277,7 @@ async function installPackage(version: string, file: string): Promise<void> {
     // Verändert oder beschädigt: weg damit und frisch laden, statt es nochmal anzubieten.
     rmSync(file, { force: true })
     downloadedFile = null
-    send({ kind: 'ready', version, needsPassword: true, error: 'Die geladene Datei stimmt nicht mit dem Release überein und wurde nicht installiert. Sie wird neu geladen.' })
+    send({ kind: 'ready', version, needsPassword: true, error: 'Die heruntergeladene Datei passt nicht zum Release und wurde deshalb nicht installiert. Sie wird neu heruntergeladen.' })
     autoUpdater.checkForUpdates().catch(() => undefined)
     return
   }
@@ -286,7 +286,7 @@ async function installPackage(version: string, file: string): Promise<void> {
     code === 126
       ? 'Die Passwortabfrage wurde abgebrochen.'
       : code === 127
-        ? 'Keine Berechtigung zum Installieren.'
+        ? 'Keine Berechtigung, das Update zu installieren.'
         : `Die Installation ist fehlgeschlagen${lastLine(lastOutput) ? `: ${lastLine(lastOutput)}` : '.'}`
   send({ kind: 'ready', version, needsPassword: true, error })
 }

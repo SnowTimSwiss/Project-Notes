@@ -193,7 +193,7 @@ export function Backstage(): React.ReactElement {
                 <FolderIcon size={18} />
                 <span>Eingerichtete Ordner</span>
               </div>
-              {spaces.length === 0 && <p className="backstage-hint">Noch kein Speicherort.</p>}
+              {spaces.length === 0 && <p className="backstage-hint">Noch kein Speicherort eingerichtet.</p>}
               {spaces.map((sp) => (
                 <div key={sp.id} className="space-row">
                   <div className="space-row-main">
@@ -238,9 +238,9 @@ export function Backstage(): React.ReactElement {
                 Ordner hinzufügen …
               </button>
               <p className="backstage-hint">
-                Jeder Ordner ist ein Speicherort. Die Notizbücher aller Speicherorte erscheinen zusammen
-                in der Liste, jeweils unter dem Namen ihres Speicherorts. Am besten Ordner in der Nextcloud
-                oder auf dem Firmenserver nehmen — dann synchronisiert sich alles von selbst.
+                Jeder Ordner ist ein Speicherort. Die Notizbücher aller Speicherorte stehen zusammen in
+                einer Liste, jeweils unter dem Namen ihres Speicherorts. Am besten nimmst du Ordner in der
+                Nextcloud oder auf dem Firmenserver, dann wird alles automatisch synchronisiert.
               </p>
             </div>
           </>
@@ -255,7 +255,7 @@ const AI_PRESETS: { id: string; label: string; hint: string; value: Omit<AiProfi
   {
     id: 'local',
     label: 'Ollama auf diesem Rechner',
-    hint: 'Nichts verlässt den Rechner. Braucht ein laufendes `ollama serve` und genug Arbeitsspeicher.',
+    hint: 'Nichts verlässt deinen Rechner. Dafür muss `ollama serve` laufen, und du brauchst genug Arbeitsspeicher.',
     value: {
       label: 'Ollama hier',
       provider: 'ollama',
@@ -267,13 +267,13 @@ const AI_PRESETS: { id: string; label: string; hint: string; value: Omit<AiProfi
   {
     id: 'ollama-cloud',
     label: 'Ollama Cloud',
-    hint: 'Dieselben Modelle, gerechnet auf fremden Rechnern. Schlüssel unter ollama.com/settings/keys.',
+    hint: 'Dieselben Modelle, aber sie laufen auf den Servern von Ollama. Den Schlüssel gibt es unter ollama.com/settings/keys.',
     value: { label: 'Ollama Cloud', provider: 'ollama', baseUrl: 'https://ollama.com', model: '' }
   },
   {
     id: 'groq',
     label: 'Groq',
-    hint: 'Kostenloses Kontingent mit Tageslimit, dafür sehr schnell. Schlüssel unter console.groq.com.',
+    hint: 'Kostenlos mit Tageslimit und sehr schnell. Den Schlüssel gibt es unter console.groq.com.',
     value: {
       label: 'Groq',
       provider: 'openai',
@@ -284,7 +284,7 @@ const AI_PRESETS: { id: string; label: string; hint: string; value: Omit<AiProfi
   {
     id: 'custom',
     label: 'Eigene Adresse',
-    hint: 'Alles, was das Ollama- oder das OpenAI-Format spricht — LM Studio, OpenRouter, Mistral …',
+    hint: 'Alles, was das Ollama- oder OpenAI-Format versteht, etwa LM Studio, OpenRouter oder Mistral.',
     value: { label: 'Eigenes Modell', provider: 'openai', baseUrl: '', model: '' }
   }
 ]
@@ -361,7 +361,7 @@ function AiSettingsPanel(): React.ReactElement {
     setStatus(
       list.length
         ? `${list.length} Modelle erreichbar.`
-        : 'Keine Antwort — läuft der Dienst, und stimmen Adresse und Schlüssel?'
+        : 'Keine Antwort. Läuft der Dienst, und stimmen Adresse und Schlüssel?'
     )
   }
 
@@ -403,7 +403,7 @@ function AiSettingsPanel(): React.ReactElement {
             </li>
           ))}
           {!cfg.profiles.length && (
-            <li className="backstage-hint">Noch nichts eingerichtet — unten eines hinzufügen.</li>
+            <li className="backstage-hint">Noch nichts eingerichtet. Füg unten ein Modell hinzu.</li>
           )}
         </ul>
 
@@ -460,7 +460,7 @@ function AiSettingsPanel(): React.ReactElement {
                 className="ai-input"
                 type="password"
                 value={current.apiKey ?? ''}
-                placeholder={current.hasKey ? 'hinterlegt — zum Ersetzen neu eintippen' : 'nur für Cloud-Dienste'}
+                placeholder={current.hasKey ? 'Gespeichert. Zum Ersetzen einfach neu eingeben.' : 'Nur für Cloud-Dienste nötig'}
                 onChange={(e) => patchProfile(current.id, { apiKey: e.target.value })}
               />
             </dd>
@@ -480,7 +480,7 @@ function AiSettingsPanel(): React.ReactElement {
                 className="ai-input"
                 value={current.visionModel ?? ''}
                 list="ai-model-list"
-                placeholder="leer = dasselbe Modell"
+                placeholder="Leer lassen für dasselbe Modell"
                 onChange={(e) => patchProfile(current.id, { visionModel: e.target.value })}
               />
             </dd>
@@ -509,8 +509,8 @@ function AiSettingsPanel(): React.ReactElement {
             </ul>
           )}
           <p className="backstage-hint">
-            Nach dem Prüfen schlagen die beiden Modellfelder die Namen vor, die der Dienst wirklich
-            anbietet. Handschrift wird vom Seh-Modell gelesen; dafür muss es Bilder verstehen
+            Nach dem Prüfen schlagen die beiden Modellfelder die Namen vor, die der Dienst tatsächlich
+            anbietet. Handschrift liest das Seh-Modell, es muss also Bilder verstehen können
             (z. B. gemma4). Das Ergebnis landet neben der Seite in einer .ink.json und wird nur neu
             berechnet, wenn sich die Striche geändert haben.
           </p>

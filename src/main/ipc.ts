@@ -303,7 +303,7 @@ export async function importExternalFile(win: BrowserWindow, file: string): Prom
     await spacesReady.catch(() => undefined)
     const target = vault.reachableSpaces()[0]
     if (!target) {
-      tell('Zum Importieren zuerst einen Speicherort einrichten.')
+      tell('Richte zuerst einen Speicherort ein, dann kannst du importieren.')
       return
     }
     const created = await archive.importNotebook(file, target.id)

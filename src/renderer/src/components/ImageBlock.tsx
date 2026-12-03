@@ -55,7 +55,7 @@ export function ImageBlock({ el, sectionPath, selected }: Props): React.ReactEle
       onPointerDown={drag}
     >
       <img src={assetUrl(sectionPath, el.asset)} alt="" draggable={false} loading="lazy" decoding="async" />
-      <div className="image-block-resize" onPointerDown={resize} title="Größe ändern" />
+      <div className="image-block-resize" onPointerDown={resize} title="Grösse ändern" />
     </div>
   )
 }

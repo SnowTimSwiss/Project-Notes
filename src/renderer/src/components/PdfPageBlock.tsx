@@ -162,7 +162,7 @@ export function PdfPageBlock({ el, sectionPath, selected }: Props): React.ReactE
       ) : (
         <canvas ref={canvasRef} className="pdf-page-canvas" />
       )}
-      <div className="image-block-resize" onPointerDown={resize} title="Größe ändern" />
+      <div className="image-block-resize" onPointerDown={resize} title="Grösse ändern" />
     </div>
   )
 }

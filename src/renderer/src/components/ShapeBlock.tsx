@@ -290,7 +290,7 @@ export function ShapeBlock({ el, selected }: Props): React.ReactElement {
           />
         </>
       )}
-      {selected && !open && <div className="shape-resize" onPointerDown={resize} title="Größe ändern" />}
+      {selected && !open && <div className="shape-resize" onPointerDown={resize} title="Grösse ändern" />}
     </div>
   )
 }

@@ -6,17 +6,17 @@ const OPTIONS: { mode: PdfImportMode; title: string; hint: string }[] = [
   {
     mode: 'printout',
     title: 'Ausdruck einfügen',
-    hint: 'Seiten als Bilder auf die Seite zeichnen — direkt beschreib- und markierbar.'
+    hint: 'Die Seiten kommen als Bilder auf die Seite. Du kannst direkt darauf schreiben und markieren.'
   },
   {
     mode: 'printout+link',
     title: 'Ausdruck + Datei',
-    hint: 'Seiten als Bilder, zusätzlich die Originaldatei als Anlage zum Öffnen.'
+    hint: 'Die Seiten als Bilder, dazu die Originaldatei als Anhang zum Öffnen.'
   },
   {
     mode: 'link',
-    title: 'Nur Dateianlage',
-    hint: 'Kein Ausdruck — nur ein Anhang, den man mit der Systemanwendung öffnet.'
+    title: 'Nur als Anhang',
+    hint: 'Kein Ausdruck, nur ein Anhang, der sich mit dem passenden Programm öffnen lässt.'
   }
 ]
 
@@ -63,7 +63,7 @@ export function ImportDialog(): React.ReactElement | null {
           ))}
         </div>
         <button className="ghost small import-dialog-cancel" disabled={busy} onClick={() => cancelImport()}>
-          {busy ? 'Fügt ein …' : 'Abbrechen'}
+          {busy ? 'Wird eingefügt …' : 'Abbrechen'}
         </button>
       </div>
     </div>

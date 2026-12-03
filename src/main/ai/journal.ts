@@ -107,7 +107,7 @@ export async function undoLastTurn(ctx: ToolContext): Promise<string[]> {
       // Einen Schritt, der sich nicht mehr umkehren lässt (Datei von Hand verschoben), nicht
       // den ganzen Rückweg abbrechen lassen — der Rest ist trotzdem zurücknehmbar.
       notes.push(
-        `NICHT zurückgenommen: ${change.label} — ${err instanceof Error ? err.message : String(err)}`
+        `NICHT zurückgenommen: ${change.label} (${err instanceof Error ? err.message : String(err)})`
       )
     }
   }

@@ -70,7 +70,7 @@ function RecordingBadge(): React.ReactElement | null {
     <button
       className="recording-badge"
       onClick={() => void stopRecording()}
-      title={`Aufnahme läuft auf „${recording.pageTitle}“ — klicken zum Stoppen`}
+      title={`Aufnahme läuft auf „${recording.pageTitle}“. Zum Stoppen klicken`}
     >
       <span className="recording-dot" />
       Aufnahme {formatElapsed(now - recording.startedAt)}
@@ -104,7 +104,7 @@ const BACKGROUNDS: { id: PageBackground; label: string }[] = [
 ]
 
 const STYLES: { label: string; tag: string }[] = [
-  { label: 'Fließtext', tag: 'P' },
+  { label: 'Fliesstext', tag: 'P' },
   { label: 'Titel', tag: 'H1' },
   { label: 'Überschrift 1', tag: 'H2' },
   { label: 'Überschrift 2', tag: 'H3' }
@@ -689,7 +689,7 @@ export function Ribbon(): React.ReactElement {
             <Group label="Tags">
               <TagMenu
                 onPick={(id) => {
-                  if (!applyTag(id)) setNotice('Für ein Tag zuerst in einen Textblock klicken.')
+                  if (!applyTag(id)) setNotice('Klick zuerst in einen Textblock, um ein Tag zu setzen.')
                 }}
                 onOverview={() => setTagsOpen(true)}
               />
@@ -724,7 +724,7 @@ export function Ribbon(): React.ReactElement {
               <button
                 className={`rb-btn rb-btn-wide${aiOpen ? ' is-active' : ''}`}
                 onClick={() => setAiOpen(!aiOpen)}
-                title="Fragen zu den Notizen stellen — der Assistent sucht, liest Seiten und sieht sich Handschrift und Skizzen an"
+                title="Stell Fragen zu deinen Notizen. Der Assistent sucht, liest Seiten und schaut sich Handschrift und Skizzen an."
               >
                 <SparkIcon size={18} />
                 <span>{aiOpen ? 'Assistent zu' : 'Assistent'}</span>
@@ -750,7 +750,7 @@ export function Ribbon(): React.ReactElement {
               <button
                 className={`rb-btn rb-btn-wide${tool === 'select' ? ' is-active' : ''}`}
                 onClick={() => setTool('select')}
-                title="Zurück zum Zeigen und Schreiben"
+                title="Zurück zum Auswählen und Schreiben"
               >
                 <span>Zeiger</span>
               </button>
@@ -791,10 +791,10 @@ export function Ribbon(): React.ReactElement {
                 className="rb-btn rb-btn-wide"
                 onClick={() => fileInput.current?.click()}
                 disabled={inserting || noPage}
-                title="PDF-Folien und Bilder kommen auf die Seite, alles andere hängt als Anlage daran (geht auch per Drag & Drop)"
+                title="PDFs und Bilder kommen direkt auf die Seite, alles andere wird als Anhang eingefügt (geht auch per Drag & Drop)"
               >
                 <ImageIcon size={18} />
-                <span>{inserting ? 'fügt ein …' : 'Datei einfügen'}</span>
+                <span>{inserting ? 'Wird eingefügt …' : 'Datei einfügen'}</span>
               </button>
               {/* Bewusst ohne accept-Filter: was sich nicht drucken lässt, wird zur Anlage. */}
               <input ref={fileInput} type="file" multiple hidden onChange={(e) => void onFiles(e)} />
@@ -807,7 +807,7 @@ export function Ribbon(): React.ReactElement {
                 onPointerDown={keepFocus}
                 onClick={() => setLinkPicker({ fromAt: false })}
                 disabled={noPage}
-                title="Verknüpfung auf eine andere Seite (Strg+K) — im Text genügt ein @"
+                title="Verknüpfung zu einer anderen Seite (Strg+K). Im Text reicht auch ein @"
               >
                 <LinkIcon size={18} />
                 <span>Verknüpfung</span>
@@ -818,8 +818,8 @@ export function Ribbon(): React.ReactElement {
                 disabled={!recording && noPage}
                 title={
                   recording
-                    ? `Aufnahme läuft auf „${recording.pageTitle}“ — hier stoppen`
-                    : 'Nimmt Ton auf und hängt ihn beim Stoppen an diese Seite — läuft weiter, auch wenn man zwischendurch auf eine andere Seite wechselt'
+                    ? `Aufnahme läuft auf „${recording.pageTitle}“. Hier stoppen`
+                    : 'Nimmt Ton auf und hängt ihn beim Stoppen an diese Seite. Die Aufnahme läuft weiter, auch wenn du zwischendurch die Seite wechselst.'
                 }
               >
                 <MicIcon size={18} />
@@ -836,7 +836,7 @@ export function Ribbon(): React.ReactElement {
                   className={`rb-btn rb-btn-shape${tool === 'shape' && shapeKind === sh.id ? ' is-active' : ''}`}
                   onClick={() => pickShape(sh.id)}
                   disabled={noPage}
-                  title={`${sh.label} aufziehen — danach geht es automatisch zurück zum Zeiger`}
+                  title={`${sh.label} aufziehen. Danach ist automatisch wieder der Zeiger aktiv`}
                 >
                   <ShapePreview
                     shape={sh.id}
@@ -861,7 +861,7 @@ export function Ribbon(): React.ReactElement {
               />
               <ColorMenu
                 label="Füllung"
-                title="Füllfarbe — oder ganz ohne, dann wird die Form zum Rahmen"
+                title="Füllfarbe. Ohne Füllung wird die Form zum Rahmen"
                 colors={FILL_COLORS}
                 underline={shapeFill ?? 'transparent'}
                 wide

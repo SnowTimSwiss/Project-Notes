@@ -34,7 +34,7 @@ async function listFiles(root: string, dir = ''): Promise<{ path: string; size: 
       if (entry.name !== '.trash') out.push(...(await listFiles(root, rel)))
     } else if (entry.isFile()) {
       if (entry.name.endsWith(PLACEHOLDER_SUFFIX)) {
-        throw new Error('Das Notizbuch enthält noch nicht heruntergeladene Nextcloud-Dateien. Bitte erst fertig synchronisieren lassen.')
+        throw new Error('Das Notizbuch enthält Nextcloud-Dateien, die noch nicht heruntergeladen sind. Warte bitte, bis alles synchronisiert ist.')
       }
       out.push({ path: rel, size: (await fs.stat(join(root, rel))).size })
     }
@@ -70,7 +70,7 @@ export async function exportNotebook(notebookPath: string, destFile: string): Pr
       await write(header)
       for (const f of files) {
         const data = await fs.readFile(join(root, f.path))
-        if (data.length !== f.size) throw new Error(`Datei hat sich während des Exports geändert: ${f.path}`)
+        if (data.length !== f.size) throw new Error(`Eine Datei hat sich während des Exports geändert: ${f.path}`)
         await write(data)
       }
       gz.end()

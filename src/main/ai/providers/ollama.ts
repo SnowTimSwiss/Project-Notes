@@ -103,7 +103,7 @@ export function ollamaProvider(config: ProviderConfig): Provider {
         const detail = await res.text().catch(() => '')
         throw new ProviderError(
           res.status === 404
-            ? `Modell „${req.model}" ist nicht da. Erst \`ollama pull ${req.model}\` ausführen.`
+            ? `Modell „${req.model}" ist nicht installiert. Führ zuerst \`ollama pull ${req.model}\` aus.`
             : `${config.apiKey ? 'Ollama Cloud' : 'Ollama'} antwortete ${res.status}: ${detail.slice(0, 300)}`
         )
       }

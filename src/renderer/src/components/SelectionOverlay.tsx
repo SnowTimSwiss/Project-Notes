@@ -212,7 +212,7 @@ export function SelectionOverlay({ zoom }: Props): React.ReactElement | null {
       style={{ left: minX, top: minY, width: maxX - minX, height: maxY - minY }}
       onPointerDown={startDrag}
     >
-      <div className="selection-resize" onPointerDown={startResize} title="Größe ändern" />
+      <div className="selection-resize" onPointerDown={startResize} title="Grösse ändern" />
     </div>
   )
 }

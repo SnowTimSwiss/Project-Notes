@@ -125,9 +125,9 @@ export function openAiCompatProvider(config: ProviderConfig): Provider {
         const detail = await res.text().catch(() => '')
         throw new ProviderError(
           res.status === 401
-            ? 'Der API-Schlüssel wurde abgelehnt — in den Einstellungen prüfen.'
+            ? 'Der API-Schlüssel wurde abgelehnt. Bitte prüf ihn in den Einstellungen.'
             : res.status === 429
-              ? 'Kontingent erschöpft (Rate-Limit). Später nochmal oder auf ein lokales Modell wechseln.'
+              ? 'Das Kontingent ist aufgebraucht (Rate-Limit). Versuch es später nochmal oder wechsle auf ein lokales Modell.'
               : `Anbieter antwortete ${res.status}: ${detail.slice(0, 300)}`
         )
       }

@@ -392,7 +392,7 @@ export const useStore = create<State>((set, get) => ({
     const belongs = (file: string | null): boolean => !!file && file.startsWith(`${id}/`)
     // Eine laufende Aufnahme schreibt beim Stoppen in ihren Speicherort — dann lieber nichts tun.
     if (state.recording && belongs(state.recording.file)) {
-      state.setNotice('Diese Aufnahme läuft gerade. Bitte zuerst stoppen, dann den Speicherort entfernen.')
+      state.setNotice('Hier läuft gerade eine Aufnahme. Stopp sie zuerst, dann kannst du den Speicherort entfernen.')
       return
     }
     if (state.dirty && belongs(state.currentFile)) await state.save()
@@ -445,7 +445,7 @@ export const useStore = create<State>((set, get) => ({
     })
     if ((loaded.page.v ?? 1) > SCHEMA_VERSION) {
       get().setNotice(
-        'Diese Seite wurde mit einer neueren Version von Project Notes gespeichert. Bitte die App aktualisieren, damit nichts verloren geht.'
+        'Diese Seite wurde mit einer neueren Version von Project Notes gespeichert. Bitte aktualisiere die App, damit nichts verloren geht.'
       )
     }
     rememberLast({
@@ -465,7 +465,7 @@ export const useStore = create<State>((set, get) => ({
     const state = get()
     const inside = (file: string | null): boolean => !!file && file.startsWith(`${path}/`)
     if (state.recording && inside(state.recording.file)) {
-      state.setNotice('In diesem Notizbuch läuft gerade eine Aufnahme. Bitte zuerst stoppen.')
+      state.setNotice('In diesem Notizbuch läuft gerade eine Aufnahme. Stopp sie bitte zuerst.')
       return
     }
     if (state.dirty && inside(state.currentFile)) await state.save()
@@ -521,7 +521,7 @@ export const useStore = create<State>((set, get) => ({
       mtimeMs: res.mtimeMs,
       dirty: get().rev !== rev,
       notice: res.conflictFile
-        ? `Fremde Fassung gesichert als „${res.conflictFile}“ — deine Änderungen sind erhalten.`
+        ? `Die andere Fassung wurde als „${res.conflictFile}“ gesichert. Deine Änderungen sind erhalten.`
         : get().notice
     })
   },
@@ -832,7 +832,7 @@ export const useStore = create<State>((set, get) => ({
     const section = get().sectionPath()
     const page = get().page
     if (!file || !section || !page) {
-      get().setNotice('Erst eine Seite öffnen, bevor eine Aufnahme starten kann.')
+      get().setNotice('Öffne zuerst eine Seite, dann kannst du eine Aufnahme starten.')
       return
     }
     let handle: RecordingHandle
@@ -844,12 +844,12 @@ export const useStore = create<State>((set, get) => ({
       const name = err instanceof Error ? err.name : ''
       get().setNotice(
         name === 'NotAllowedError'
-          ? 'Mikrofon-Freigabe verweigert.'
+          ? 'Der Zugriff aufs Mikrofon wurde verweigert.'
           : name === 'NotFoundError'
-            ? 'Kein Mikrofon gefunden.'
+            ? 'Es wurde kein Mikrofon gefunden.'
             : name === 'NotReadableError'
-              ? 'Mikrofon ist belegt — eine andere App greift darauf zu.'
-              : `Mikrofon liess sich nicht starten (${err instanceof Error ? err.message : String(err)}).`
+              ? 'Das Mikrofon wird gerade von einer anderen App benutzt.'
+              : `Das Mikrofon konnte nicht gestartet werden (${err instanceof Error ? err.message : String(err)}).`
       )
       return
     }
@@ -871,18 +871,18 @@ export const useStore = create<State>((set, get) => ({
     try {
       ;({ bytes, ext } = await current.handle.stop())
     } catch {
-      get().setNotice('Aufnahme liess sich nicht beenden — der Ton ist verloren.')
+      get().setNotice('Die Aufnahme konnte nicht beendet werden. Der Ton ist leider verloren.')
       return
     }
     if (!bytes.length) {
-      get().setNotice('Die Aufnahme ist leer geblieben — vom Mikrofon kam kein Ton.')
+      get().setNotice('Die Aufnahme ist leer, vom Mikrofon kam kein Ton.')
       return
     }
     const durationSec = Math.round((Date.now() - rec.startedAt) / 1000)
 
     const asset = await window.notes.importAsset(current.sectionPath, bytes, ext).catch(() => null)
     if (!asset) {
-      get().setNotice('Aufnahme konnte nicht gespeichert werden.')
+      get().setNotice('Die Aufnahme konnte nicht gespeichert werden.')
       return
     }
 
@@ -916,7 +916,7 @@ export const useStore = create<State>((set, get) => ({
       await window.notes.writePage(current.file, loaded.page, loaded.mtimeMs)
       get().setNotice(`Aufnahme zu „${loaded.page.title}“ hinzugefügt.`)
     } catch {
-      get().setNotice('Aufnahme aufgenommen, liess sich aber nicht auf der Seite speichern.')
+      get().setNotice('Die Aufnahme ist fertig, konnte aber nicht auf der Seite gespeichert werden.')
     }
   }
 }))

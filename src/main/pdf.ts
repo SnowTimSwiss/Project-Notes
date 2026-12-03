@@ -20,7 +20,7 @@ export function buildPdf(images: string[]): Buffer {
   const pages = images.map((data) => {
     const image = decodePng(data)
     const { width, height } = image.getSize()
-    if (!width || !height) throw new Error('Eine Seite liess sich nicht in ein Bild umwandeln.')
+    if (!width || !height) throw new Error('Eine Seite konnte nicht in ein Bild umgewandelt werden.')
     let w = WIDTH_PT
     let h = (WIDTH_PT * height) / width
     if (h > MAX_HEIGHT_PT) {

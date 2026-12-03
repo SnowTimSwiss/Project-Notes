@@ -13,7 +13,7 @@ import { PlusIcon } from './icons.js'
 const STARTERS = [
   { icon: '❓', text: 'Worum geht es auf dieser Seite?' },
   { icon: '🔍', text: 'Wo habe ich etwas über … notiert?' },
-  { icon: '✍️', text: 'Schreib unten eine kurze Zusammenfassung dieser Seite dazu.' },
+  { icon: '✍️', text: 'Schreib unten auf die Seite eine kurze Zusammenfassung.' },
   { icon: '✏️', text: 'Lies die Handschrift auf dieser Seite vor.' }
 ]
 
@@ -127,7 +127,7 @@ function Message({ message, onUndo }: { message: AiMessage; onUndo: () => void }
           ) : (
             <>
               <span>
-                {message.changes.count} Änderung(en) an deinen Notizen.
+                {message.changes.count === 1 ? '1 Änderung' : `${message.changes.count} Änderungen`} an deinen Notizen.
               </span>
               <button onClick={onUndo}>zurücknehmen</button>
             </>
@@ -217,8 +217,8 @@ export function AiPanel({ onCollapse }: { onCollapse: () => void }): React.React
             <p className="ai-empty-lead">
               Fragen zu {pageTitle ? <b>{pageTitle}</b> : 'deinen Notizen'}.
               <br />
-              Der Assistent sucht im ganzen Vault, liest Seiten und sieht sich Handschrift und
-              Skizzen an, wenn es nötig ist — was er dabei anfasst, steht mit im Verlauf.
+              Der Assistent durchsucht den ganzen Vault, liest Seiten und schaut sich bei Bedarf
+              Handschrift und Skizzen an. Was er dabei öffnet oder ändert, siehst du im Verlauf.
             </p>
             <div className="ai-starters">
               {STARTERS.map((starter) => (
@@ -292,13 +292,13 @@ export function AiPanel({ onCollapse }: { onCollapse: () => void }): React.React
             className="ai-newchat"
             onClick={clear}
             disabled={!messages.length}
-            title="Neuer Chat — Verlauf verwerfen"
+            title="Neuer Chat (der bisherige Verlauf wird gelöscht)"
           >
             <PlusIcon size={14} />
           </button>
           <label
             className="ai-confirm-toggle"
-            title="Bevor der Assistent etwas überschreibt oder löscht, zeigt er die Änderung und wartet auf dein OK"
+            title="Bevor der Assistent etwas überschreibt oder löscht, zeigt er dir die Änderung und wartet auf dein OK."
           >
             <input type="checkbox" checked={confirmEdits} onChange={(e) => setConfirmEdits(e.target.checked)} />
             vorher fragen

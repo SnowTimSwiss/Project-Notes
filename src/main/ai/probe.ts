@@ -60,7 +60,7 @@ export async function probeProfile(cfg: AiProfile): Promise<AiProbeStep[]> {
       steps.push({
         name: 'Werkzeuge',
         ok: false,
-        detail: 'Das Modell ruft keine Werkzeuge auf. Ohne das kann der Assistent keine Notizen lesen — ein anderes Modell wählen.'
+        detail: 'Das Modell ruft keine Werkzeuge auf. Ohne Werkzeuge kann der Assistent deine Notizen nicht lesen. Wähl bitte ein anderes Modell.'
       })
     } else {
       messages.push({ role: 'assistant', content: first.value.content, toolCalls: first.value.toolCalls })
@@ -99,8 +99,8 @@ export async function probeProfile(cfg: AiProfile): Promise<AiProbeStep[]> {
       name: 'Bilder',
       ok,
       detail: ok
-        ? `${visionModel} sieht Bilder — Handschrift lesen geht`
-        : `${visionModel} hat das Bild nicht erkannt („${value.content.trim().slice(0, 40)}") — für Handschrift ein Seh-Modell eintragen`
+        ? `${visionModel} versteht Bilder und kann Handschrift lesen`
+        : `${visionModel} hat das Bild nicht erkannt („${value.content.trim().slice(0, 40)}"). Für Handschrift bitte ein Seh-Modell eintragen`
     })
   } catch (err) {
     steps.push({ name: 'Bilder', ok: false, detail: `${visionModel}: ${errorText(err)}` })

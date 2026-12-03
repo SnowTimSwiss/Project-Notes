@@ -59,7 +59,7 @@ export async function exportPdf(scope: ExportScope): Promise<void> {
       await new Promise((r) => setTimeout(r, 0))
     }
     if (!images.length) {
-      setNotice('Alle Seiten sind leer — es gibt nichts zu exportieren.')
+      setNotice('Alle Seiten sind leer, es gibt nichts zu exportieren.')
       return
     }
     const name = scope.kind === 'page' ? scope.title : scope.name

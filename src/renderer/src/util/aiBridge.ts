@@ -77,8 +77,8 @@ export async function handleAiInvoke(
       await state.save()
       state.setNotice(
         payload.undo === true
-          ? `Zurückgenommen: ${ops.length} Änderung(en) des Assistenten.`
-          : `Der Assistent hat ${ops.length} Änderung(en) vorgenommen — Strg+Z nimmt sie zurück.`,
+          ? `Zurückgenommen: ${ops.length === 1 ? 'eine Änderung' : `${ops.length} Änderungen`} des Assistenten.`
+          : `Der Assistent hat ${ops.length === 1 ? 'eine Änderung' : `${ops.length} Änderungen`} gemacht. Mit Strg+Z nimmst du sie zurück.`,
         'ai-edit'
       )
       return true

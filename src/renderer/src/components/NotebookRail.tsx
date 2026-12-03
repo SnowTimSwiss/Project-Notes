@@ -169,7 +169,7 @@ export function NotebookRail({ onCollapse }: { onCollapse?: () => void }): React
   }
 
   const trash = async (path: string, label: string, isNotebook: boolean): Promise<void> => {
-    if (!confirm(`„${label}“ in den Papierkorb seines Speicherorts verschieben?`)) return
+    if (!confirm(`„${label}“ in den Papierkorb verschieben?`)) return
     await window.notes.trashEntry(path)
     if (isNotebook && activeNotebook === path) setActiveNotebook(null)
     if (!isNotebook && activeSection === path) setActiveSection(null)
@@ -432,8 +432,8 @@ export function NotebookRail({ onCollapse }: { onCollapse?: () => void }): React
             onContextMenu={(e) => sectionMenu(e, notebookPath, sec)}
             title={
               hasChildren
-                ? `Abschnittsgruppe „${sec.name}“ — Rechtsklick für Unterabschnitt, Farbe, Umbenennen`
-                : `Abschnitt „${sec.name}“ — Rechtsklick für Farbe, Umbenennen, Papierkorb`
+                ? `Abschnittsgruppe „${sec.name}“. Rechtsklick für Unterabschnitt, Farbe und Umbenennen`
+                : `Abschnitt „${sec.name}“. Rechtsklick für Farbe, Umbenennen und Papierkorb`
             }
           >
             <span className="section-tab" style={{ background: secColor }} />
@@ -499,7 +499,7 @@ export function NotebookRail({ onCollapse }: { onCollapse?: () => void }): React
           }}
           onClick={() => selectNotebook(nb.path)}
           onContextMenu={(e) => notebookMenu(e, nb)}
-          title={`Notizbuch „${nb.name}“ — Rechtsklick für Farbe, Umbenennen, Papierkorb`}
+          title={`Notizbuch „${nb.name}“. Rechtsklick für Farbe, Umbenennen und Papierkorb`}
         >
           <span className="nb-spine" style={{ background: color }} />
           <button
@@ -547,8 +547,8 @@ export function NotebookRail({ onCollapse }: { onCollapse?: () => void }): React
             Ordner hinzufügen
           </button>
           <p className="hint">
-            Tipp: einen Ordner in deiner Nextcloud nehmen — dann synct alles von selbst. Mehrere Orte
-            gehen auch, z. B. Nextcloud und Firmenserver.
+            Tipp: Nimm einen Ordner in deiner Nextcloud, dann wird alles automatisch synchronisiert.
+            Du kannst auch mehrere Orte einrichten, z. B. Nextcloud und Firmenserver.
           </p>
         </div>
       </aside>
@@ -607,7 +607,7 @@ export function NotebookRail({ onCollapse }: { onCollapse?: () => void }): React
             >
               <div
                 className="space-head"
-                title={`Speicherort „${sp.name}“ — ${sp.path}`}
+                title={`Speicherort „${sp.name}“ (${sp.path})`}
                 onContextMenu={(e) => spaceMenu(e, sp)}
               >
                 <button

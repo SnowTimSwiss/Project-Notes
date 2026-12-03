@@ -59,7 +59,7 @@ export function FileBlock({ el, sectionPath, selected }: Props): React.ReactElem
       return
     }
     const error = await window.notes.openAsset(sectionPath, el.asset)
-    if (error) setNotice(`„${el.name}“ liess sich nicht öffnen: ${error}`)
+    if (error) setNotice(`„${el.name}“ konnte nicht geöffnet werden: ${error}`)
   }
 
   return (
@@ -69,7 +69,7 @@ export function FileBlock({ el, sectionPath, selected }: Props): React.ReactElem
       data-el-id={el.id}
       onPointerDown={drag}
       onDoubleClick={() => void open()}
-      title={`${el.name} — Doppelklick öffnet die Datei`}
+      title={`${el.name} (Doppelklick zum Öffnen)`}
     >
       <span className="file-icon">
         <PaperclipIcon size={18} />

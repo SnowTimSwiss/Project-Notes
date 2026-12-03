@@ -81,7 +81,7 @@ export default function App(): React.ReactElement {
       if (change.file !== state.currentFile) return
       if (state.dirty) {
         state.setNotice(
-          'Diese Seite wurde auf einem anderen Gerät geändert. Beim nächsten Speichern wird die fremde Fassung als Konfliktkopie gesichert.'
+          'Diese Seite wurde auf einem anderen Gerät geändert. Beim nächsten Speichern wird die andere Fassung als Konfliktkopie aufbewahrt.'
         )
       } else {
         void state.reloadPage()
@@ -311,13 +311,13 @@ export default function App(): React.ReactElement {
               <h1>Project Notes</h1>
               <p>
                 {spaces.length
-                  ? 'Links ein Notizbuch und einen Abschnitt anlegen, dann eine Seite öffnen.'
-                  : 'Zuerst einen Speicherort wählen — am besten einen Ordner in der Nextcloud, dann synchronisiert sich alles von selbst.'}
+                  ? 'Leg links ein Notizbuch und einen Abschnitt an und öffne dann eine Seite.'
+                  : 'Wähl zuerst einen Speicherort. Am besten nimmst du einen Ordner in deiner Nextcloud, dann wird alles automatisch synchronisiert.'}
               </p>
               <ul className="welcome-hints">
-                <li>Irgendwo auf die Seite klicken und lostippen.</li>
-                <li>Mit dem Stift direkt zeichnen — egal welches Werkzeug aktiv ist.</li>
-                <li>Ein Finger schiebt die Seite, zwei Finger zoomen.</li>
+                <li>Klick irgendwo auf die Seite und fang an zu tippen.</li>
+                <li>Mit dem Stift kannst du immer direkt zeichnen, egal welches Werkzeug gerade aktiv ist.</li>
+                <li>Mit einem Finger verschiebst du die Seite, mit zwei Fingern zoomst du.</li>
               </ul>
             </div>
           )}

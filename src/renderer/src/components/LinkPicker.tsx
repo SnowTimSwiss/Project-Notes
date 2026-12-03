@@ -57,7 +57,7 @@ export function LinkPicker(): React.ReactElement | null {
   const insertUrl = (href: string): void => {
     const html = `<a href="${escapeHtml(href)}">${escapeHtml(label || query.trim())}</a>`
     if (!insertHtmlAtCaret(html, picker.fromAt)) {
-      setNotice('Für eine Verknüpfung zuerst in einen Textblock klicken.')
+      setNotice('Klick zuerst in einen Textblock, um eine Verknüpfung einzufügen.')
     }
     setPicker(null)
   }
@@ -69,7 +69,7 @@ export function LinkPicker(): React.ReactElement | null {
     )}</a>`
     // Das auslösende „@“ steht noch im Text und wird beim Einfügen verschluckt.
     if (!insertHtmlAtCaret(html, picker.fromAt)) {
-      setNotice('Für eine Verknüpfung zuerst in einen Textblock klicken.')
+      setNotice('Klick zuerst in einen Textblock, um eine Verknüpfung einzufügen.')
     }
     setPicker(null)
   }
@@ -116,8 +116,8 @@ export function LinkPicker(): React.ReactElement | null {
           className="linkpicker-input"
           placeholder={
             label
-              ? `„${label.length > 40 ? `${label.slice(0, 40)}…` : label}“ verknüpfen mit … Seite oder https://…`
-              : 'Seite suchen oder Webadresse einfügen … z. B. studium/analysis oder https://…'
+              ? `„${label.length > 40 ? `${label.slice(0, 40)}…` : label}“ verknüpfen mit einer Seite oder https://…`
+              : 'Seite suchen oder Webadresse einfügen, z. B. studium/analysis oder https://…'
           }
           value={query}
           onChange={(e) => setQuery(e.target.value)}

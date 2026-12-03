@@ -82,10 +82,10 @@ export function TagsPanel(): React.ReactElement | null {
         // Die offene Seite über den Store, damit Strg+Z und die Anzeige stimmen.
         const el = state.page.elements.find((e) => e.id === entry.elId)
         const html = el?.kind === 'text' ? setTagAt(el.html, entry.index, tag) : null
-        if (!el || el.kind !== 'text' || html == null) throw new Error('Die Zeile gibt es so nicht mehr.')
+        if (!el || el.kind !== 'text' || html == null) throw new Error('Diese Zeile gibt es nicht mehr.')
         state.commit([{ t: 'updEl', id: el.id, before: { html: el.html }, after: { html } }])
       } else if (!(await window.notes.setTag(entry.file, entry.elId, entry.index, tag))) {
-        throw new Error('Die Zeile gibt es so nicht mehr.')
+        throw new Error('Diese Zeile gibt es nicht mehr.')
       }
       setEntries((list) =>
         (list ?? []).map((e) =>
@@ -144,12 +144,12 @@ export function TagsPanel(): React.ReactElement | null {
         </div>
 
         <div className="tagspanel-list">
-          {error && <div className="tagspanel-empty">Konnte die Tags nicht lesen: {error}</div>}
+          {error && <div className="tagspanel-empty">Die Tags konnten nicht gelesen werden: {error}</div>}
           {!error && entries === null && <div className="tagspanel-empty">Wird gelesen …</div>}
           {!error && entries !== null && groups.length === 0 && (
             <div className="tagspanel-empty">
               {filter === 'open'
-                ? 'Keine offenen Aufgaben. Mit Strg+1 setzt du in einem Textblock eine Aufgabe.'
+                ? 'Keine offenen Aufgaben. Mit Strg+1 machst du eine Zeile in einem Textblock zur Aufgabe.'
                 : 'Nichts mit diesem Tag gefunden.'}
             </div>
           )}

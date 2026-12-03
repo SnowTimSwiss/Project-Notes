@@ -109,7 +109,7 @@ function abs(relPath: string): string {
   const { space, rest } = locate(relPath)
   const target = resolve(space.path, rest)
   if (target !== space.path && !target.startsWith(space.path + sep)) {
-    throw new Error(`Pfad liegt außerhalb des Speicherorts: ${relPath}`)
+    throw new Error(`Der Pfad liegt ausserhalb des Speicherorts: ${relPath}`)
   }
   return target
 }
@@ -122,7 +122,7 @@ export function absPath(relPath: string): string {
 /** Vault-Pfad zu einem absoluten Pfad; der Speicherort wird über den längsten Ordner-Präfix gefunden. */
 function rel(absolute: string): string {
   const space = spaces.find((s) => absolute === s.path || absolute.startsWith(s.path + sep))
-  if (!space) throw new Error(`Pfad liegt in keinem Speicherort: ${absolute}`)
+  if (!space) throw new Error(`Der Pfad liegt in keinem Speicherort: ${absolute}`)
   const inside = relative(space.path, absolute).split(sep).filter(Boolean)
   return [space.id, ...inside].join('/')
 }
@@ -574,7 +574,7 @@ export async function assertNoPlaceholders(dir: string): Promise<void> {
  * Original entfernt — ein Abbruch mittendrin hinterlässt das Original unberührt.
  */
 export async function moveNotebook(relPath: string, targetSpaceId: string): Promise<string> {
-  if (relPath.split('/').length !== 2) throw new Error('Nur ganze Notizbücher lassen sich so verschieben.')
+  if (relPath.split('/').length !== 2) throw new Error('Auf diese Weise lassen sich nur ganze Notizbücher verschieben.')
   const from = abs(relPath)
   const { space: source } = locate(relPath)
   const { space: target } = locate(targetSpaceId)

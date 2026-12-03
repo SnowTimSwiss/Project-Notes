@@ -87,7 +87,7 @@ export function PageList({ onCollapse }: { onCollapse?: () => void }): React.Rea
   }
 
   const trash = async (path: string, label: string): Promise<void> => {
-    if (!confirm(`„${label}“ in den Papierkorb des Vaults verschieben?`)) return
+    if (!confirm(`„${label}“ in den Papierkorb verschieben?`)) return
     await window.notes.trashEntry(path)
     await refreshTree()
   }
@@ -172,7 +172,7 @@ export function PageList({ onCollapse }: { onCollapse?: () => void }): React.Rea
               setDragOver(null)
             }}
             onContextMenu={(e) => pageMenu(e, p)}
-            title={`„${p.title}“ — Rechtsklick für Umbenennen und Papierkorb`}
+            title={`„${p.title}“. Rechtsklick für Umbenennen und Papierkorb`}
           >
             {renaming === p.file || justCreatedPage === p.file ? (
               <InlineRename initial={p.title} onDone={(n) => void rename(p.file, n)} />

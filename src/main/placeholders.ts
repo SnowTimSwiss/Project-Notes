@@ -67,5 +67,5 @@ export async function ensureLocal(path: string, timeoutMs = 30_000): Promise<voi
     await new Promise((r) => setTimeout(r, 300))
     if (await exists(path)) return
   }
-  throw new Error(`Die Datei wird noch von Nextcloud heruntergeladen: ${path}`)
+  throw new Error(`Nextcloud lädt die Datei noch herunter: ${path}`)
 }
