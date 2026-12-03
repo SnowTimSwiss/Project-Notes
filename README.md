@@ -2,40 +2,41 @@
 
 [Deutsch](README.de.md) · [Contributing](CONTRIBUTING.md) · [AI disclosure](AI_DISCLOSURE.md) · [License: GPL-3.0-or-later](LICENSE)
 
-A desktop note-taking app in the spirit of OneNote: an open canvas instead of page margins, pen
-and keyboard as equals, and everything stored as readable files in a folder of your choice with easy sync over proton-drive, nextcloud or similar
+Project Notes is a desktop note-taking app in the spirit of OneNote. You get an open canvas instead
+of fixed page margins, pen and keyboard work equally well, and every note is a readable file in a
+folder you choose. That makes syncing easy with Proton Drive, Nextcloud or anything similar.
 
-It comes with a built-in ai-assistant: it reads text, handwriting,
-inserted PDF pages and attached Office files, and it can create and edit pages. It can run
-entirely locally via [Ollama](https://ollama.com) or via an openai-compatible api.
+There's also a built-in assistant. It reads typed text, handwriting, inserted PDF pages and
+attached Office files, and it can create and edit pages for you. It runs entirely on your own
+machine via [Ollama](https://ollama.com), or through any OpenAI-compatible API.
 
-> **Status:** This is a personal project. I build Project Notes for myself and use it every day,
-> and I keep it open source in case it's useful to someone else too. I work on it in my spare
-> time, so things may take a while - but issues, ideas and pull requests are very welcome. The file format and features may still change, so keep backups of
-> notes you care about.
+> **Status:** This is a personal project. I build Project Notes for myself, use it every day and
+> keep it open source in case someone else finds it useful. I work on it in my spare time, so
+> things can take a while. Issues, ideas and pull requests are still very welcome. The file
+> format and features may change, so please keep backups of notes you care about.
 >
-> **Language:** The user interface is currently German only. Translations are welcome - see
-> [CONTRIBUTING.md](CONTRIBUTING.md).
+> **Language:** The interface is German only for now. If you'd like to help with translations,
+> have a look at [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Features
 
-- **Open canvas** with zoom and pan; ruled, grid, dotted or blank background. Text sits on the
-  lines at every zoom level.
-- **Pen** with pressure sensitivity, highlighter, eraser and lasso.
-- **Blocks**: text (bold/italic, headings, lists, indentation, colours), tables, shapes, images,
-  PDF pages, file attachments and audio recordings.
-- **Tags and tasks**: mark lines as a task (clickable checkbox), important, question, idea or
-  definition (ribbon or Ctrl+1…5). *Overview* in the ribbon collects all open tasks and tags
-  across all notebooks.
-- **Links** between pages via `@` -> like a mention in a chat.
+- **Open canvas** with zoom and pan, and a ruled, grid, dotted or blank background. Text stays on
+  the lines at every zoom level.
+- **Pen** with pressure sensitivity, plus highlighter, eraser and lasso.
+- **Blocks** for text (bold, italic, headings, lists, indentation, colours), tables, shapes,
+  images, PDF pages, file attachments and audio recordings.
+- **Tags and tasks:** mark a line as a task with a clickable checkbox, or as important, question,
+  idea or definition (from the ribbon or with Ctrl+1…5). The *Overview* button collects every open
+  task and tag across all notebooks.
+- **Links** between pages: type `@` and pick a page, just like mentioning someone in a chat.
 - **Full-text search** across the whole vault, including transcribed handwriting.
-- **Assistant** in the right-hand column: ask questions, let it search, let it make changes
-  (see below).
-- **Undo** for everything the app does - including what the assistant does.
+- **Assistant** in the right-hand column. Ask it questions, let it search or let it make changes
+  (more below).
+- **Undo** for everything the app does, including whatever the assistant changed.
 
 ## How notes are stored
 
-Notebook, section and page are folders and files, nothing more:
+Notebooks, sections and pages are plain folders and files:
 
 ```
 Vault/
@@ -48,43 +49,44 @@ Vault/
   .trash/                    ← deleted items, by timestamp
 ```
 
-Since version 2 of the file format, strokes no longer live in the page file but in small chunk
-files under `.strokes/`. After a pause in writing, your cloud only has to upload a few KB instead
-of the whole page. Each device writes new strokes into its own chunks, so two devices don't get
-in each other's way. Pages in the old format are read normally and converted on the next save.
+Since version 2 of the file format, strokes are no longer stored in the page file itself but in
+small chunk files under `.strokes/`. When you pause writing, your sync client only has to upload a
+few KB instead of the whole page. Every device writes new strokes into its own chunks, so two
+devices don't get in each other's way. Pages in the old format still open normally and are
+converted the next time they're saved.
 
-Pages **must** live inside a section; a file placed directly in a notebook folder does not show
-up in the window. Writes are atomic, and if the same page was changed on two devices, the app
-creates a conflict copy instead of overwriting anything.
+Pages **must** be inside a section. A file placed directly in a notebook folder won't show up in
+the app. All writes are atomic, and if the same page was changed on two devices, the app creates
+a conflict copy instead of overwriting anything.
 
-A **storage location** is one such `Vault/` folder. You can add several, e.g. one in Nextcloud
-and one on a company server (*File → Storage locations*). Notebooks from all locations are listed
-together, each under the name of its location. Pages can be moved between locations, and whole
-notebooks can be dragged onto another location in the left column (move, including between a
-local folder and Nextcloud).
+A **storage location** is one such `Vault/` folder. You can add several, for example one in
+Nextcloud and one on a company server (*File → Storage locations*). Notebooks from all locations
+appear in one list, grouped under the name of their location. You can move pages between
+locations, and you can drag whole notebooks onto another location in the left column, even from
+a local folder into Nextcloud.
 
-A folder that is currently unreachable is shown as *unreachable* and is never silently
-recreated. Removing a storage location only removes it from the list - the files stay where
-they are.
+If a folder can't be reached right now, it's shown as *unreachable* and never silently recreated.
+Removing a storage location only takes it off the list. The files stay where they are.
 
-**Updates:** New versions are downloaded in the background. Windows and AppImage install them on
-quit. For deb and rpm a notice "Install and restart" appears; since that needs root, the system
-asks for your password. Flatpak updates come through your software manager; the app only points
-out the new version.
+**Updates:** New versions download in the background. On Windows and with the AppImage they're
+installed when you quit. With deb and rpm you'll see an "Install and restart" notice, and since
+that needs root, your system asks for your password. Flatpak updates come through your software
+manager, so the app only tells you that a new version exists.
 
-**Export:** Right-click a notebook, section or page → *Export as PDF*. A notebook can also be
-exported as a single `.projectnotes` file (for sharing or backup). Double-clicking a
-`.projectnotes` file, or *Import notebook* in a storage location's menu, creates it as a new
-notebook.
+**Export:** Right-click a notebook, section or page and choose *Export as PDF*. A notebook can
+also be exported as a single `.projectnotes` file for sharing or backup. Double-click such a file,
+or use *Import notebook* in a storage location's menu, to add it as a new notebook.
 
-**Nextcloud placeholders:** When the Nextcloud client opens a downloaded page, it should not end
-up in a text editor. The packages (deb/rpm/Flatpak) therefore associate the files in the notes
-folder with Project Notes; if the app is already running, nothing further happens.
+**Nextcloud placeholders:** When the Nextcloud client opens a page it just downloaded, it
+shouldn't end up in a text editor. That's why the deb, rpm and Flatpak packages associate the
+files in your notes folder with Project Notes. If the app is already running, nothing else
+happens.
 
 ## The assistant
 
-Set it up under *File → Assistant*. A model is a **profile** made of address, protocol, key and
-model name; you can create several and switch between them in the chat.
+You can set it up under *File → Assistant*. Each model is a **profile** with an address, a
+protocol, a key and a model name. You can create as many as you like and switch between them in
+the chat.
 
 | Source | Address | Protocol |
 |---|---|---|
@@ -92,19 +94,19 @@ model name; you can create several and switch between them in the chat.
 | Ollama Cloud | `https://ollama.com` + key | Ollama |
 | Groq, OpenRouter, Mistral … | e.g. `https://api.groq.com/openai/v1` + key | OpenAI-compatible |
 
-For local use, `ollama serve` and a model with tool use and vision are enough, e.g.
-`ollama pull gemma4`. Each profile has two model slots, because the best tool-use model and the
-best vision model are rarely the same.
+To run it locally, all you need is `ollama serve` and a model that supports tool use and vision,
+for example `ollama pull gemma4`. Each profile has two model slots, because the best model for
+tool use is rarely also the best one for images.
 
-The assistant works from cheap to expensive: first the text outline of a page, then stored
-handwriting, then a PDF's text layer - and only as a last resort an image. Handwriting is
-recognised exactly once and remembered in `<page>.ink.json`; it is only recomputed when the
-strokes change. What the assistant does is shown, expandable, in the history, and every answer
-that changed something has an **"undo"** link.
+The assistant always tries the cheapest option first. It starts with a page's text outline, then
+looks at stored handwriting, then at a PDF's text layer, and only falls back to an image when
+nothing else works. Handwriting is recognised once and remembered in `<page>.ink.json`, and it's
+only recognised again when the strokes change. Everything the assistant does is listed in the
+chat history (click to expand), and every answer that changed something has an **"undo"** link.
 
-**Privacy:** API keys stay in the main process and are never passed to the window. The assistant
-cannot access anything outside the vault folder. With a cloud provider, the content being queried
-leaves your computer - with local Ollama it does not.
+**Privacy:** API keys stay in the main process and are never handed to the window. The assistant
+can't access anything outside your vault folder. If you use a cloud provider, the content it reads
+is sent to that provider. With local Ollama, nothing leaves your computer.
 
 ## Keyboard shortcuts
 
@@ -122,32 +124,32 @@ leaves your computer - with local Ollama it does not.
 
 ## Installation
 
-Prebuilt packages (rpm, deb, AppImage, Flatpak, Windows installer) are attached to the
-[GitHub releases](https://github.com/SnowTimSwiss/Project-Notes/releases).
+Ready-made packages (rpm, deb, AppImage, Flatpak and a Windows installer) are attached to each
+[GitHub release](https://github.com/SnowTimSwiss/Project-Notes/releases).
 
 ## Development
 
-Layout:
+Where things live:
 
-- `src/main/` – Electron main process: vault, search, file watcher, assistant
-- `src/main/ai/` – agent loop, tools, providers, Office formats
-- `src/preload/` – preload bridge (`window.notes`)
-- `src/renderer/` – user interface (React, zustand)
-- `src/shared/` – types and helpers used by both sides
-- `flatpak/` – Flatpak metadata
+- `src/main/`: Electron main process (vault, search, file watcher, assistant)
+- `src/main/ai/`: agent loop, tools, providers, Office formats
+- `src/preload/`: preload bridge (`window.notes`)
+- `src/renderer/`: user interface (React, zustand)
+- `src/shared/`: types and helpers used by both sides
+- `flatpak/`: Flatpak metadata
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
+Please read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
 
 ## AI disclosure
 
-A substantial part of this codebase was written with the help of AI coding assistants, under
-the maintainer's direction and review. Details in [AI_DISCLOSURE.md](AI_DISCLOSURE.md).
+A large part of this codebase was written with AI coding assistants. I direct the work, review
+the changes and test them. More in [AI_DISCLOSURE.md](AI_DISCLOSURE.md).
 
 ## License
 
-Project Notes is free and open-source software: you can redistribute it and/or modify it under the terms of the
-GNU General Public License as published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
+Project Notes is free and open-source software. You can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free Software Foundation, either
+version 3 of the License, or (at your option) any later version.
 
 This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
 even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the

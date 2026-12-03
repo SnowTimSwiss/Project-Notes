@@ -13,7 +13,7 @@ command: project-notes
 #   Nextcloud-Ordner unter $HOME (der Ordner wird beim ersten Start per Dialog gewählt).
 # - filesystem=xdg-run/gvfs: wählt man stattdessen ein per "Mit Server verbinden"
 #   (davs://…) eingehängtes WebDAV-Laufwerk, liegt das unter $XDG_RUNTIME_DIR/gvfs statt
-#   unter $HOME — ohne diese Freigabe sieht die sandboxed App das Verzeichnis nicht.
+#   unter $HOME. Ohne diese Freigabe sieht die sandboxed App das Verzeichnis nicht.
 # - share=network: der KI-Assistent spricht Ollama (lokal wie Cloud) und OpenAI-kompatible
 #   Dienste direkt aus der App an. Ohne diese Freigabe schlägt jede Anfrage fehl, auch an
 #   localhost:11434, weil die Sandbox dann einen eigenen, leeren Netzwerk-Namensraum hat.

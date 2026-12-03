@@ -1,19 +1,20 @@
 # Contributing to Project Notes
 
-Thanks for your interest! Project Notes is a personal project: I build it in my spare time,
-mainly for my own use, and share it in case it helps others. I'm happy about every idea and
-contribution. It just might take a while until I get to it. For bigger changes, opening an
-issue first helps us find a good approach together before you put in a lot of work.
+Thanks for stopping by! Project Notes is a personal project. I build it in my spare time,
+mostly for my own use, and share it in case it helps someone else. Every idea and contribution
+is appreciated, it just might take me a while to get to it. For bigger changes, please open an
+issue first so we can agree on an approach before you put a lot of work in.
 
 ## Ways to help
 
-- **Report bugs** — use the bug report template and include your OS, the package type (rpm,
+- **Report bugs:** use the bug report template and include your OS, the package type (rpm,
   deb, AppImage, Flatpak, Windows) and the app version.
-- **Suggest features** — open a feature request and describe the problem you want solved, not
-  just the solution.
-- **Translations** — the UI is German only for now. If you want to help with English or other
-  languages, please open an issue first so we can agree on how to set up i18n.
-- **Code and docs** — pull requests are welcome, especially for issues discussed beforehand.
+- **Suggest features:** open a feature request and describe the problem you want solved, not
+  only the solution you have in mind.
+- **Translations:** the interface is German only for now. If you'd like to help with English or
+  another language, please open an issue first so we can agree on how to set up i18n.
+- **Code and docs:** pull requests are welcome, especially for issues we've already talked
+  about.
 
 ## Development setup
 
@@ -25,18 +26,18 @@ npm run dev        # development window with hot reload
 npm run typecheck  # must pass before you open a PR
 ```
 
-To try a production build: `npm run app`. Packaging (`npm run dist`, `npm run dist:win`) is
-normally only needed for releases.
+To try a production build, run `npm run app`. Packaging (`npm run dist`, `npm run dist:win`)
+is usually only needed for releases.
 
-See the [README](README.md#development) for an overview of the source layout.
+The [README](README.md#development) has an overview of where things live in the source.
 
 ## Pull requests
 
 1. Fork the repository and create a branch from `main`.
-2. Keep each pull request focused on one change. Unrelated refactoring makes review harder.
+2. Keep each pull request to one change. Unrelated refactoring makes reviewing harder.
 3. Run `npm run typecheck` and test your change in the running app.
 4. If you change the vault file format (`*.page.json`, `.strokes/`, …), existing vaults must
-   keep working: old files have to be read, and only rewritten on save.
+   keep working. Old files have to be readable and should only be rewritten on save.
 5. Describe *what* changed and *why*, and fill in the pull request template.
 
 ### Code style
@@ -49,12 +50,12 @@ See the [README](README.md#development) for an overview of the source layout.
 
 ### Commit messages
 
-Short summary line in imperative mood ("Fix lasso selection on zoom"), optional body explaining
-why. English preferred for new commits.
+A short summary line in imperative mood ("Fix lasso selection on zoom"), optionally followed by
+a body that explains why. English is preferred for new commits.
 
 ## AI-assisted contributions
 
-Allowed, but must be disclosed and reviewed by you. See
+These are fine, as long as you disclose them and review the result yourself. See
 [AI_DISCLOSURE.md](AI_DISCLOSURE.md#ai-assisted-contributions).
 
 ## License of contributions

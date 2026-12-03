@@ -5,7 +5,7 @@
     <glob pattern="*.projectnotes"/>
   </mime-type>
   <!-- Die Dateien im Notizordner. Öffnet das Nextcloud-Programm einen Platzhalter, startet es nach
-       dem Herunterladen das Standardprogramm dieser Datei — ohne eigene Zuordnung wäre das der
+       dem Herunterladen das Standardprogramm dieser Datei. Ohne eigene Zuordnung wäre das der
        Texteditor. -->
   <mime-type type="application/x-projectnotes-data">
     <comment>Project-Notes-Datei</comment>

@@ -7,7 +7,7 @@ How to use:
 3. Paste everything below the line into the GitHub release description.
 
 Tips:
-- Write for users, not developers: what can I do now, what works better, what was broken.
+- Write for users, not developers: what can I do now, what works better, what was broken?
 - One bullet per change, starting with the thing that changed ("Search finds …", "Tables …").
 - Put anything that needs action from the user (file format change, manual update) under
   "Before you update".
@@ -18,7 +18,7 @@ Tips:
 
 ## Highlights
 
-- **Feature name** — what it does and why it's useful.
+- **Feature name:** what it does and why it's useful.
 
 ## New
 

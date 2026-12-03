@@ -16,4 +16,4 @@
 ## AI assistance
 
 - [ ] No AI tools were used
-- [ ] AI tools were used — which and for what: <!-- e.g. "Claude Code drafted the parser, I reviewed and tested it" -->
+- [ ] AI tools were used. Which ones and for what: <!-- e.g. "an AI assistant drafted the parser, I reviewed and tested it" -->

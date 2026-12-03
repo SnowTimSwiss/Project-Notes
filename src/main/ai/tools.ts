@@ -1118,7 +1118,7 @@ const editOffice: Tool = {
           description:
             'Bei .docx/.odt: Text, der als Absätze ans Ende kommt (je Zeile einer). Bei ' +
             '.xlsx/.ods: EINE neue Zeile ans Ende der Tabelle, Zellen mit | getrennt — genau so, ' +
-            'wie read_attachment sie zeigt, z. B. "CLAUDE | 1 | Anmerkung".'
+            'wie read_attachment sie zeigt, z. B. "Anna | 1 | Anmerkung".'
         }
       },
       required: ['file', 'id']
