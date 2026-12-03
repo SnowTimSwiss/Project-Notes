@@ -2,7 +2,7 @@
 
 Thanks for your interest! Project Notes is a personal project: I build it in my spare time,
 mainly for my own use, and share it in case it helps others. I'm happy about every idea and
-contribution — it just might take a while until I get to it. For bigger changes, opening an
+contribution. It just might take a while until I get to it. For bigger changes, opening an
 issue first helps us find a good approach together before you put in a lot of work.
 
 ## Ways to help
