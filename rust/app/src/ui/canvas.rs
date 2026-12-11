@@ -95,7 +95,7 @@ enum Gesture {
 
 struct TextCache {
     key: u64,
-    laid: Arc<richtext::Laid>,
+    doc: Arc<richtext::RichDoc>,
 }
 
 #[derive(Default)]
@@ -342,17 +342,20 @@ impl Canvas {
     }
 
     fn text_laid(&mut self, ui: &Ui, html: &str, id: &str, width: f32, dark: bool, base: f32, lh: f32, text_color: Color32, link: Color32) -> Arc<richtext::Laid> {
-        let key = hash_of(&(html, (width * 10.0) as i64, dark, (base * 10.0) as i64));
-        if let Some(c) = self.texts.get(id) {
-            if c.key == key {
-                return c.laid.clone();
+        // Geparst wird nur bei Änderung; gesetzt wird jedes Bild über den Galerie-Cache von egui —
+        // eigene Galerien über Bilder hinweg aufzuheben ginge schief, sobald egui den
+        // Schriftatlas neu aufbaut (die Texturkoordinaten wären dann veraltet).
+        let key = hash_of(&html);
+        let doc = match self.texts.get(id) {
+            Some(c) if c.key == key => c.doc.clone(),
+            _ => {
+                let d = Arc::new(richtext::parse_html(html));
+                self.texts.insert(id.to_string(), TextCache { key, doc: d.clone() });
+                d
             }
-        }
-        let doc = richtext::parse_html(html);
+        };
         let o = LayoutOpts { base, line_height: lh, width, text: text_color, link, map_color: map_content_color, dark };
-        let laid = Arc::new(ui.fonts_mut(|f| richtext::layout(f, &doc, &o)));
-        self.texts.insert(id.to_string(), TextCache { key, laid: laid.clone() });
-        laid
+        Arc::new(ui.fonts_mut(|f| richtext::layout(f, &doc, &o)))
     }
 
     /// Text eines Blocks an `origin` (Bildschirm) zeichnen, skaliert mit `zoom`.
