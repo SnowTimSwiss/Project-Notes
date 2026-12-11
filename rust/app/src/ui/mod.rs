@@ -77,6 +77,9 @@ pub struct App {
     import_prompt: Option<import::ImportPrompt>,
     /// Laufender Dateidialog („Datei einfügen“).
     file_pick: Option<std::sync::mpsc::Receiver<Vec<PathBuf>>>,
+    /// Fehler beim Öffnen von Anlagen (das Öffnen läuft in einem eigenen Thread).
+    open_errors: (std::sync::mpsc::Sender<String>, std::sync::mpsc::Receiver<String>),
+    ctx: egui::Context,
     tagspanel: tagspanel::TagsPanel,
     rail: rail::Rail,
     pages: pagelist::PageList,
@@ -109,6 +112,8 @@ impl App {
             linkpicker: Default::default(),
             import_prompt: None,
             file_pick: None,
+            open_errors: std::sync::mpsc::channel(),
+            ctx: ctx.clone(),
             tagspanel: Default::default(),
             ribbon: ribbon::Ribbon { searcher: Some(search::Searcher::new(ctx)), ..Default::default() },
             rail: rail::Rail::default(),
@@ -293,41 +298,84 @@ impl App {
         let ok = c.ok.clone();
         let screen = ui.ctx().content_rect();
         let mut result = None;
+        let dark = self.st.dark;
+        // Wie der Import-Dialog: Papier, Rahmen in Textfarbe, Schatten.
         egui::Area::new(egui::Id::new("confirm-shade")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ui.ctx(), |ui| {
-            let (r, _) = ui.allocate_exact_size(screen.size(), egui::Sense::click());
-            ui.painter().rect_filled(r, 0.0, Color32::from_black_alpha(80));
+            let (bg, _) = ui.allocate_exact_size(screen.size(), egui::Sense::click());
+            let painter = ui.painter().clone();
+            painter.rect_filled(bg, 0.0, if dark { Color32::from_black_alpha(140) } else { Color32::from_rgba_unmultiplied(32, 30, 29, 56) });
+            let w = 420f32.min(screen.width() * 0.92);
+            let mut job = egui::text::LayoutJob::single_section(text_s.clone(), egui::TextFormat { font_id: theme::body(14.0), color: p.text, ..Default::default() });
+            job.wrap.max_width = w - 40.0;
+            let g = ui.fonts_mut(|f| f.layout_job(job));
+            let btn_h = 30.0;
+            let h = 20.0 + g.size().y + 18.0 + btn_h + 20.0;
+            let r = Rect::from_center_size(screen.center(), vec2(w, h));
+            widgets::shadow_md(&painter, r, dark);
+            painter.rect_filled(r, 0.0, p.paper);
+            painter.rect_stroke(r, 0.0, (1.0, p.text), egui::StrokeKind::Inside);
+            painter.galley(r.min + vec2(20.0, 20.0), g, Color32::PLACEHOLDER);
+            let by = r.bottom() - 20.0 - btn_h;
+            let ok_g = widgets::galley(ui, &ok, theme::semibold(13.0), Color32::WHITE);
+            let ok_w = ok_g.size().x + 28.0;
+            let ok_r = Rect::from_min_size(pos2(r.right() - 20.0 - ok_w, by), vec2(ok_w, btn_h));
+            let ok_resp = ui.interact(ok_r, egui::Id::new("confirm-ok"), egui::Sense::click());
+            painter.rect_filled(ok_r, 0.0, if ok_resp.hovered() { p.accent600 } else { p.accent });
+            widgets::put(&painter, ok_g, ok_r.center(), egui::Align2::CENTER_CENTER);
+            let c_g = widgets::galley(ui, "Abbrechen", theme::semibold(13.0), p.text);
+            let c_w = c_g.size().x + 28.0;
+            let c_r = Rect::from_min_size(pos2(ok_r.left() - 8.0 - c_w, by), vec2(c_w, btn_h));
+            let c_resp = ui.interact(c_r, egui::Id::new("confirm-cancel"), egui::Sense::click());
+            if c_resp.hovered() {
+                painter.rect_filled(c_r, 0.0, p.hover);
+            }
+            painter.rect_stroke(c_r, 0.0, (1.0, p.divider), egui::StrokeKind::Inside);
+            widgets::put(&painter, c_g, c_r.center(), egui::Align2::CENTER_CENTER);
+            if ok_resp.clicked() {
+                result = Some(true);
+            }
+            if c_resp.clicked() {
+                result = Some(false);
+            }
         });
-        egui::Window::new("confirm")
-            .title_bar(false)
-            .resizable(false)
-            .collapsible(false)
-            .order(egui::Order::Foreground)
-            .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
-            .frame(egui::Frame::new().fill(p.paper).stroke(egui::Stroke::new(1.0, p.divider)).inner_margin(20.0))
-            .show(ui.ctx(), |ui| {
-                ui.set_max_width(380.0);
-                ui.label(egui::RichText::new(&text_s).size(14.0).color(p.text));
-                ui.add_space(16.0);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add(egui::Button::new(egui::RichText::new(&ok).color(Color32::WHITE).strong()).fill(p.accent).min_size(vec2(0.0, 30.0))).clicked() {
-                        result = Some(true);
-                    }
-                    if ui.add(egui::Button::new(egui::RichText::new("Abbrechen")).stroke(egui::Stroke::new(1.0, p.divider)).fill(p.paper).min_size(vec2(0.0, 30.0))).clicked() {
-                        result = Some(false);
-                    }
-                });
-                if ui.input(|i| i.key_pressed(Key::Enter)) {
-                    result = Some(true);
-                }
-                if ui.input(|i| i.key_pressed(Key::Escape)) {
-                    result = Some(false);
-                }
-            });
+        if ui.input(|i| i.key_pressed(Key::Enter)) {
+            result = Some(true);
+        }
+        if ui.input(|i| i.key_pressed(Key::Escape)) {
+            result = Some(false);
+        }
         if let Some(yes) = result {
             let c = self.env.confirm.take().unwrap();
             if yes {
                 (c.action)(&mut self.st);
             }
+        }
+    }
+
+    /// Anlage im Programm des Systems öffnen; ausführbare Dateien erst nach Rückfrage.
+    fn open_attachment(&mut self, asset: String, name: String) {
+        let Some(section) = self.st.section_path() else { return };
+        let Ok(path) = self.st.vault.asset_file(&section, &asset) else { return };
+        let tx = self.open_errors.0.clone();
+        let ctx = self.ctx.clone();
+        let run = move |path: PathBuf, name: String| {
+            std::thread::spawn(move || {
+                if let Err(e) = pn_core::platform::open_path(&path) {
+                    let _ = tx.send(format!("„{name}“ konnte nicht geöffnet werden: {e}"));
+                    ctx.request_repaint();
+                }
+            });
+        };
+        const RISKY: [&str; 18] = ["exe", "msi", "bat", "cmd", "com", "scr", "ps1", "sh", "bash", "run", "bin", "desktop", "appimage", "jar", "js", "vbs", "py", "pl"];
+        let ext = name.rsplit_once('.').map(|(_, e)| e.to_lowercase()).unwrap_or_default();
+        if RISKY.contains(&ext.as_str()) {
+            self.env.confirm = Some(Confirm {
+                text: format!("„{name}“ ist eine ausführbare Datei. Trotzdem öffnen?"),
+                ok: "Öffnen".into(),
+                action: Box::new(move |_st| run(path, name)),
+            });
+        } else {
+            run(path, name);
         }
     }
 
@@ -570,6 +618,12 @@ impl ShellApp for App {
             }
         }
         self.ribbon.font_size = self.canvas.editor.as_ref().map(|e| e.current_size() as u32);
+        if let Some((asset, name)) = self.canvas.open_file.take() {
+            self.open_attachment(asset, name);
+        }
+        if let Ok(msg) = self.open_errors.1.try_recv() {
+            self.st.set_notice(&msg, None);
+        }
         if let Some(link) = self.canvas.follow_link.take() {
             if link.starts_with("note://") {
                 self.st.follow_note_link(&link);
@@ -599,6 +653,32 @@ impl ShellApp for App {
 
     fn on_exit(&mut self) {
         self.st.save();
+    }
+
+    fn on_files_pasted(&mut self, files: Vec<PathBuf>) -> bool {
+        if self.st.doc.is_none() || self.st.section_path().is_none() {
+            return false;
+        }
+        let v = self.st.viewport;
+        self.insert_files(files, ((-v.tx + 80.0) / v.zoom, (-v.ty + 80.0) / v.zoom));
+        true
+    }
+
+    fn on_image_pasted(&mut self, w: usize, h: usize, rgba: &[u8]) -> bool {
+        if self.st.doc.is_none() || self.st.section_path().is_none() {
+            return false;
+        }
+        let Some(img) = image::RgbaImage::from_raw(w as u32, h as u32, rgba.to_vec()) else { return false };
+        // Wie Chromium: das Bild kommt als „image.png“.
+        let dir = std::env::temp_dir().join(format!("project-notes-paste-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let file = dir.join("image.png");
+        if img.save(&file).is_err() {
+            return false;
+        }
+        let ok = self.on_files_pasted(vec![file.clone()]);
+        let _ = std::fs::remove_file(&file);
+        ok
     }
 
     fn on_files_dropped(&mut self, files: Vec<PathBuf>, pos: Option<egui::Pos2>) {

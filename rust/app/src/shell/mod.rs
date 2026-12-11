@@ -82,6 +82,13 @@ pub trait ShellApp {
     fn on_exit(&mut self) {}
     /// Dateien, die auf das Fenster gezogen wurden (Position in Punkten).
     fn on_files_dropped(&mut self, _files: Vec<std::path::PathBuf>, _pos: Option<Pos2>) {}
+    /// Dateien oder ein Bild aus der Zwischenablage. true = übernommen (dann kein Text-Einfügen).
+    fn on_files_pasted(&mut self, _files: Vec<std::path::PathBuf>) -> bool {
+        false
+    }
+    fn on_image_pasted(&mut self, _w: usize, _h: usize, _rgba: &[u8]) -> bool {
+        false
+    }
 }
 
 struct Gl {
@@ -374,6 +381,12 @@ impl<A: ShellApp> Shell<A> {
 
     fn paste(&mut self) {
         if let Some(c) = &mut self.clipboard {
+            // Wie im Original: Dateien und Bilder aus der Zwischenablage landen auf der Seite.
+            if let Ok(files) = c.get().file_list() {
+                if !files.is_empty() && self.app.on_files_pasted(files) {
+                    return;
+                }
+            }
             if let Ok(t) = c.get_text() {
                 if !t.is_empty() {
                     self.events.push(egui::Event::Paste(t.replace("\r\n", "\n")));
@@ -381,6 +394,9 @@ impl<A: ShellApp> Shell<A> {
                 }
             }
             if let Ok(img) = c.get_image() {
+                if self.app.on_image_pasted(img.width, img.height, &img.bytes) {
+                    return;
+                }
                 let ci = egui::ColorImage::from_rgba_unmultiplied([img.width, img.height], &img.bytes);
                 self.events.push(egui::Event::PasteImage(Arc::new(ci)));
             }

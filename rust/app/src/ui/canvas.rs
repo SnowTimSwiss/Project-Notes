@@ -144,6 +144,8 @@ pub struct Canvas {
     pdf: Option<super::pdf::PdfPages>,
     /// Bildschirmfläche der Seite im letzten Bild (für Drag & Drop).
     pub rect: Option<Rect>,
+    /// Doppelt angeklickte Anlage (Asset, Name) — öffnet die App.
+    pub open_file: Option<(String, String)>,
 }
 
 /// Schlüssel eines Editor-Ziels in `geos`.
@@ -941,7 +943,7 @@ impl Canvas {
                 env.icons.paint(painter, "Paperclip", pos2(r.left() + 12.0 * z + 10.0 * z, r.center().y), 20.0 * z, p.accent);
                 let g = galley_elided(ui, &f.name, theme::semibold(13.0 * z), p.text, r.width() - 54.0 * z);
                 put(painter, g, pos2(r.left() + 42.0 * z, r.center().y - 8.0 * z), Align2::LEFT_CENTER);
-                text(ui, painter, pos2(r.left() + 42.0 * z, r.center().y + 9.0 * z), Align2::LEFT_CENTER, &human_size(f.size), theme::body(11.5 * z), p.dim);
+                text(ui, painter, pos2(r.left() + 42.0 * z, r.center().y + 9.0 * z), Align2::LEFT_CENTER, &format!("{} · {}", file_ext_label(&f.name), human_size(f.size)), theme::body(11.0 * z), p.dim);
             }
             PageElement::Audio(a) => {
                 let r = Rect::from_min_size(pos2(sx(a.x), sy(a.y)), vec2((320.0 * v.zoom) as f32, (88.0 * v.zoom) as f32));
@@ -1389,6 +1391,16 @@ impl Canvas {
             let els: Vec<PageElement> = doc.page.elements.iter().filter(|x| ids.iter().any(|i| i == x.id())).cloned().collect();
             if is_text_body && self.text_down(ui, st, e, &el, px, py) {
                 return;
+            }
+            if let PageElement::File(f) = &el {
+                // Doppelklick öffnet die Anlage im Programm des Systems.
+                let now = ui.input(|i| i.time);
+                let double = now - self.last_click.0 < 0.5 && self.last_click.1.distance(e.pos) < 5.0;
+                self.last_click = (now, e.pos, if double { 2 } else { 1 });
+                if double {
+                    self.open_file = Some((f.asset.clone(), f.name.clone()));
+                    return;
+                }
             }
             self.gesture = Some(Gesture::Move { origin: e.pos, els, strokes: vec![], dx: 0.0, dy: 0.0, click_edit: if is_text_body { Some(id) } else { None } });
             return;
@@ -1838,13 +1850,27 @@ fn dist_to_segment(px: f64, py: f64, ax: f64, ay: f64, bx: f64, by: f64) -> f64 
     ((px - ax - t * dx).powi(2) + (py - ay - t * dy).powi(2)).sqrt()
 }
 
+/// FileBlock.tsx `formatSize`.
 pub fn human_size(n: f64) -> String {
     if n < 1024.0 {
-        format!("{} B", n as u64)
-    } else if n < 1024.0 * 1024.0 {
-        format!("{:.0} KB", n / 1024.0)
-    } else {
-        format!("{:.1} MB", n / 1024.0 / 1024.0).replace('.', ",")
+        return format!("{} B", n as u64);
+    }
+    let units = ["KB", "MB", "GB"];
+    let mut v = n / 1024.0;
+    let mut u = 0;
+    while v >= 1024.0 && u < units.len() - 1 {
+        v /= 1024.0;
+        u += 1;
+    }
+    let s = if v < 10.0 { format!("{v:.1}") } else { format!("{v:.0}") };
+    format!("{} {}", s.replace('.', ","), units[u])
+}
+
+/// FileBlock.tsx `extensionOf`: Endung gross, höchstens 5 Zeichen, sonst „DATEI“.
+pub fn file_ext_label(name: &str) -> String {
+    match name.rfind('.') {
+        Some(d) if d > 0 => name[d + 1..].to_uppercase().chars().take(5).collect(),
+        _ => "DATEI".into(),
     }
 }
 
