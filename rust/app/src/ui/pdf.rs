@@ -209,3 +209,76 @@ mod tests {
         assert!(px >= 600.0 && px < 600.0 * 1.42);
     }
 }
+
+/* ---------- Textebene (für den Assistenten: read_pdf) ---------- */
+
+struct TextDevice {
+    /// (x, y, Schriftgrösse, Text) je Glyphe, in Gerätekoordinaten (y nach unten).
+    glyphs: Vec<(f64, f64, f64, String)>,
+}
+
+impl<'a> hayro::hayro_interpret::Device<'a> for TextDevice {
+    fn draw_path(&mut self, _: &hayro::hayro_interpret::kurbo::BezPath, _: hayro::hayro_interpret::DrawProps<'a>, _: &hayro::hayro_interpret::DrawMode) {}
+    fn push_clip_path(&mut self, _: &hayro::hayro_interpret::ClipPath) {}
+    fn push_transparency_group(&mut self, _: f32, _: Option<hayro::hayro_interpret::SoftMask<'a>>, _: hayro::hayro_interpret::BlendMode, _: bool, _: bool) {}
+    fn draw_glyph_run(&mut self, run: &hayro::hayro_interpret::font::GlyphRun<'_, 'a>, props: hayro::hayro_interpret::DrawProps<'a>, _: &hayro::hayro_interpret::DrawMode) {
+        for g in run.glyphs() {
+            let Some(u) = g.as_unicode() else { continue };
+            let text = match u {
+                hayro::hayro_interpret::hayro_cmap::BfString::Char(c) => c.to_string(),
+                hayro::hayro_interpret::hayro_cmap::BfString::String(s) => s,
+            };
+            let t = props.transform * g.transform();
+            let c = t.as_coeffs();
+            let size = (c[2] * c[2] + c[3] * c[3]).sqrt();
+            self.glyphs.push((c[4], c[5], size, text));
+        }
+    }
+    fn draw_image(&mut self, _: hayro::hayro_interpret::Image<'a, '_>, _: hayro::hayro_interpret::ImageDrawProps<'a>) {}
+    fn pop_clip(&mut self) {}
+    fn pop_transparency_group(&mut self) {}
+}
+
+/// Textebene der Seiten `from..=to` (1-basiert), wie util/aiBridge.ts: pdfText.
+pub fn pdf_text(path: &std::path::Path, from: u32, to: u32) -> Result<String, String> {
+    use hayro::hayro_interpret::{Context as ICtx, InterpreterCache, InterpreterSettings, RectExt, TransformExt};
+    let data = std::fs::read(path).map_err(|e| e.to_string())?;
+    let pdf = hayro::hayro_syntax::Pdf::new(data).map_err(|_| "Die PDF-Datei liess sich nicht lesen.".to_string())?;
+    let pages = pdf.pages();
+    let total = pages.len() as u32;
+    let mut out = Vec::new();
+    for n in from.max(1)..=to.min(total) {
+        let page = &pages[(n - 1) as usize];
+        let cache = InterpreterCache::new();
+        let transform = page.initial_transform(true).to_kurbo();
+        let (w, h) = page.render_dimensions();
+        let bbox = hayro::hayro_interpret::kurbo::Rect::new(0.0, 0.0, w as f64, h as f64);
+        let _ = page.intersected_crop_box().to_kurbo();
+        let mut ctx = ICtx::new(transform, bbox, &cache, page.xref(), InterpreterSettings::default());
+        let mut dev = TextDevice { glyphs: Vec::new() };
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| hayro::hayro_interpret::interpret_page(page, &mut ctx, &mut dev)));
+        // Zeilen über die y-Lage trennen (wie pdf.js-Textstücke), Leerzeichen über Abstände.
+        let mut lines: Vec<String> = Vec::new();
+        let mut line = String::new();
+        let mut last: Option<(f64, f64, f64)> = None;
+        for (x, y, size, t) in dev.glyphs {
+            if let Some((lx, ly, ls)) = last {
+                if (y - ly).abs() > 2.0 {
+                    lines.push(line.trim().to_string());
+                    line.clear();
+                } else if x - lx > ls.max(size) * 0.25 && !line.ends_with(' ') && !t.starts_with(' ') {
+                    line.push(' ');
+                }
+            }
+            // Ende der Glyphe grob schätzen: halbe Schriftgrösse je Zeichen.
+            let adv = size * 0.5 * t.chars().count() as f64;
+            line.push_str(&t);
+            last = Some((x + adv, y, size));
+        }
+        if !line.trim().is_empty() {
+            lines.push(line.trim().to_string());
+        }
+        out.push(format!("--- Seite {n} von {total} ---\n{}", lines.into_iter().filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n")));
+    }
+    Ok(out.join("\n\n"))
+}

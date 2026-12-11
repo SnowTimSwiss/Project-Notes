@@ -32,7 +32,7 @@ struct Space {
 
 pub struct Vault {
     spaces: Vec<Space>,
-    pub ink: InkStore,
+    pub ink: std::sync::Arc<InkStore>,
 }
 
 #[derive(serde::Deserialize, Default)]
@@ -103,12 +103,18 @@ fn basename(path: &Path) -> String {
 
 impl Vault {
     pub fn new(device: &str) -> Vault {
-        Vault { spaces: Vec::new(), ink: InkStore::new(device) }
+        Vault { spaces: Vec::new(), ink: std::sync::Arc::new(InkStore::new(device)) }
     }
 
     /// Zweite Instanz mit denselben Speicherorten, nur zum Lesen (Suche im Hintergrund).
     pub fn reader(&self) -> Vault {
-        Vault { spaces: self.spaces.clone(), ink: InkStore::new("reader") }
+        Vault { spaces: self.spaces.clone(), ink: std::sync::Arc::new(InkStore::new("reader")) }
+    }
+
+    /// Zweite Instanz mit denselben Speicherorten und demselben Tintenspeicher — zum Schreiben
+    /// aus einem anderen Thread (Assistent).
+    pub fn shared(&self) -> Vault {
+        Vault { spaces: self.spaces.clone(), ink: self.ink.clone() }
     }
 
     pub fn configure_spaces(&mut self, entries: &[SpaceEntry]) {

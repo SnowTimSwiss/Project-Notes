@@ -183,7 +183,7 @@ pub fn snippet_at(text: &str, at: Option<usize>) -> String {
     s
 }
 
-fn tag_prefix(id: &str) -> &'static str {
+pub fn tag_prefix(id: &str) -> &'static str {
     match id {
         "todo" => "[ ] ",
         "done" => "[x] ",
