@@ -8,8 +8,8 @@ Release-Build. Dieselbe Testseite für beide: 8 Textblöcke, 400 Striche mit je 
 
 | | Rust | Electron | |
 |---|---:|---:|---|
-| Fenster erscheint nach dem Start | 62 ms | 200 ms | 3× schneller |
-| Oberfläche fertig gezeichnet | 411 ms | 509 ms | ~20 % schneller |
+| Fenster erscheint nach dem Start | 35 ms¹ | 200 ms | 5–6× schneller |
+| Oberfläche fertig gezeichnet | 395 ms¹ | 509 ms | ~20 % schneller |
 | Testseite öffnen bis zum fertigen Bild | 374 ms | 303 ms | gleich auf (Messraster ~80 ms) |
 | Arbeitsspeicher (PSS, ganzer Prozessbaum) mit offener Seite | 192 MB | 396 MB | halb so viel |
 | Prozesse | 1 | 6 | |
@@ -19,6 +19,13 @@ Release-Build. Dieselbe Testseite für beide: 8 Textblöcke, 400 Striche mit je 
 | installiert (deb) | 28,7 MB | 393 MB | 14× kleiner |
 | AppImage | 12,0 MB | 161,7 MB | 13× kleiner |
 | rpm | 12,1 MB | 106,4 MB | 9× kleiner |
+
+¹ Nach dem Start-Umbau (Schriften und Notizbuch-Daten werden in einem eigenen Thread geladen,
+während Fenster und OpenGL entstehen; die Zwischenablage wird erst bei Bedarf geöffnet).
+Vorher 53 / 403 ms im direkten Wechsel-Vergleich (Median aus 8), in der ersten Messung 62 / 411 ms.
+Mit `PROJECT_NOTES_TRACE_START=1` schreibt die App die Zeitpunkte der Startschritte auf stderr:
+erstes Bild gezeigt nach ~210–250 ms, davon ~60 ms OpenGL-Aufbau und ~60 ms Puffertausch –
+beides fast nur Software-OpenGL (llvmpipe) dieses Testrechners; mit einer (i)GPU fällt das weg.
 
 Die Electron-Paketgrössen stammen aus dem Release v26.8.3. Den Windows-Installer der Rust-Fassung
 gibt es erst nach dem ersten Release-Lauf; das Programm allein ist unter Linux 29 MB gross.

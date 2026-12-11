@@ -111,10 +111,33 @@ struct Gl {
     painter: egui_glow::Painter,
 }
 
+/// Die App entsteht in einem eigenen Thread, während hier Fenster und OpenGL angelegt werden;
+/// gebraucht wird sie erst für das erste Bild.
+enum AppSlot<A> {
+    Pending(Option<std::thread::JoinHandle<A>>),
+    Ready(A),
+}
+
+impl<A> AppSlot<A> {
+    fn get(&mut self) -> &mut A {
+        if let AppSlot::Pending(h) = self {
+            let app = h.take().expect("App-Thread").join().unwrap_or_else(|e| std::panic::resume_unwind(e));
+            crate::mark("App bereit");
+            *self = AppSlot::Ready(app);
+        }
+        match self {
+            AppSlot::Ready(a) => a,
+            AppSlot::Pending(_) => unreachable!(),
+        }
+    }
+}
+
 struct Shell<A: ShellApp> {
+    /// Gezeichnete Bilder (nur für die Startmessung).
+    frames: u64,
     /// Von anderen Threads angeforderte Neuzeichnung (ctx.request_repaint aus Hintergrundarbeit).
     repaint_at: Arc<Mutex<Option<Instant>>>,
-    app: A,
+    app: AppSlot<A>,
     title: String,
     window: Option<Box<dyn Window>>,
     gl: Option<Gl>,
@@ -126,7 +149,7 @@ struct Shell<A: ShellApp> {
     /// Finger, der den egui-Zeiger nachahmt (wie egui-winit es tut).
     primary_touch: Option<u64>,
     start: Instant,
-    clipboard: Option<arboard::Clipboard>,
+    clipboard: LazyClipboard,
     next_repaint: Option<Instant>,
     focused: bool,
     ime_enabled: bool,
@@ -135,9 +158,22 @@ struct Shell<A: ShellApp> {
     x11_pen: Option<pen_x11::X11Pen>,
 }
 
-pub fn run<A: ShellApp + 'static>(title: &str, app: A, ctx: egui::Context) -> anyhow::Result<()> {
+/// Die Zwischenablage wird erst beim ersten Kopieren oder Einfügen geöffnet: unter X11 kostet das
+/// eine eigene Verbindung samt Thread, die beim Start nur aufhalten würde.
+struct LazyClipboard(Option<Option<arboard::Clipboard>>);
+
+impl LazyClipboard {
+    fn get(&mut self) -> Option<&mut arboard::Clipboard> {
+        self.0.get_or_insert_with(|| arboard::Clipboard::new().ok()).as_mut()
+    }
+}
+
+/// `make_app` läuft in einem eigenen Thread, parallel zum Anlegen von Fenster und OpenGL.
+pub fn run<A: ShellApp + Send + 'static>(title: &str, make_app: impl FnOnce() -> A + Send + 'static, ctx: egui::Context) -> anyhow::Result<()> {
+    let app = AppSlot::Pending(Some(std::thread::Builder::new().name("start".into()).spawn(make_app)?));
     let event_loop = EventLoop::new()?;
     let shell = Shell {
+        frames: 0,
         repaint_at: Arc::new(Mutex::new(None)),
         app,
         title: title.to_string(),
@@ -150,7 +186,7 @@ pub fn run<A: ShellApp + 'static>(title: &str, app: A, ctx: egui::Context) -> an
         pointer: None,
         primary_touch: None,
         start: Instant::now(),
-        clipboard: arboard::Clipboard::new().ok(),
+        clipboard: LazyClipboard(None),
         next_repaint: None,
         focused: true,
         ime_enabled: false,
@@ -294,8 +330,12 @@ impl<A: ShellApp> Shell<A> {
 
         let pen = std::mem::take(&mut self.pen);
         let mut out = FrameOutput::default();
-        let app = &mut self.app;
+        let app = self.app.get();
         let full = self.ctx.run_ui(raw, |ui| app.update(ui, &pen, &mut out));
+        self.frames += 1;
+        if self.frames <= 3 {
+            crate::mark(&format!("Bild {} gebaut", self.frames));
+        }
         if let Some(t) = out.title {
             if t != self.title {
                 if let Some(w) = &self.window {
@@ -335,10 +375,13 @@ impl<A: ShellApp> Shell<A> {
                 w.pre_present_notify();
             }
             let _ = gl.surface.swap_buffers(&gl.context);
+            if self.frames <= 3 {
+                crate::mark(&format!("Bild {} gezeigt", self.frames));
+            }
         }
 
         for (id, image) in pending_offscreen {
-            self.app.on_offscreen(id, image);
+            self.app.get().on_offscreen(id, image);
         }
 
         let delay = full
@@ -369,12 +412,12 @@ impl<A: ShellApp> Shell<A> {
         for cmd in out.commands {
             match cmd {
                 egui::OutputCommand::CopyText(t) => {
-                    if let Some(c) = &mut self.clipboard {
+                    if let Some(c) = self.clipboard.get() {
                         let _ = c.set_text(t);
                     }
                 }
                 egui::OutputCommand::CopyImage(img) => {
-                    if let Some(c) = &mut self.clipboard {
+                    if let Some(c) = self.clipboard.get() {
                         let _ = c.set_image(arboard::ImageData {
                             width: img.size()[0],
                             height: img.size()[1],
@@ -414,7 +457,7 @@ impl<A: ShellApp> Shell<A> {
     }
 
     fn close_now(&mut self) {
-        self.app.on_exit();
+        self.app.get().on_exit();
         if let Some(gl) = &mut self.gl {
             gl.painter.destroy();
         }
@@ -424,10 +467,10 @@ impl<A: ShellApp> Shell<A> {
     }
 
     fn paste(&mut self) {
-        if let Some(c) = &mut self.clipboard {
+        if let Some(c) = self.clipboard.get() {
             // Wie im Original: Dateien und Bilder aus der Zwischenablage landen auf der Seite.
             if let Ok(files) = c.get().file_list() {
-                if !files.is_empty() && self.app.on_files_pasted(files) {
+                if !files.is_empty() && self.app.get().on_files_pasted(files) {
                     return;
                 }
             }
@@ -438,7 +481,7 @@ impl<A: ShellApp> Shell<A> {
                 }
             }
             if let Ok(img) = c.get_image() {
-                if self.app.on_image_pasted(img.width, img.height, &img.bytes) {
+                if self.app.get().on_image_pasted(img.width, img.height, &img.bytes) {
                     return;
                 }
                 let ci = egui::ColorImage::from_rgba_unmultiplied([img.width, img.height], &img.bytes);
@@ -476,6 +519,7 @@ impl<A: ShellApp> ApplicationHandler for Shell<A> {
                 attrs.with_platform_attributes(Box::new(WindowAttributesX11::default().with_name("ch.tim.projectnotes", "project-notes")))
             }
         };
+        crate::mark("Fensterattribute");
         let window = match event_loop.create_window(attrs) {
             Ok(w) => w,
             Err(e) => {
@@ -484,8 +528,12 @@ impl<A: ShellApp> ApplicationHandler for Shell<A> {
                 return;
             }
         };
+        crate::mark("Fenster");
         match create_gl(window.as_ref()) {
-            Ok(gl) => self.gl = Some(gl),
+            Ok(gl) => {
+                self.gl = Some(gl);
+                crate::mark("OpenGL");
+            }
             Err(e) => {
                 eprintln!("OpenGL: {e}");
                 event_loop.exit();
@@ -518,7 +566,7 @@ impl<A: ShellApp> ApplicationHandler for Shell<A> {
     fn window_event(&mut self, event_loop: &dyn ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => {
-                if self.app.on_close_requested() {
+                if self.app.get().on_close_requested() {
                     self.close_now();
                     event_loop.exit();
                 }
@@ -752,7 +800,7 @@ impl<A: ShellApp> ApplicationHandler for Shell<A> {
                         .collect();
                     if !files.is_empty() {
                         let pos = self.pointer;
-                        self.app.on_files_dropped(files, pos);
+                        self.app.get().on_files_dropped(files, pos);
                     }
                 }
                 self.request_redraw();

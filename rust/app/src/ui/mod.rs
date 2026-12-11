@@ -53,7 +53,7 @@ pub enum FormatCmd {
 pub struct Confirm {
     pub text: String,
     pub ok: String,
-    pub action: Box<dyn FnOnce(&mut State)>,
+    pub action: Box<dyn FnOnce(&mut State) + Send>,
 }
 
 /// Laufende Dialoge und Hintergrundarbeit.
@@ -130,7 +130,9 @@ pub struct App {
 impl App {
     pub fn new(ctx: &egui::Context) -> App {
         theme::install_fonts(ctx);
+        crate::mark("Schriften");
         let st = State::new();
+        crate::mark("State::new");
         let pal = if st.dark { Palette::dark() } else { Palette::light() };
         let ai = assistant::Assistant::new(&st);
         App {
