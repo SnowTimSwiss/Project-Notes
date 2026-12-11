@@ -163,6 +163,8 @@ impl PdfPages {
         let fresh = have.as_ref().map(|(s, d, _)| *s == step && *d == dark).unwrap_or(false);
         if !fresh && !self.failed.contains(key) && !self.pending.contains(&(key.clone(), step, dark)) {
             if let Some(p) = path() {
+                // Der Worker ersetzt ältere Anfragen derselben Seite: deren Einträge sonst nie frei.
+                self.pending.retain(|(k, _, _)| k != key);
                 self.pending.insert((key.clone(), step, dark));
                 let _ = self.tx.send(Req { key: key.clone(), path: p, step, target, dark });
             }
@@ -176,6 +178,11 @@ impl PdfPages {
         let seen = std::mem::take(&mut self.seen);
         self.textures.retain(|k, _| seen.contains(k));
         self.seen = seen;
+    }
+
+    /// Wird noch irgendeine Seite gerastert?
+    pub fn busy(&self) -> bool {
+        !self.pending.is_empty()
     }
 
     pub fn is_pending(&self, key: &Key) -> bool {

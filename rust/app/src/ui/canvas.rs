@@ -571,6 +571,86 @@ impl Canvas {
         }
     }
 
+    /// Zeichnet eine Seite für den Druck (PDF-Export): immer hell, ohne Auswahl, Hover und
+    /// Linienpapier, die Tinte als gewöhnliches Netz statt über den eigenen GPU-Renderer.
+    /// `rect` ist die Zielfläche in Punkten, `v` bildet Seiten- auf diese Fläche ab.
+    /// Liefert true, solange noch etwas nachgeladen wird (dann später noch einmal zeichnen).
+    pub fn paint_print(&mut self, ui: &mut Ui, st: &mut State, env: &mut Env, doc: &mut Option<super::doc::Doc>, section: &str, rect: Rect, v: Viewport) -> bool {
+        std::mem::swap(&mut st.doc, doc);
+        let dark = std::mem::replace(&mut st.dark, false);
+        let selection = std::mem::take(&mut st.selection);
+        let strokes_sel = std::mem::take(&mut st.selected_strokes);
+        let editing = st.editing_id.take();
+        let pal = std::mem::replace(&mut env.pal, theme::Palette::light());
+
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, 0.0, Color32::WHITE);
+        if let Some(pdf) = &mut self.pdf {
+            pdf.begin_frame(ui.ctx());
+        }
+        let mut els = st.doc.as_ref().map(|d| d.page.elements.clone()).unwrap_or_default();
+        els.sort_by(|a, b| a.z().partial_cmp(&b.z()).unwrap_or(std::cmp::Ordering::Equal));
+        for el in &els {
+            self.paint_element(ui, &painter, st, env, rect, v, el, false, false, section);
+        }
+        let mut busy = false;
+        if let Some(pdf) = &mut self.pdf {
+            pdf.end_frame();
+            busy = pdf.busy();
+        }
+        // Tinte zuoberst, wie auf dem Bildschirm.
+        if let Some(d) = st.doc.as_ref() {
+            for s in &d.strokes {
+                let m = mesh_for_stroke(s, true);
+                if m.indices.is_empty() {
+                    continue;
+                }
+                let mut mesh = egui::Mesh::default();
+                mesh.indices = m.indices.clone();
+                mesh.vertices = m
+                    .verts
+                    .iter()
+                    .map(|vx| {
+                        let (sx, sy) = v.to_screen(vx.x as f64, vx.y as f64);
+                        egui::epaint::Vertex {
+                            pos: pos2(rect.left() + sx as f32, rect.top() + sy as f32),
+                            uv: egui::epaint::WHITE_UV,
+                            color: Color32::from_rgba_unmultiplied(vx.rgba[0], vx.rgba[1], vx.rgba[2], vx.rgba[3]),
+                        }
+                    })
+                    .collect();
+                painter.add(egui::Shape::mesh(mesh));
+            }
+        }
+
+        std::mem::swap(&mut st.doc, doc);
+        st.dark = dark;
+        st.selection = selection;
+        st.selected_strokes = strokes_sel;
+        st.editing_id = editing;
+        env.pal = pal;
+        busy
+    }
+
+    /// Belegter Bereich einer Seite (rasterize.ts: contentBounds), mit den zuletzt gezeichneten
+    /// Texthöhen. Vorher einmal `paint_print` aufrufen, damit die Höhen stimmen.
+    pub fn content_bounds(&self, doc: &super::doc::Doc) -> [f64; 4] {
+        let mut b: Option<[f64; 4]> = None;
+        let mut add = |r: [f64; 4]| {
+            b = Some(match b {
+                Some(o) => [o[0].min(r[0]), o[1].min(r[1]), o[2].max(r[2]), o[3].max(r[3])],
+                None => r,
+            });
+        };
+        for el in &doc.page.elements {
+            add(self.el_rect(el));
+        }
+        for s in &doc.strokes {
+            add(s.bbox);
+        }
+        b.unwrap_or([0.0, 0.0, 800.0, 600.0])
+    }
+
     fn paint_background(&self, painter: &egui::Painter, rect: Rect, v: Viewport, bg: PageBackground, color: Color32) {
         if bg == PageBackground::Blank {
             return;

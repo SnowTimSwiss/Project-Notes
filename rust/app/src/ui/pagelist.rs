@@ -33,7 +33,7 @@ enum Action {
     Rename(String, String),
     Trash(String, String),
     Reorder(String, String),
-    ExportPdf,
+    ExportPdf(String, String),
 }
 
 impl PageList {
@@ -156,7 +156,7 @@ impl PageList {
                     ui.close();
                 }
                 if menu_item(ui, "Als PDF exportieren …", false, &p) {
-                    actions.push(Action::ExportPdf);
+                    actions.push(Action::ExportPdf(pg.file.clone(), pg.title.clone()));
                     ui.close();
                 }
                 ui.separator();
@@ -212,7 +212,7 @@ impl PageList {
                     let sibs: Vec<String> = section.pages.iter().map(|p| p.file.clone()).collect();
                     st.set_order(&section.path, reorder(&sibs, &from, &target));
                 }
-                Action::ExportPdf => st.set_notice("Der PDF-Export folgt in einer der nächsten Fassungen der Rust-Umsetzung.", None),
+                Action::ExportPdf(file, title) => env.export_pdf = Some(super::export_pdf::Scope::Page { file, title }),
             }
         }
     }

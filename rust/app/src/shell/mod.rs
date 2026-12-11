@@ -73,6 +73,16 @@ pub struct FrameOutput {
     pub close: bool,
     /// Fenster nach vorne holen (zweiter Start).
     pub focus: bool,
+    /// Formen, die statt auf den Bildschirm in ein unsichtbares Bild gezeichnet werden sollen
+    /// (PDF-Export). Das Ergebnis kommt über `ShellApp::on_offscreen` zurück.
+    pub offscreen: Vec<OffscreenReq>,
+}
+
+pub struct OffscreenReq {
+    pub id: u64,
+    /// Bildgrösse in Pixeln; die Formen liegen in Punkten ab (0,0).
+    pub size_px: [u32; 2],
+    pub shapes: Vec<egui::epaint::ClippedShape>,
 }
 
 pub trait ShellApp {
@@ -91,6 +101,8 @@ pub trait ShellApp {
     fn on_image_pasted(&mut self, _w: usize, _h: usize, _rgba: &[u8]) -> bool {
         false
     }
+    /// Ergebnis eines `OffscreenReq` (None: konnte nicht gezeichnet werden).
+    fn on_offscreen(&mut self, _id: u64, _image: Option<egui::ColorImage>) {}
 }
 
 struct Gl {
@@ -297,15 +309,36 @@ impl<A: ShellApp> Shell<A> {
 
         let ppp = full.pixels_per_point;
         let prims = self.ctx.tessellate(full.shapes, ppp);
+        let mut pending_offscreen: Vec<(u64, Option<egui::ColorImage>)> = Vec::new();
+        if self.gl.is_none() {
+            pending_offscreen.extend(out.offscreen.drain(..).map(|r| (r.id, None)));
+        }
         if let Some(gl) = &mut self.gl {
             let dims = [size.width, size.height];
             gl.painter.clear(dims, [0.0, 0.0, 0.0, 1.0]);
             let mut deltas = full.textures_delta;
-            gl.painter.paint_and_update_textures(dims, ppp, &prims, &mut deltas);
+            for (id, image_deltas) in deltas.set.drain() {
+                for d in image_deltas {
+                    gl.painter.set_texture(id, &d);
+                }
+            }
+            gl.painter.paint_primitives(dims, ppp, &prims);
+            for req in std::mem::take(&mut out.offscreen) {
+                let prims = self.ctx.tessellate(req.shapes, ppp);
+                let image = unsafe { render_offscreen(&mut gl.painter, req.size_px, ppp, &prims) };
+                pending_offscreen.push((req.id, image));
+            }
+            for id in deltas.free.drain() {
+                gl.painter.free_texture(id);
+            }
             if let Some(w) = &self.window {
                 w.pre_present_notify();
             }
             let _ = gl.surface.swap_buffers(&gl.context);
+        }
+
+        for (id, image) in pending_offscreen {
+            self.app.on_offscreen(id, image);
         }
 
         let delay = full
@@ -803,4 +836,60 @@ fn finger_hash(f: &winit::event::FingerId) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     f.hash(&mut h);
     h.finish()
+}
+
+/// Zeichnet Grundformen in ein eigenes Framebuffer-Objekt (weiss grundiert) und liest es zurück.
+unsafe fn render_offscreen(
+    painter: &mut egui_glow::Painter,
+    [w, h]: [u32; 2],
+    ppp: f32,
+    prims: &[egui::ClippedPrimitive],
+) -> Option<egui::ColorImage> {
+    use egui_glow::glow::{self, HasContext};
+    let max = painter.max_texture_side() as u32;
+    if w == 0 || h == 0 || w > max || h > max {
+        return None;
+    }
+    let gl = painter.gl().clone();
+    unsafe {
+        let tex = gl.create_texture().ok()?;
+        gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+        gl.tex_image_2d(
+            glow::TEXTURE_2D,
+            0,
+            glow::RGBA8 as i32,
+            w as i32,
+            h as i32,
+            0,
+            glow::RGBA,
+            glow::UNSIGNED_BYTE,
+            glow::PixelUnpackData::Slice(None),
+        );
+        let fbo = match gl.create_framebuffer() {
+            Ok(f) => f,
+            Err(_) => {
+                gl.delete_texture(tex);
+                return None;
+            }
+        };
+        gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
+        gl.framebuffer_texture_2d(glow::FRAMEBUFFER, glow::COLOR_ATTACHMENT0, glow::TEXTURE_2D, Some(tex), 0);
+        let ok = gl.check_framebuffer_status(glow::FRAMEBUFFER) == glow::FRAMEBUFFER_COMPLETE;
+        let image = if ok {
+            egui_glow::painter::clear(&gl, [w, h], [1.0, 1.0, 1.0, 1.0]);
+            painter.paint_primitives([w, h], ppp, prims);
+            let mut img = painter.read_screen_rgba([w, h]);
+            // Deckend machen: das PDF kennt keine Transparenz.
+            for p in img.pixels_mut().iter_mut() {
+                *p = egui::Color32::from_rgb(p.r(), p.g(), p.b());
+            }
+            Some(img)
+        } else {
+            None
+        };
+        gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+        gl.delete_framebuffer(fbo);
+        gl.delete_texture(tex);
+        image
+    }
 }

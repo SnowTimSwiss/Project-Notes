@@ -47,5 +47,6 @@ Legende: ✅ fertig · 🟡 teilweise · ⬜ offen
 - ⬜ Dateizuordnung im Installer (gehört zu den Paketen)
 - ✅ .projectnotes-Archiv exportieren/importieren (byte-kompatibel, Schutz gegen Pfade ausserhalb)
 - ✅ System-Dateidialoge (Öffnen, Speichern, Ordner) ohne das Fenster zu blockieren
-- ⬜ KI-Assistent, PDF-Export
+- ✅ PDF-Export (Seite, Abschnitt, Notizbuch): derselbe Zeichencode in ein unsichtbares GPU-Bild, A4-Blätter, JPEG 92, PDF-Aufbau wie main/pdf.ts
+- ⬜ KI-Assistent
 - ⬜ Updater-kompatible Pakete (deb/rpm/AppImage/NSIS/Flatpak)

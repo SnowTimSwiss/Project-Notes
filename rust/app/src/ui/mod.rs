@@ -10,6 +10,7 @@ pub mod pagelist;
 pub mod rail;
 pub mod ribbon;
 pub mod pdf;
+pub mod export_pdf;
 pub mod import;
 pub mod richtext;
 pub mod search;
@@ -59,6 +60,7 @@ enum Job {
     Files(std::sync::mpsc::Receiver<Vec<PathBuf>>),
     Export(std::sync::mpsc::Receiver<Result<Option<PathBuf>, String>>),
     Import(std::sync::mpsc::Receiver<Result<Option<String>, String>>),
+    Pdf(std::sync::mpsc::Receiver<Result<Option<PathBuf>, String>>),
 }
 
 /// Archiv-Wünsche aus den Menüs.
@@ -81,6 +83,8 @@ pub struct Env {
     /// Aufnahme starten oder stoppen (Menüband, Abzeichen).
     pub toggle_recording: bool,
     pub archive: Option<ArchiveReq>,
+    /// PDF-Export aus einem Kontextmenü.
+    pub export_pdf: Option<export_pdf::Scope>,
     pub format: Option<FormatCmd>,
     pub search_rect: Option<Rect>,
     pub search_active: bool,
@@ -98,6 +102,8 @@ pub struct App {
     jobs: Vec<Job>,
     instance: Option<crate::instance::Instance>,
     pending_external: Vec<PathBuf>,
+    /// Laufender PDF-Export.
+    export: Option<export_pdf::Export>,
     /// Fehler beim Öffnen von Anlagen (das Öffnen läuft in einem eigenen Thread).
     open_errors: (std::sync::mpsc::Sender<String>, std::sync::mpsc::Receiver<String>),
     ctx: egui::Context,
@@ -128,6 +134,7 @@ impl App {
                 pick_insert: false,
                 toggle_recording: false,
                 archive: None,
+                export_pdf: None,
                 format: None,
                 search_rect: None,
                 search_active: false,
@@ -139,6 +146,7 @@ impl App {
             jobs: Vec::new(),
             instance: None,
             pending_external: Vec::new(),
+            export: None,
             open_errors: std::sync::mpsc::channel(),
             ctx: ctx.clone(),
             recorder: None,
@@ -597,6 +605,13 @@ impl App {
                     Err(std::sync::mpsc::TryRecvError::Empty) => self.jobs.push(Job::Export(rx)),
                     Err(_) => {}
                 },
+                Job::Pdf(rx) => match rx.try_recv() {
+                    Ok(Ok(Some(path))) => self.st.set_notice(&format!("PDF gespeichert: {}", path.display()), None),
+                    Ok(Ok(None)) => self.st.notice = None,
+                    Ok(Err(e)) => self.st.set_notice(&format!("PDF-Export fehlgeschlagen: {e}"), None),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => self.jobs.push(Job::Pdf(rx)),
+                    Err(_) => {}
+                },
                 Job::Import(rx) => match rx.try_recv() {
                     Ok(Ok(Some(nb))) => {
                         self.st.refresh_tree();
@@ -651,6 +666,48 @@ impl App {
     }
 }
 
+impl App {
+    /// PDF-Export: starten, Bild für Bild weiterschalten, am Ende speichern lassen.
+    fn run_export(&mut self, ui: &mut Ui, out: &mut FrameOutput) {
+        if let Some(scope) = self.env.export_pdf.take() {
+            if self.export.is_some() {
+                self.st.set_notice("Es läuft schon ein PDF-Export.", None);
+            } else {
+                self.st.save();
+                let files = export_pdf::pages_of(&self.st.tree, &scope);
+                if files.is_empty() {
+                    self.st.set_notice("Hier gibt es keine Seiten zum Exportieren.", None);
+                } else {
+                    self.export = Some(export_pdf::Export::new(scope, files));
+                }
+            }
+        }
+        let Some(ex) = &mut self.export else { return };
+        match ex.step(ui, &mut self.st, &mut self.env, out) {
+            export_pdf::Step::Running => ui.ctx().request_repaint(),
+            export_pdf::Step::Done => {
+                let ex = self.export.take().unwrap();
+                if let Some(e) = ex.error {
+                    self.st.set_notice(&format!("PDF-Export fehlgeschlagen: {e}"), None);
+                } else if ex.images.is_empty() {
+                    self.st.set_notice("Alle Seiten sind leer, es gibt nichts zu exportieren.", None);
+                } else {
+                    let name = export_pdf::file_name(ex.scope.name());
+                    let images = ex.images;
+                    let ctx = ui.ctx().clone();
+                    self.jobs.push(Job::Pdf(crate::dialogs::spawn(
+                        move || {
+                            let Some(dest) = crate::dialogs::save_file("Als PDF exportieren", &name, Some(("PDF", "pdf"))) else { return Ok(None) };
+                            std::fs::write(&dest, export_pdf::build_pdf(&images)).map(|_| Some(dest)).map_err(|e| e.to_string())
+                        },
+                        move || ctx.request_repaint(),
+                    )));
+                }
+            }
+        }
+    }
+}
+
 impl ShellApp for App {
     fn update(&mut self, ui: &mut Ui, pen: &[PenEvent], out: &mut FrameOutput) {
         if self.styled_dark != Some(self.st.dark) {
@@ -683,6 +740,7 @@ impl ShellApp for App {
             }
         }
         self.poll_jobs();
+        self.run_export(ui, out);
         self.shortcuts(ui);
         if ui.input(|i| i.viewport().focused == Some(false)) && self.st.dirty {
             self.st.save();
@@ -889,6 +947,12 @@ impl ShellApp for App {
         let v = self.st.viewport;
         self.insert_files(files, ((-v.tx + 80.0) / v.zoom, (-v.ty + 80.0) / v.zoom));
         true
+    }
+
+    fn on_offscreen(&mut self, id: u64, image: Option<egui::ColorImage>) {
+        if let Some(e) = &mut self.export {
+            e.deliver(id, image);
+        }
     }
 
     fn on_image_pasted(&mut self, w: usize, h: usize, rgba: &[u8]) -> bool {

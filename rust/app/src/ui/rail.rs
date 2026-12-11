@@ -708,8 +708,14 @@ impl Rail {
             Action::ReorderSec(parent, sibs, from, target) => st.set_order(&parent, reorder(&sibs, &from, &target)),
             Action::ExportArchive(nb) => env.archive = Some(super::ArchiveReq::Export(nb)),
             Action::ImportArchive(space) => env.archive = Some(super::ArchiveReq::Import(space)),
-            Action::ExportPdf(_) => {
-                st.set_notice("Diese Funktion folgt in einer der nächsten Fassungen der Rust-Umsetzung.", None);
+            Action::ExportPdf(path) => {
+                let name = path.rsplit('/').next().unwrap_or("Notizen").to_string();
+                let is_nb = st.tree.notebooks.iter().any(|n| n.path == path);
+                env.export_pdf = Some(if is_nb {
+                    super::export_pdf::Scope::Notebook { path, name }
+                } else {
+                    super::export_pdf::Scope::Section { path, name }
+                });
             }
         }
     }
