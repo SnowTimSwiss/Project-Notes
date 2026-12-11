@@ -43,6 +43,7 @@ Legende: ✅ fertig · 🟡 teilweise · ⬜ offen
 ## Plattform
 - ✅ Stift unter Wayland und Windows (winit 0.31: Druck, Radierer)
 - ✅ Stift unter X11 über XInput2 (eigene Verbindung im Hintergrund): Druck aus „Abs Pressure“, Radierer-Ende, Seitentasten, doppelte Maus-Ereignisse werden unterdrückt. Getestet mit einem simulierten Gerät, noch nicht mit echtem Wacom/libinput-Tablett. Gerät mit ungewöhnlichem Namen: `PROJECT_NOTES_PEN_DEVICE=<Namensteil>`
+- ⬜ Erholung nach einem GPU-Reset (main/display.ts): amdgpu setzt die Karte beim Aufwachen aus dem Standby zurück, Electron zeichnet danach neu. Die Rust-Fassung erkennt einen verlorenen OpenGL-Kontext noch nicht (bräuchte einen Kontext mit Robustness, die Abfrage des Reset-Status pro Bild und dann neuen Kontext, Painter und Texturen). Lässt sich hier ohne echte GPU nicht testen
 - ✅ Dateiwächter: Änderungen anderer Geräte laden die offene Seite neu (bei ungespeicherten Änderungen Hinweis + Konfliktkopie), Strich-Häppchen, Baum-Aktualisierung; eigene Schreibvorgänge werden ausgeblendet
 - ✅ Einzelinstanz: ein zweiter Start reicht Argumente weiter und holt das Fenster nach vorne; .projectnotes per Doppelklick wird importiert
 - ✅ Dateizuordnung: .projectnotes und die Notizdateien (MIME-Typen unter Linux, Registry unter Windows)

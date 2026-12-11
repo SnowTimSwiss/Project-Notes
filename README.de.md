@@ -108,7 +108,7 @@ gespeichert. Neu erkannt wird sie erst, wenn sich die Striche ändern. Was der A
 steht aufklappbar im Verlauf, und unter jeder Antwort, die etwas geändert hat, gibt es ein
 **«zurücknehmen»**.
 
-**Datenschutz:** API-Schlüssel bleiben im Hauptprozess und werden nie ans Fenster weitergegeben.
+**Datenschutz:** API-Schlüssel gehen nur an den Anbieter, zu dem sie gehören.
 Der Assistent kommt an nichts heran, was ausserhalb des Vault-Ordners liegt. Mit einem
 Cloud-Anbieter wird der abgefragte Inhalt an diesen Anbieter geschickt. Mit lokalem Ollama
 verlässt nichts deinen Rechner.
@@ -132,27 +132,38 @@ verlässt nichts deinen Rechner.
 Fertige Pakete (rpm, deb, AppImage, Flatpak und ein Windows-Installer) hängen an jedem
 [GitHub-Release](https://github.com/SnowTimSwiss/Project-Notes/releases).
 
+Ab Version 27 ist Project Notes in Rust statt mit Electron geschrieben. Notizen, Einstellungen und
+der Update-Weg bleiben gleich: Eine installierte 26.x aktualisiert sich wie bei jedem anderen
+Update auf 27. Die neue Fassung startet etwa dreimal so schnell, braucht halb so viel
+Arbeitsspeicher, und die Pakete sind rund 15-mal kleiner ([Messungen](rust/progress/BENCHMARK.md)).
+
 ## Entwicklung
 
-Voraussetzung ist Node 20 oder neuer.
+Die App liegt in [`rust/`](rust/README.md). Du brauchst eine aktuelle Rust-Toolchain, unter
+Linux zusätzlich die Entwicklungsdateien von ALSA, xkbcommon und Wayland (Debian/Ubuntu:
+`libasound2-dev libxkbcommon-dev libwayland-dev pkg-config`).
 
 ```bash
-npm install
-npm run dev        # Entwicklungsfenster mit Hot Reload
-npm run typecheck  # tsc --noEmit
-npm run build      # electron-vite build
-npm run dist       # Pakete bauen: .rpm, .deb, AppImage (Linux)
-npm run dist:win   # Windows-Installer
+cd rust
+cargo run --release
 ```
+
+```bash
+cd rust
+cargo test
+```
+
+Pakete baut der Release-Workflow; von Hand geht es mit `rust/packaging/linux/build.sh` bzw.
+`rust/packaging/windows/build.ps1` (Details in [rust/README.md](rust/README.md)).
 
 Wo was liegt:
 
-- `src/main/`: Electron-Hauptprozess (Vault, Suche, Dateiwächter, Assistent)
-- `src/main/ai/`: Agenten-Schleife, Werkzeuge, Anbieter, Office-Formate
-- `src/preload/`: Preload-Bridge (`window.notes`)
-- `src/renderer/`: Oberfläche (React, zustand)
-- `src/shared/`: Typen und Hilfsfunktionen für beide Seiten
-- `flatpak/`: Flatpak-Metadaten
+- `rust/core/`: Datenmodell, Vault, Suche, Tags, Archiv, Assistent-Anbieter, Office-Formate
+- `rust/app/`: Fenster und Stifteingabe, Oberfläche (egui), Tinte auf der GPU, PDF, Audio, Updater
+- `rust/packaging/`: deb, rpm, AppImage, Windows-Installer und Flatpak
+- `rust/PARITY.md`: Vergleich Funktion für Funktion mit der Electron-Fassung
+- `src/`: die Electron-Fassung (26.x), bleibt als Referenz, bis sie entfernt wird
+- `flatpak/`, `build/`: Desktop-Datei, Metainfo, MIME-Typen und Symbole für die Pakete
 
 ## KI-Offenlegung
 

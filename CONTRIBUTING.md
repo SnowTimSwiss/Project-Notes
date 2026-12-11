@@ -18,16 +18,18 @@ issue first so we can agree on an approach before you put a lot of work in.
 
 ## Development setup
 
-Requires Node 20 or newer (CI uses Node 22).
+The app is written in Rust and lives in `rust/`. You need a current Rust toolchain; on Linux also
+the development files for ALSA, xkbcommon and Wayland (Debian/Ubuntu: `libasound2-dev
+libxkbcommon-dev libwayland-dev pkg-config`).
 
 ```bash
-npm install
-npm run dev        # development window with hot reload
-npm run typecheck  # must pass before you open a PR
+cd rust
+cargo run --release   # start the app
+cargo test            # must pass before you open a PR
 ```
 
-To try a production build, run `npm run app`. Packaging (`npm run dist`, `npm run dist:win`)
-is usually only needed for releases.
+Packaging (`rust/packaging/`) is usually only needed for releases; see
+[rust/README.md](rust/README.md). The Electron version in `src/` (26.x) is no longer developed.
 
 The [README](README.md#development) has an overview of where things live in the source.
 
@@ -35,14 +37,14 @@ The [README](README.md#development) has an overview of where things live in the 
 
 1. Fork the repository and create a branch from `main`.
 2. Keep each pull request to one change. Unrelated refactoring makes reviewing harder.
-3. Run `npm run typecheck` and test your change in the running app.
+3. Run `cargo test` and test your change in the running app.
 4. If you change the vault file format (`*.page.json`, `.strokes/`, …), existing vaults must
    keep working. Old files have to be readable and should only be rewritten on save.
 5. Describe *what* changed and *why*, and fill in the pull request template.
 
 ### Code style
 
-- TypeScript, strict mode. Match the style of the surrounding code.
+- Rust, stable toolchain. Match the style of the surrounding code.
 - Existing code comments are mostly in German. New comments may be in English or German.
 - No new runtime dependencies without discussing them first; the app aims to stay small.
 - No telemetry, and no network calls that aren't triggered by an explicit user action or
