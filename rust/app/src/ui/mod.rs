@@ -10,6 +10,7 @@ pub mod pagelist;
 pub mod rail;
 pub mod ribbon;
 pub mod pdf;
+pub mod import;
 pub mod richtext;
 pub mod search;
 pub mod linkpicker;
@@ -72,6 +73,10 @@ pub struct App {
     env: Env,
     ribbon: ribbon::Ribbon,
     linkpicker: linkpicker::LinkPicker,
+    /// Offene Nachfrage beim Einfügen eines PDFs.
+    import_prompt: Option<import::ImportPrompt>,
+    /// Laufender Dateidialog („Datei einfügen“).
+    file_pick: Option<std::sync::mpsc::Receiver<Vec<PathBuf>>>,
     tagspanel: tagspanel::TagsPanel,
     rail: rail::Rail,
     pages: pagelist::PageList,
@@ -102,6 +107,8 @@ impl App {
             },
             st,
             linkpicker: Default::default(),
+            import_prompt: None,
+            file_pick: None,
             tagspanel: Default::default(),
             ribbon: ribbon::Ribbon { searcher: Some(search::Searcher::new(ctx)), ..Default::default() },
             rail: rail::Rail::default(),
@@ -324,6 +331,28 @@ impl App {
         }
     }
 
+    /// Dateien auf die Seite bringen — bei PDFs erst nachfragen (wie in OneNote).
+    fn insert_files(&mut self, files: Vec<PathBuf>, at: (f64, f64)) {
+        let Some(section) = self.st.section_path() else { return };
+        if self.st.doc.is_none() || files.is_empty() {
+            return;
+        }
+        let z = self.st.top_z();
+        if import::contains_pdf(&files) {
+            self.import_prompt = Some(import::ImportPrompt { files, section, x: at.0, y: at.1, z });
+            return;
+        }
+        let els = import::files_to_elements(&self.st.vault, &section, &files, at, z, import::PdfMode::Printout);
+        self.add_imported(&section, els);
+    }
+
+    /// Ergebnis eines Imports einfügen — sofern noch derselbe Abschnitt offen ist.
+    fn add_imported(&mut self, section: &str, els: Vec<pn_core::types::PageElement>) {
+        if self.st.section_path().as_deref() == Some(section) && !els.is_empty() {
+            self.st.add_elements(els);
+        }
+    }
+
     fn pick_folder(&mut self) {
         if let Some(dir) = pick_directory() {
             self.st.add_space(dir);
@@ -383,6 +412,29 @@ impl ShellApp for App {
         }
         self.tagspanel.show(ui, &mut self.st, &mut self.env);
         self.linkpicker.show(ui, &mut self.st, &mut self.env, self.canvas.editor.as_mut());
+        if let Some(prompt) = &self.import_prompt {
+            match import::dialog(ui, prompt, &self.env.pal, self.st.dark) {
+                Some(import::DialogOut::Pick(mode)) => {
+                    let pr = self.import_prompt.take().unwrap();
+                    let els = import::files_to_elements(&self.st.vault, &pr.section, &pr.files, (pr.x, pr.y), pr.z, mode);
+                    self.add_imported(&pr.section, els);
+                }
+                Some(import::DialogOut::Cancel) => self.import_prompt = None,
+                None => {}
+            }
+        }
+        if let Some(rx) = &self.file_pick {
+            match rx.try_recv() {
+                Ok(files) => {
+                    self.file_pick = None;
+                    // Oben links im sichtbaren Ausschnitt einfügen, nicht am Seitenursprung.
+                    let v = self.st.viewport;
+                    self.insert_files(files, ((-v.tx + 60.0) / v.zoom, (-v.ty + 60.0) / v.zoom));
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.file_pick = None,
+                Err(_) => ui.ctx().request_repaint_after(std::time::Duration::from_millis(100)),
+            }
+        }
         self.shortcuts(ui);
         if ui.input(|i| i.viewport().focused == Some(false)) && self.st.dirty {
             self.st.save();
@@ -499,7 +551,9 @@ impl ShellApp for App {
         }
         if self.env.pick_insert {
             self.env.pick_insert = false;
-            self.st.set_notice("Dateien einfügen geht vorerst per Drag & Drop auf die Seite.", None);
+            if self.file_pick.is_none() && self.st.doc.is_some() {
+                self.file_pick = Some(import::pick_files_async());
+            }
         }
         // Formatbefehle ohne Editor: Hinweis
         if let Some(cmd) = self.env.format.take() {
@@ -547,56 +601,14 @@ impl ShellApp for App {
         self.st.save();
     }
 
-    fn on_files_dropped(&mut self, files: Vec<PathBuf>, _pos: Option<egui::Pos2>) {
-        let Some(section) = self.st.section_path() else { return };
-        if self.st.doc.is_none() {
-            return;
-        }
+    fn on_files_dropped(&mut self, files: Vec<PathBuf>, pos: Option<egui::Pos2>) {
+        // An der Stelle ablegen, wo losgelassen wurde (Seitenkoordinaten).
         let v = self.st.viewport;
-        let (mut x, mut y) = ((-v.tx + 80.0) / v.zoom, (-v.ty + 80.0) / v.zoom);
-        let mut els = Vec::new();
-        let mut z = self.st.top_z();
-        for f in files {
-            let Ok(bytes) = std::fs::read(&f) else { continue };
-            let ext = f.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-            let Ok(asset) = self.st.vault.import_asset(&section, &bytes, &ext) else { continue };
-            let name = f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-            if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp") {
-                if let Ok(img) = image::load_from_memory(&bytes) {
-                    let (nw, nh) = (img.width() as f64, img.height() as f64);
-                    let w = nw.min(560.0);
-                    let h = (w * nh / nw.max(1.0)).round();
-                    els.push(pn_core::types::PageElement::Image(pn_core::types::ImageElement {
-                        id: doc::new_id(),
-                        x,
-                        y,
-                        w,
-                        h,
-                        z,
-                        asset,
-                        natural_w: nw,
-                        natural_h: nh,
-                        extra: Default::default(),
-                    }));
-                    y += h + 24.0;
-                    z += 1.0;
-                    continue;
-                }
-            }
-            els.push(pn_core::types::PageElement::File(pn_core::types::FileElement {
-                id: doc::new_id(),
-                x,
-                y,
-                z,
-                asset,
-                name,
-                size: bytes.len() as f64,
-                extra: Default::default(),
-            }));
-            y += 52.0 + 16.0;
-            z += 1.0;
-            x += 0.0;
-        }
-        self.st.add_elements(els);
+        let r = self.canvas.rect.unwrap_or(egui::Rect::NOTHING);
+        let at = match pos.filter(|p| r.contains(*p)) {
+            Some(p) => v.to_page((p.x - r.left()) as f64, (p.y - r.top()) as f64),
+            None => ((-v.tx + 80.0) / v.zoom, (-v.ty + 80.0) / v.zoom),
+        };
+        self.insert_files(files, at);
     }
 }

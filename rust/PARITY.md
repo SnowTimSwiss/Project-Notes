@@ -18,7 +18,8 @@ Legende: ✅ fertig · 🟡 teilweise · ⬜ offen
 - ✅ Spalten einklappen und in der Breite ziehen
 - ✅ Datei-Ansicht (Informationen, Speicherorte, Assistent-Profile, Tastenkürzel)
 - ✅ Hinweiszeile, Willkommensbildschirm, Bestätigungsdialoge
-- ⬜ Suche (Ergebnisse), Tag-Übersicht, Verknüpfungs-Auswahl, Import-Dialog, Update-Hinweis
+- ✅ Suche mit Ergebnisliste (Umlaut-/Tippfehler-tolerant, eigener Thread), Tag-Übersicht, Verknüpfungs-Auswahl (@ und Ctrl+K), PDF-Import-Dialog
+- ⬜ Update-Hinweis
 
 ## Seite
 - ✅ Hintergrund liniert/Raster/Punkte, Pan, Zoom (Strg+Rad, Pinch), Bildlaufleisten
@@ -30,9 +31,11 @@ Legende: ✅ fertig · 🟡 teilweise · ⬜ offen
 - ✅ Verhalten wie in Electron: Tags vererben sich beim Zeilenumbruch (erledigt → offen), Enter auf leerer getaggter Zeile/leerem Listenpunkt beendet die Reihe, „- “/„1. “ wird zur Liste, Häkchen anklicken schaltet um, leere neue Textblöcke verschwinden, ein Undo-Eintrag pro Bearbeitung
 - ✅ Links anklicken (Web im Browser, `note://` öffnet Seite/Abschnitt/Notizbuch)
 - ✅ Gezoomter Text wird scharf neu gesetzt statt gestreckt; hoch-/tiefgestellter Text sitzt richtig
-- ⬜ „@“-Verknüpfungsauswahl, Zeilen/Spalten der Tabelle per Knopf, Spaltenbreite ziehen
-- ⬜ PDF-Seiten anzeigen, Audio abspielen/aufnehmen, Dateien öffnen
-- 🟡 Dateien per Drag & Drop (Bilder und Anhänge ja, PDF-Import noch nicht)
+- ✅ „@“-Verknüpfungsauswahl, Zeilen/Spalten der Tabelle per Knopf, Spaltenbreite ziehen
+- ✅ PDF-Seiten anzeigen (hayro, eigener Thread, √2-Schärfestufen, Speicher nur nahe am Sichtbaren, Dunkelmodus invertiert)
+- ⬜ Audio abspielen/aufnehmen, Dateien öffnen, Bilder aus der Zwischenablage
+- ✅ Dateien einfügen per Knopf (Systemdialog, Mehrfachauswahl) und Drag & Drop an der Ablagestelle; PDF mit Nachfrage (Ausdruck / Ausdruck + Datei / Anhang), Bilder auf 860 px, Abstände wie insert.ts
+- 🟡 SVG-Bilder landen als Anhang (Electron zeigte sie als Bild)
 
 ## Plattform
 - ✅ Stift unter Wayland und Windows (winit 0.31: Druck, Radierer)

@@ -142,6 +142,8 @@ pub struct Canvas {
     table_ctl: Vec<(Rect, String, u8)>,
     /// Gerasterte PDF-Seiten (erst beim ersten PDF angelegt).
     pdf: Option<super::pdf::PdfPages>,
+    /// Bildschirmfläche der Seite im letzten Bild (für Drag & Drop).
+    pub rect: Option<Rect>,
 }
 
 /// Schlüssel eines Editor-Ziels in `geos`.
@@ -461,6 +463,7 @@ impl Canvas {
     pub fn show(&mut self, ui: &mut Ui, st: &mut State, env: &mut Env, rect: Rect, pen: &[PenEvent]) {
         let p = env.pal.clone();
         let dark = st.dark;
+        self.rect = Some(rect);
         let Some(page_bg) = st.doc.as_ref().map(|d| d.page.background) else { return };
         let section = st.section_path().unwrap_or_default();
         if section != self.image_section {
@@ -489,7 +492,7 @@ impl Canvas {
             let els = &st.doc.as_ref().unwrap().page.elements;
             order.sort_by(|a, b| els[*a].z().partial_cmp(&els[*b].z()).unwrap_or(std::cmp::Ordering::Equal));
         }
-        let hover_pos = ui.input(|i| i.pointer.hover_pos()).filter(|p| rect.contains(*p));
+        let hover_pos = ui.input(|i| i.pointer.hover_pos()).filter(|p| rect.contains(*p) && ui.ctx().layer_id_at(*p) == Some(ui.layer_id()));
         let hovered_el = hover_pos.and_then(|hp| {
             let (px, py) = v.to_page((hp.x - rect.left()) as f64, (hp.y - rect.top()) as f64);
             self.hit_element(st.doc.as_ref().unwrap(), px, py).map(|e| e.id().to_string())
@@ -913,7 +916,9 @@ impl Canvas {
                         painter.rect_filled(r, 0.0, p.paper);
                         let msg = format!("PDF-Seite {} konnte nicht geladen werden.", pd.page);
                         let g = galley_wrapped(ui, &msg, theme::body(12.0 * z), p.dim, (r.width() - 16.0 * z).max(10.0));
-                        put(painter, g, r.center(), Align2::CENTER_CENTER);
+                        // Zentriert umbrochen: die Galerie liegt schon um x = 0 herum.
+                        let at = pos2(r.center().x, r.center().y - g.size().y / 2.0);
+                        painter.galley(at, g, Color32::PLACEHOLDER);
                     }
                     (None, false) => {}
                 }
