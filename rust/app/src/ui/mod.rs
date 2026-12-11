@@ -10,6 +10,8 @@ pub mod pagelist;
 pub mod rail;
 pub mod ribbon;
 pub mod richtext;
+pub mod search;
+pub mod linkpicker;
 pub mod shapes;
 pub mod state;
 pub mod theme;
@@ -67,6 +69,7 @@ pub struct App {
     st: State,
     env: Env,
     ribbon: ribbon::Ribbon,
+    linkpicker: linkpicker::LinkPicker,
     rail: rail::Rail,
     pages: pagelist::PageList,
     canvas: canvas::Canvas,
@@ -95,7 +98,8 @@ impl App {
                 popup_closed_this_frame: false,
             },
             st,
-            ribbon: ribbon::Ribbon::default(),
+            linkpicker: Default::default(),
+            ribbon: ribbon::Ribbon { searcher: Some(search::Searcher::new(ctx)), ..Default::default() },
             rail: rail::Rail::default(),
             pages: pagelist::PageList::default(),
             canvas: canvas::Canvas::default(),
@@ -373,6 +377,7 @@ impl ShellApp for App {
             theme::apply_style(ui.ctx(), &self.env.pal);
             self.styled_dark = Some(self.st.dark);
         }
+        self.linkpicker.show(ui, &mut self.st, &mut self.env, self.canvas.editor.as_mut());
         self.shortcuts(ui);
         if ui.input(|i| i.viewport().focused == Some(false)) && self.st.dirty {
             self.st.save();

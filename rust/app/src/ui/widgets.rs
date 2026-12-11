@@ -174,3 +174,9 @@ pub fn pane_handle(ui: &mut Ui, p: &Palette, x: f32, top: f32, bottom: f32, widt
 pub fn text_width(ui: &Ui, s: &str, font: FontId) -> f32 {
     galley(ui, s, font, Color32::WHITE).size().x
 }
+
+/// `--shadow-md`: 0 3px 10px (hell 16 %, dunkel 60 % Schwarz).
+pub fn shadow_md(painter: &egui::Painter, r: Rect, dark: bool) {
+    let shadow = egui::epaint::Shadow { offset: [0, 3], blur: 10, spread: 0, color: Color32::from_black_alpha(if dark { 153 } else { 41 }) };
+    painter.add(shadow.as_shape(r, 0));
+}

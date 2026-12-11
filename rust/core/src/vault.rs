@@ -106,6 +106,11 @@ impl Vault {
         Vault { spaces: Vec::new(), ink: InkStore::new(device) }
     }
 
+    /// Zweite Instanz mit denselben Speicherorten, nur zum Lesen (Suche im Hintergrund).
+    pub fn reader(&self) -> Vault {
+        Vault { spaces: self.spaces.clone(), ink: InkStore::new("reader") }
+    }
+
     pub fn configure_spaces(&mut self, entries: &[SpaceEntry]) {
         self.spaces = entries
             .iter()

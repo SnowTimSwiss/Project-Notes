@@ -49,6 +49,8 @@ pub struct Ribbon {
     pub search: String,
     pub search_focus: bool,
     pub font_size: Option<u32>,
+    pub searcher: Option<super::search::Searcher>,
+    pub search_open: bool,
 }
 
 /// Tag-Symbol (`.tag-chip`).
@@ -431,6 +433,30 @@ impl Ribbon {
             resp.request_focus();
             self.search_focus = false;
         }
+        if resp.changed() || resp.gained_focus() {
+            self.search_open = true;
+        }
+        // Klick ausserhalb von Feld und Liste schliesst die Liste.
+        if ui.input(|i| i.pointer.any_pressed()) {
+            if let Some(pos) = ui.input(|i| i.pointer.interact_pos()) {
+                let list = ui.ctx().memory(|m| m.area_rect(egui::Id::new("search-results")));
+                if !r.contains(pos) && !list.map(|l| l.contains(pos)).unwrap_or(false) {
+                    self.search_open = false;
+                }
+            }
+        }
+        if let Some(s) = &mut self.searcher {
+            s.update(ui, st, &self.search);
+            if self.search_open && !self.search.trim().is_empty() && s.answered == self.search.trim() {
+                if let Some(file) = super::search::results_popup(ui, env, st, r, s) {
+                    self.search.clear();
+                    self.search_open = false;
+                    if let Err(e) = st.open_page(&file) {
+                        st.set_notice(&format!("Seite konnte nicht geöffnet werden: {e}"), None);
+                    }
+                }
+            }
+        }
         if !self.search.is_empty() {
             let cr = Rect::from_center_size(pos2(r.right() - 12.0, r.center().y), vec2(16.0, 16.0));
             let c = hit(ui, cr, "search-clear");
@@ -441,7 +467,6 @@ impl Ribbon {
         }
         env.search_rect = Some(r);
         env.search_active = resp.has_focus() || !self.search.trim().is_empty();
-        let _ = st;
     }
 
     fn start_tab(&mut self, ui: &mut Ui, st: &mut State, env: &mut Env, bar: &mut Bar) {
