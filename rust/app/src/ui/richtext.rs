@@ -554,6 +554,13 @@ fn block_attrs(b: &Block) -> String {
 
 pub fn to_html(doc: &RichDoc) -> String {
     let mut out = String::new();
+    // Eine einzige schlichte Zeile steht ohne <div> da — so legt Chromium getippten Text an.
+    if let [b] = doc.blocks.as_slice() {
+        if b.kind == BlockKind::Div && b.list.is_empty() && b.tag.is_none() && b.align.is_none() && b.indent == 0.0 && !b.runs.is_empty() {
+            runs_html(&b.runs, &mut out);
+            return out;
+        }
+    }
     let mut open_lists: Vec<ListKind> = Vec::new();
     let mut li_open = false;
     for b in &doc.blocks {
@@ -627,6 +634,9 @@ pub struct LayoutOpts {
     pub link: Color32,
     pub map_color: fn(Color32, bool) -> Color32,
     pub dark: bool,
+    /// Zoomfaktor: `base`, `line_height` und `width` sind schon skaliert; feste Masse
+    /// (Einzüge, explizite Schriftgrössen) skaliert das Layout selbst.
+    pub scale: f32,
 }
 
 pub struct LaidBlock {
@@ -670,7 +680,7 @@ pub fn block_job(b: &Block, o: &LayoutOpts, wrap: f32) -> LayoutJob {
     let base = b.base_size(o.base);
     let done = b.tag.as_deref() == Some("done");
     for r in &b.runs {
-        let size = r.style.size.unwrap_or(base) * if r.style.sup || r.style.sub { 0.75 } else { 1.0 };
+        let size = r.style.size.map(|z| z * o.scale).unwrap_or(base) * if r.style.sup || r.style.sub { 0.75 } else { 1.0 };
         let mut color = if r.style.link.is_some() { o.link } else { color_of(&r.style.color, o.text, o) };
         if done {
             color = (o.map_color)(Color32::from_rgb(0x8a, 0x87, 0x85), o.dark);
@@ -686,7 +696,8 @@ pub fn block_job(b: &Block, o: &LayoutOpts, wrap: f32) -> LayoutJob {
             },
             strikethrough: if r.style.strike || done { egui::Stroke::new(1.0, color) } else { egui::Stroke::NONE },
             valign: if r.style.sup { egui::Align::TOP } else if r.style.sub { egui::Align::BOTTOM } else { egui::Align::Center },
-            line_height: Some(o.line_height),
+            // Hoch/tief: eigene (natürliche) Zeilenhöhe, sonst zentriert egui und ignoriert valign.
+            line_height: if r.style.sup || r.style.sub { None } else { Some(o.line_height) },
             ..Default::default()
         };
         job.append(&r.text, 0.0, fmt);
@@ -709,7 +720,7 @@ pub fn layout(fonts: &mut egui::epaint::FontsView<'_>, doc: &RichDoc, o: &Layout
     let mut prev_margin: f32 = 0.0;
     for (i, b) in doc.blocks.iter().enumerate() {
         let (mt, mb) = match b.kind {
-            BlockKind::H1 | BlockKind::H2 | BlockKind::H3 => (0.0, 4.0),
+            BlockKind::H1 | BlockKind::H2 | BlockKind::H3 => (0.0, 4.0 * o.scale),
             BlockKind::P | BlockKind::Pre | BlockKind::Quote if b.list.is_empty() => (o.base, o.base),
             _ => (0.0, 0.0),
         };
@@ -717,9 +728,9 @@ pub fn layout(fonts: &mut egui::epaint::FontsView<'_>, doc: &RichDoc, o: &Layout
         if i > 0 {
             y += mt.max(prev_margin) - prev_margin;
         }
-        let list_indent = b.list.len() as f32 * 22.0;
-        let tag_indent = if b.tag.is_some() { 26.0 } else { 0.0 };
-        let x = b.indent + list_indent + tag_indent;
+        let list_indent = b.list.len() as f32 * 22.0 * o.scale;
+        let tag_indent = if b.tag.is_some() { 26.0 * o.scale } else { 0.0 };
+        let x = b.indent * o.scale + list_indent + tag_indent;
         let job = block_job(b, o, o.width - x);
         let galley = fonts.layout_job(job);
         let h = galley.size().y.max(o.line_height);

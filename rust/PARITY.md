@@ -25,8 +25,13 @@ Legende: ✅ fertig · 🟡 teilweise · ⬜ offen
 - ✅ Tinte: Stift mit Druck, Marker, Radierer (auch Radierer-Ende), Lasso, Handballen-Sperre (700 ms)
 - ✅ Formen aufziehen, Auswahl verschieben/skalieren, Marquee, Duplizieren, Ebenen, Löschen, Undo/Redo
 - ✅ Darstellung: Textblöcke (Rich Text, Listen, Tags), Tabellen, Formen, Bilder, Dateien, Audio (Optik)
-- ⬜ **Texteditor** (Tippen, Formatieren): als Nächstes dran
-- ⬜ Tabellen bearbeiten, PDF-Seiten anzeigen, Audio abspielen/aufnehmen, Dateien öffnen
+- ✅ **Texteditor** in Textblöcken und Tabellenzellen: Schreibmarke, Auswahl (Maus, Doppel-/Dreifachklick, Umschalt+Pfeile, Strg für Wörter), Tippen, IME, Kopieren/Ausschneiden/Einfügen (mit Format innerhalb der App, Webadressen werden Links), eigenes Undo im Text
+- ✅ Formatieren über Menüband und Tastatur: Fett/Kursiv/Unterstrichen/Durchgestrichen, Farbe, Hervorhebung, Grösse (auch Strg+</>), Formatvorlagen, Format löschen, Listen, Einzug (Tab), Ausrichtung, Tags (Strg+1–5)
+- ✅ Verhalten wie in Electron: Tags vererben sich beim Zeilenumbruch (erledigt → offen), Enter auf leerer getaggter Zeile/leerem Listenpunkt beendet die Reihe, „- “/„1. “ wird zur Liste, Häkchen anklicken schaltet um, leere neue Textblöcke verschwinden, ein Undo-Eintrag pro Bearbeitung
+- ✅ Links anklicken (Web im Browser, `note://` öffnet Seite/Abschnitt/Notizbuch)
+- ✅ Gezoomter Text wird scharf neu gesetzt statt gestreckt; hoch-/tiefgestellter Text sitzt richtig
+- ⬜ „@“-Verknüpfungsauswahl, Zeilen/Spalten der Tabelle per Knopf, Spaltenbreite ziehen
+- ⬜ PDF-Seiten anzeigen, Audio abspielen/aufnehmen, Dateien öffnen
 - 🟡 Dateien per Drag & Drop (Bilder und Anhänge ja, PDF-Import noch nicht)
 
 ## Plattform

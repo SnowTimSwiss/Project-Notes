@@ -3,6 +3,7 @@
 pub mod backstage;
 pub mod canvas;
 pub mod doc;
+pub mod editor;
 pub mod icons;
 mod icons_data;
 pub mod pagelist;
@@ -112,14 +113,14 @@ impl App {
             let egui::Event::Key { key, pressed: true, modifiers, .. } = ev else { continue };
             let ctrl = modifiers.ctrl || modifiers.command;
             match key {
-                Key::Z if ctrl && !typing => {
+                Key::Z if ctrl && !typing && st.editing_id.is_none() => {
                     if modifiers.shift {
                         st.redo()
                     } else {
                         st.undo()
                     }
                 }
-                Key::Y if ctrl && !typing => st.redo(),
+                Key::Y if ctrl && !typing && st.editing_id.is_none() => st.redo(),
                 Key::S if ctrl => st.save(),
                 Key::P if ctrl => {
                     let inking = matches!(st.tool, Tool::Pen | Tool::Highlighter);
@@ -152,7 +153,7 @@ impl App {
                     }
                 }
                 Key::K if ctrl => st.link_picker = Some(false),
-                Key::D if ctrl => st.duplicate_selected(),
+                Key::D if ctrl && !typing && st.editing_id.is_none() => st.duplicate_selected(),
                 Key::A if ctrl && !typing && st.backstage.is_none() && st.editing_id.is_none() => st.select_all(),
                 Key::F1 if ctrl => {
                     st.ribbon_collapsed = !st.ribbon_collapsed;
@@ -492,10 +493,24 @@ impl ShellApp for App {
         }
         // Formatbefehle ohne Editor: Hinweis
         if let Some(cmd) = self.env.format.take() {
-            if self.st.editing_id.is_none() {
-                if let FormatCmd::Tag(_) = cmd {
-                    self.st.set_notice("Klick zuerst in einen Textblock, um ein Tag zu setzen.", None);
+            match &mut self.canvas.editor {
+                Some(ed) => {
+                    ed.format(&cmd);
+                    ed.blink_epoch = -1.0;
                 }
+                None => {
+                    if let FormatCmd::Tag(_) = cmd {
+                        self.st.set_notice("Klick zuerst in einen Textblock, um ein Tag zu setzen.", None);
+                    }
+                }
+            }
+        }
+        self.ribbon.font_size = self.canvas.editor.as_ref().map(|e| e.current_size() as u32);
+        if let Some(link) = self.canvas.follow_link.take() {
+            if link.starts_with("note://") {
+                self.st.follow_note_link(&link);
+            } else {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(link));
             }
         }
 

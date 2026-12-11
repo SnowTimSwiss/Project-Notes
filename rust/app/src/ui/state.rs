@@ -354,6 +354,7 @@ impl State {
     }
 
     pub fn open_page(&mut self, file: &str) -> anyhow::Result<()> {
+        self.drop_empty_editing();
         if self.dirty {
             self.save();
         }
@@ -380,6 +381,20 @@ impl State {
         }
         self.remember_last();
         Ok(())
+    }
+
+    /// Ein leerer Textblock, der gerade bearbeitet wird, verschwindet beim Verlassen der Seite
+    /// (in Electron über onBlur).
+    fn drop_empty_editing(&mut self) {
+        let Some(id) = self.editing_id.take() else { return };
+        let Some(doc) = self.doc.as_mut() else { return };
+        if let Some(PageElement::Text(t)) = doc.element(&id) {
+            if super::richtext::plain_text(&t.html).trim().is_empty() {
+                let el = PageElement::Text(t.clone());
+                doc.apply(&[Op::DelEl(el)]);
+                self.dirty = true;
+            }
+        }
     }
 
     pub fn reload_page(&mut self) {
@@ -720,6 +735,30 @@ impl State {
         self.remember_last();
     }
 
+    /// `note://page|section|notebook/<pfad>` öffnen (notelink.ts).
+    pub fn follow_note_link(&mut self, href: &str) {
+        let Some(rest) = href.strip_prefix("note://") else { return };
+        let Some((kind, path)) = rest.split_once('/') else { return };
+        let path: String = path.split('/').map(|p| percent_decode(p)).collect::<Vec<_>>().join("/");
+        match kind.to_ascii_lowercase().as_str() {
+            "page" => {
+                if self.open_page(&path).is_err() {
+                    let name = path.trim_end_matches(pn_core::types::PAGE_SUFFIX).to_string();
+                    self.set_notice(&format!("Die verknüpfte Seite „{name}“ gibt es nicht mehr."), None);
+                }
+            }
+            kind => {
+                // Notizbuch = Bereich/Notizbuch (die ersten zwei Segmente).
+                let parts: Vec<&str> = path.split('/').collect();
+                let nb = if parts.len() >= 2 { parts[..2].join("/") } else { path.clone() };
+                self.set_active_notebook(Some(nb));
+                if kind == "section" {
+                    self.set_active_section(Some(path));
+                }
+            }
+        }
+    }
+
     pub fn set_active_section(&mut self, path: Option<String>) {
         self.active_section = path;
         self.remember_last();
@@ -917,4 +956,23 @@ fn system_prefers_dark() -> bool {
         }
     }
     false
+}
+
+/// %XX-Folgen auflösen (decodeURIComponent).
+pub fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }

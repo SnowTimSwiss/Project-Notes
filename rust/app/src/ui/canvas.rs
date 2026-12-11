@@ -2,7 +2,8 @@
 //! und allen Gesten — Stift, Maus, Finger, Radierer, Lasso, Formen, Marquee, Pan und Zoom.
 
 use super::doc::{bbox_of, element_box, point_in_polygon, round2, stroke_hits_point, translate_stroke, Op};
-use super::richtext::{self, LayoutOpts};
+use super::editor::{Clip, Editor, EditorOut, Geo, Target, TPos};
+use super::richtext::{self, LayoutOpts, RichDoc};
 use super::shapes::paint_shape;
 use super::state::{State, Tool, Viewport};
 use super::widgets::*;
@@ -88,6 +89,8 @@ enum Gesture {
     Scale { origin: Pos2, ox: f64, oy: f64, w: f64, h: f64, els: Vec<PageElement>, strokes: Vec<Arc<Stroke>>, k: f64 },
     /// Einzelnes Element in der Grösse ändern.
     Resize { origin: Pos2, before: PageElement },
+    /// Text markieren (im Editor).
+    TextSelect { origin: Pos2, moved: bool },
     /// Breite eines Textblocks.
     TextWidth { origin: Pos2, before: PageElement },
     ScrollThumb { vertical: bool, origin: Pos2, start: f64, total: f64, track: f32 },
@@ -118,6 +121,31 @@ pub struct Canvas {
     ink_page: String,
     meshes: MeshCache,
     pub renderer: Option<InkRenderer>,
+    /// Der Texteditor, solange ein Textblock oder eine Zelle bearbeitet wird.
+    pub editor: Option<Editor>,
+    pub clip: Clip,
+    /// Lage aller gezeichneten Texte (Schlüssel: Element-ID bzw. „ID:Zeile:Spalte“) — nur für
+    /// Trefferprüfungen, gezeichnet wird jedes Bild neu.
+    geos: HashMap<String, Geo>,
+    /// Zellen jeder Tabelle in Seitenkoordinaten.
+    cells: HashMap<String, Vec<(usize, usize, [f64; 4])>>,
+    /// Für Doppel- und Dreifachklick.
+    last_click: (f64, Pos2, u32),
+    /// Angeklickter Link (öffnet die App).
+    pub follow_link: Option<String>,
+}
+
+/// Schlüssel eines Editor-Ziels in `geos`.
+fn geo_key(t: &Target) -> String {
+    match t.cell {
+        Some((r, c)) => format!("{}:{r}:{c}", t.el_id),
+        None => t.el_id.clone(),
+    }
+}
+
+/// Zoom für das Textlayout, in 5-%-Stufen (sonst füllt jeder Zoomschritt den Schriftatlas).
+fn text_scale(z: f32) -> f32 {
+    ((z * 20.0).round() / 20.0).max(0.1)
 }
 
 fn hash_of<T: std::hash::Hash>(t: &T) -> u64 {
@@ -197,6 +225,228 @@ impl Canvas {
         scene.version += 1;
     }
 
+    /* ---------- Texteditor ---------- */
+
+    fn target_html(st: &State, t: &Target) -> Option<String> {
+        let el = st.doc.as_ref()?.element(&t.el_id)?;
+        match (el, t.cell) {
+            (PageElement::Text(x), None) => Some(x.html.clone()),
+            (PageElement::Table(x), Some((r, c))) => x.rows.get(r).and_then(|row| row.get(c)).cloned(),
+            _ => None,
+        }
+    }
+
+    /// Element mit neuem HTML für das Ziel.
+    fn with_html(st: &State, t: &Target, html: &str) -> Option<(PageElement, PageElement)> {
+        let before = st.doc.as_ref()?.element(&t.el_id)?.clone();
+        let mut after = before.clone();
+        match (&mut after, t.cell) {
+            (PageElement::Text(x), None) => x.html = html.to_string(),
+            (PageElement::Table(x), Some((r, c))) => *x.rows.get_mut(r)?.get_mut(c)? = html.to_string(),
+            _ => return None,
+        }
+        Some((before, after))
+    }
+
+    pub fn begin_edit(&mut self, st: &mut State, target: Target) {
+        if self.editor.as_ref().map(|e| e.target == target).unwrap_or(false) {
+            return;
+        }
+        self.end_edit(st);
+        let Some(html) = Self::target_html(st, &target) else { return };
+        let base = if target.cell.is_some() { 14.0 } else { 16.0 };
+        let mut ed = Editor::new(target.clone(), &html, base);
+        ed.geo = self.geos.get(&geo_key(&target)).cloned();
+        ed.blink_epoch = -1.0;
+        st.editing_id = Some(target.el_id.clone());
+        self.editor = Some(ed);
+    }
+
+    /// Änderungen des Editors ins Element schreiben (ohne Undo-Eintrag — der kommt beim Verlassen).
+    fn sync_editor(&mut self, st: &mut State) {
+        let Some(ed) = &mut self.editor else { return };
+        if !ed.changed {
+            return;
+        }
+        ed.changed = false;
+        let html = ed.html();
+        if html == ed.synced_html {
+            return;
+        }
+        if let Some((before, after)) = Self::with_html(st, &ed.target, &html) {
+            st.apply_silently(&[Op::UpdEl { before, after }]);
+            ed.synced_html = html;
+        }
+    }
+
+    /// Bearbeiten beenden: ein Undo-Eintrag für alles; ein leerer Textblock verschwindet.
+    pub fn end_edit(&mut self, st: &mut State) {
+        self.sync_editor(st);
+        let Some(ed) = self.editor.take() else { return };
+        if st.editing_id.as_deref() == Some(ed.target.el_id.as_str()) {
+            st.editing_id = None;
+        }
+        let Some(cur) = st.doc.as_ref().and_then(|d| d.element(&ed.target.el_id)).cloned() else { return };
+        if ed.target.cell.is_none() && ed.is_empty() {
+            // Frisch angelegt und leer geblieben: das Anlegen zählt dann auch nicht.
+            let fresh = matches!(st.undo_stack.last().map(|o| o.as_slice()), Some([Op::AddEl(a)]) if a.id() == ed.target.el_id);
+            if fresh {
+                st.undo_stack.pop();
+                st.apply_silently(&[Op::DelEl(cur)]);
+            } else {
+                let mut before = cur.clone();
+                if let PageElement::Text(t) = &mut before {
+                    t.html = ed.start_html.clone();
+                }
+                st.apply_silently(&[Op::DelEl(cur)]);
+                st.push_undo(vec![Op::DelEl(before)]);
+            }
+            st.selection.retain(|s| s != &ed.target.el_id);
+            return;
+        }
+        if ed.synced_html != ed.start_html {
+            if let Some((_, start)) = Self::with_html(st, &ed.target, &ed.start_html) {
+                st.push_undo(vec![Op::UpdEl { before: start, after: cur }]);
+            }
+        }
+    }
+
+    /// Editor und `st.editing_id` in Einklang halten.
+    fn reconcile_editor(&mut self, st: &mut State) {
+        if let Some(ed) = &self.editor {
+            let alive = st.editing_id.as_deref() == Some(ed.target.el_id.as_str()) && Self::target_html(st, &ed.target).is_some();
+            if !alive {
+                let keep = st.editing_id.clone();
+                if Self::target_html(st, &ed.target).is_some() {
+                    self.end_edit(st);
+                } else {
+                    // Element weg (Seitenwechsel, Undo): nichts mehr zu schreiben.
+                    self.editor = None;
+                }
+                st.editing_id = keep;
+            }
+        }
+        if self.editor.is_none() {
+            if let Some(id) = st.editing_id.clone() {
+                match st.doc.as_ref().and_then(|d| d.element(&id)) {
+                    Some(PageElement::Text(_)) => self.begin_edit(st, Target { el_id: id, cell: None }),
+                    Some(PageElement::Table(_)) => {}
+                    _ => st.editing_id = None,
+                }
+            }
+        }
+    }
+
+    /// Tastatur, Zwischenablage und IME an den Editor.
+    fn editor_keys(&mut self, ui: &Ui, st: &mut State) {
+        let Some(ed) = &mut self.editor else { return };
+        if ui.ctx().egui_wants_keyboard_input() || st.backstage.is_some() {
+            return;
+        }
+        ed.geo = self.geos.get(&geo_key(&ed.target)).cloned();
+        let events = ui.input(|i| i.events.clone());
+        let outs = ed.handle_events(&events, &mut self.clip);
+        if let Some(t) = self.clip.out_text.take() {
+            ui.ctx().copy_text(t);
+        }
+        for o in outs {
+            match o {
+                EditorOut::Leave => st.editing_id = None,
+                EditorOut::LinkPicker => st.link_picker = Some(true),
+                EditorOut::None => {}
+            }
+        }
+    }
+
+    /// Klick in einen Text (Textblock oder Zelle). `true`, wenn er verbraucht ist.
+    fn text_down(&mut self, ui: &Ui, st: &mut State, e: &PenEvent, el: &PageElement, px: f64, py: f64) -> bool {
+        let target = match el {
+            PageElement::Text(t) => Target { el_id: t.id.clone(), cell: None },
+            PageElement::Table(t) => {
+                let Some(cells) = self.cells.get(&t.id) else { return false };
+                let Some(&(r, c, _)) = cells.iter().find(|(_, _, b)| px >= b[0] && px <= b[2] && py >= b[1] && py <= b[3]) else { return false };
+                Target { el_id: t.id.clone(), cell: Some((r, c)) }
+            }
+            _ => return false,
+        };
+        let key = geo_key(&target);
+        let Some(geo) = self.geos.get(&key).cloned() else { return false };
+        let hit = geo.hit(e.pos);
+        let z = st.viewport.zoom as f32;
+        // Häkchen einer Aufgabe: umschalten, ohne in den Text zu gehen.
+        if let Some((off, _)) = geo.blocks.get(hit.b) {
+            let left = geo.origin.x + off.x * geo.k;
+            let top = geo.origin.y + off.y * geo.k;
+            if e.pos.x >= left - 26.0 * z && e.pos.x <= left - 2.0 * z && e.pos.y >= top && e.pos.y <= top + 28.0 * z {
+                let editing_here = self.editor.as_ref().map(|ed| ed.target == target).unwrap_or(false);
+                if editing_here {
+                    if self.editor.as_mut().unwrap().toggle_todo(hit.b) {
+                        self.sync_editor(st);
+                        return true;
+                    }
+                } else if let Some(html) = Self::target_html(st, &target) {
+                    let mut d = richtext::parse_html(&html);
+                    if let Some(b) = d.blocks.get_mut(hit.b) {
+                        let next = match b.tag.as_deref() {
+                            Some("todo") => Some("done"),
+                            Some("done") => Some("todo"),
+                            _ => None,
+                        };
+                        if let Some(n) = next {
+                            b.tag = Some(n.into());
+                            if let Some((before, after)) = Self::with_html(st, &target, &richtext::to_html(&d)) {
+                                st.commit(vec![Op::UpdEl { before, after }]);
+                            }
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        if !st.selection.contains(&target.el_id) || st.selection.len() > 1 {
+            st.selection = vec![target.el_id.clone()];
+            st.selected_strokes.clear();
+        }
+        self.begin_edit(st, target);
+        let now = e.time;
+        let count = if now - self.last_click.0 < 0.5 && self.last_click.1.distance(e.pos) < 5.0 { self.last_click.2 % 3 + 1 } else { 1 };
+        self.last_click = (now, e.pos, count);
+        let shift = ui.input(|i| i.modifiers.shift);
+        if let Some(ed) = &mut self.editor {
+            ed.geo = Some(geo);
+            match count {
+                2 => ed.select_word_at(hit),
+                3 => ed.select_block(hit.b),
+                _ => ed.set_caret(hit, shift),
+            }
+            ed.blink_epoch = -1.0;
+        }
+        self.gesture = Some(Gesture::TextSelect { origin: e.pos, moved: false });
+        self.gesture_device = Some(e.kind);
+        true
+    }
+
+    /// Link unter dem Punkt im bearbeiteten Text.
+    fn link_at(&self, pos: Pos2) -> Option<String> {
+        let ed = self.editor.as_ref()?;
+        let geo = self.geos.get(&geo_key(&ed.target))?;
+        let hit = geo.hit(pos);
+        let blk = ed.doc.blocks.get(hit.b)?;
+        // Zeichen rechts und links der Trefferstelle prüfen.
+        let mut acc = 0;
+        for r in &blk.runs {
+            let n = r.text.chars().count();
+            if hit.c >= acc && hit.c <= acc + n && r.style.link.is_some() && (hit.c < acc + n || hit.c > acc) {
+                let inside = hit.c > acc && hit.c < acc + n;
+                if inside {
+                    return r.style.link.clone();
+                }
+            }
+            acc += n;
+        }
+        None
+    }
+
     pub fn show(&mut self, ui: &mut Ui, st: &mut State, env: &mut Env, rect: Rect, pen: &[PenEvent]) {
         let p = env.pal.clone();
         let dark = st.dark;
@@ -209,7 +459,12 @@ impl Canvas {
 
         // Eingaben zuerst, damit das Bild den neuesten Stand zeigt.
         let resp = ui.interact(rect, ui.id().with("stage"), Sense::click_and_drag());
+        self.reconcile_editor(st);
         self.handle_input(ui, st, env, rect, pen);
+        self.reconcile_editor(st);
+        self.editor_keys(ui, st);
+        self.reconcile_editor(st);
+        self.sync_editor(st);
         self.handle_keys_wheel(ui, st, rect);
 
         let v = st.viewport;
@@ -341,57 +596,109 @@ impl Canvas {
         }
     }
 
-    fn text_laid(&mut self, ui: &Ui, html: &str, id: &str, width: f32, dark: bool, base: f32, lh: f32, text_color: Color32, link: Color32) -> Arc<richtext::Laid> {
-        // Geparst wird nur bei Änderung; gesetzt wird jedes Bild über den Galerie-Cache von egui —
-        // eigene Galerien über Bilder hinweg aufzuheben ginge schief, sobald egui den
-        // Schriftatlas neu aufbaut (die Texturkoordinaten wären dann veraltet).
+    /// Geparstes Dokument eines Textes (nur bei Änderung neu geparst).
+    fn rich_doc(&mut self, html: &str, id: &str) -> Arc<RichDoc> {
         let key = hash_of(&html);
-        let doc = match self.texts.get(id) {
+        match self.texts.get(id) {
             Some(c) if c.key == key => c.doc.clone(),
             _ => {
                 let d = Arc::new(richtext::parse_html(html));
                 self.texts.insert(id.to_string(), TextCache { key, doc: d.clone() });
                 d
             }
-        };
-        let o = LayoutOpts { base, line_height: lh, width, text: text_color, link, map_color: map_content_color, dark };
-        Arc::new(ui.fonts_mut(|f| richtext::layout(f, &doc, &o)))
+        }
     }
 
-    /// Text eines Blocks an `origin` (Bildschirm) zeichnen, skaliert mit `zoom`.
-    fn paint_laid(ui: &Ui, painter: &egui::Painter, laid: &richtext::Laid, origin: Pos2, zoom: f32, text_color: Color32, dark: bool) {
+    /// Text setzen — mit der Schrift in Zoomgrösse (scharf), jedes Bild neu über den
+    /// Galerie-Cache von egui. Eigene Galerien über Bilder hinweg aufzuheben ginge schief, sobald
+    /// egui den Schriftatlas neu aufbaut (die Texturkoordinaten wären dann veraltet).
+    #[allow(clippy::too_many_arguments)]
+    fn lay(ui: &Ui, doc: &RichDoc, width: f32, dark: bool, base: f32, lh: f32, s: f32, text_color: Color32, link: Color32) -> richtext::Laid {
+        let o = LayoutOpts { base: base * s, line_height: lh * s, width: width * s, text: text_color, link, map_color: map_content_color, dark, scale: s };
+        ui.fonts_mut(|f| richtext::layout(f, doc, &o))
+    }
+
+    /// Text eines Blocks an `origin` (Bildschirm) zeichnen. Gesetzt ist er in Stufe `s`,
+    /// `k` = Zoom / s gleicht den Rest aus.
+    #[allow(clippy::too_many_arguments)]
+    fn paint_laid(ui: &Ui, painter: &egui::Painter, laid: &richtext::Laid, origin: Pos2, zoom: f32, k: f32, base: f32, text_color: Color32, dark: bool) {
         for b in &laid.blocks {
-            let pos = origin + vec2(b.x, b.y) * zoom;
+            let pos = origin + vec2(b.x, b.y) * k;
             if let Some(tag) = &b.tag {
                 if let Some(t) = super::ribbon::TAGS.iter().find(|t| t.id == tag) {
                     // ::before { left: 4px; top: 6px; 15×15 } relativ zum Block (vor dem Einzug von 26 px)
-                    let c = origin + vec2(b.x - 26.0 + 4.0 + 7.5, b.y + 6.0 + 7.5) * zoom;
-                    let mut tt = super::ribbon::TagDef { id: t.id, label: t.label, glyph: t.glyph, color: map_content_color(t.color, dark), key: None };
-                    if dark {
-                        tt.color = map_content_color(t.color, dark);
-                    }
+                    let c = pos + vec2(-26.0 + 4.0 + 7.5, 6.0 + 7.5) * zoom;
+                    let tt = super::ribbon::TagDef { id: t.id, label: t.label, glyph: t.glyph, color: map_content_color(t.color, dark), key: None };
                     super::ribbon::tag_chip(ui, painter, c, 15.0 * zoom, &tt);
                 }
             }
             if let Some(m) = &b.marker {
-                let g = ui.fonts_mut(|f| f.layout_no_wrap(m.clone(), theme::body(16.0 * zoom), text_color));
-                let first_row_h = b.galley.rows.first().map(|r| r.size.y).unwrap_or(28.0) * zoom;
+                let g = ui.fonts_mut(|f| f.layout_no_wrap(m.clone(), theme::body(base * zoom), text_color));
+                let first_row_h = b.galley.rows.first().map(|r| r.size.y).unwrap_or(28.0) * k;
                 let x = pos.x - 8.0 * zoom - g.size().x;
                 painter.galley(pos2(x, pos.y + (first_row_h - g.size().y) / 2.0), g, text_color);
             }
-            if (zoom - 1.0).abs() < 0.001 {
+            if (k - 1.0).abs() < 0.001 {
                 painter.galley(pos, b.galley.clone(), text_color);
             } else {
-                // Gezoomt: Text neu mit skalierter Schrift setzen wäre exakter; für jetzt skalieren.
-                let shape = egui::epaint::TextShape::new(pos, b.galley.clone(), text_color);
-                let mut shape = egui::Shape::Text(shape);
-                shape.scale(zoom);
+                let mut shape = egui::Shape::Text(egui::epaint::TextShape::new(pos, b.galley.clone(), text_color));
+                shape.scale(k);
                 // `scale` skaliert auch die Position — wieder auf den Ursprung setzen.
                 if let egui::Shape::Text(t) = &mut shape {
                     t.pos = pos;
                 }
                 painter.add(shape);
             }
+        }
+    }
+
+    fn geo_of(laid: &richtext::Laid, origin: Pos2, k: f32) -> Geo {
+        Geo { origin, k, blocks: laid.blocks.iter().map(|b| (vec2(b.x, b.y), b.galley.clone())).collect() }
+    }
+
+    /// Auswahl hinter dem Text, für das bearbeitete Ziel.
+    fn paint_selection(&self, painter: &egui::Painter, key: &str, dark: bool) {
+        let Some(ed) = &self.editor else { return };
+        if geo_key(&ed.target) != key || !ed.has_selection() {
+            return;
+        }
+        let Some(geo) = self.geos.get(key) else { return };
+        let c = map_content_color(Color32::from_rgb(0xb4, 0xd5, 0xfe), dark);
+        for r in geo.selection_rects(ed.anchor, ed.head) {
+            painter.rect_filled(r, 0.0, c);
+        }
+    }
+
+    /// Schreibmarke (blinkt wie in Chromium: 500 ms an, 500 ms aus) und laufende IME-Eingabe.
+    fn paint_caret(&mut self, ui: &Ui, painter: &egui::Painter, key: &str, zoom: f32, text_color: Color32) {
+        let now = ui.input(|i| i.time);
+        let Some(ed) = &mut self.editor else { return };
+        if geo_key(&ed.target) != key {
+            return;
+        }
+        let Some(geo) = self.geos.get(key) else { return };
+        let Some(r) = geo.caret_rect(ed.head) else { return };
+        if ed.blink_epoch < 0.0 {
+            ed.blink_epoch = now;
+        }
+        if let Some(pre) = &ed.preedit {
+            let g = ui.fonts_mut(|f| f.layout_no_wrap(pre.clone(), theme::body(ed.base * zoom), text_color));
+            let at = pos2(r.left(), r.center().y - g.size().y / 2.0);
+            let w = g.size().x;
+            painter.rect_filled(Rect::from_min_size(at, g.size()), 0.0, ui.visuals().extreme_bg_color);
+            painter.galley(at, g, text_color);
+            painter.hline(at.x..=at.x + w, at.y + r.height().min(28.0 * zoom) - 2.0, EStroke::new(1.0, text_color));
+        }
+        let phase = (now - ed.blink_epoch) % 1.0;
+        // Bildschirmposition für das Eingabefenster der IME
+        ui.ctx().output_mut(|o| o.ime = Some(egui::output::IMEOutput { rect: r, cursor_rect: r, purpose: Default::default(), should_interrupt_composition: false }));
+        if phase < 0.5 && !ed.has_selection() {
+            let x = r.left().round() + 0.5;
+            painter.vline(x, r.y_range(), EStroke::new(zoom.max(1.0), text_color));
+        }
+        if !ed.has_selection() {
+            let wait = if phase < 0.5 { 0.5 - phase } else { 1.0 - phase };
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(wait.max(0.01)));
         }
     }
 
@@ -406,8 +713,14 @@ impl Canvas {
         let text_c = ink(Color32::from_rgb(0x20, 0x1e, 0x1d));
         match el {
             PageElement::Text(t) => {
-                let laid = self.text_laid(ui, &t.html, &t.id, (t.w - 10.0 - 2.0) as f32, dark, 16.0, 28.0, text_c, ink(Color32::from_rgb(0xa3, 0x22, 0x0c)));
-                let h = (laid.height + 4.0 + 2.0).max(24.0 + 4.0 + 2.0) as f64;
+                let ts = text_scale(z);
+                let k = z / ts;
+                let doc = match self.editor.as_ref().filter(|e| e.target.el_id == t.id && e.target.cell.is_none()) {
+                    Some(e) => Arc::new(e.doc.clone()),
+                    None => self.rich_doc(&t.html, &t.id),
+                };
+                let laid = Self::lay(ui, &doc, (t.w - 10.0 - 2.0) as f32, dark, 16.0, 28.0, ts, text_c, ink(Color32::from_rgb(0xa3, 0x22, 0x0c)));
+                let h = (laid.height / ts + 4.0 + 2.0).max(24.0 + 4.0 + 2.0) as f64;
                 self.heights.insert(t.id.clone(), h);
                 let r = Rect::from_min_size(pos2(sx(t.x), sy(t.y)), vec2((t.w * v.zoom) as f32, h as f32 * z));
                 if !r.intersects(rect) {
@@ -425,7 +738,13 @@ impl Canvas {
                     let hr = Rect::from_min_max(pos2(r.left(), r.top() - 9.0 * z), pos2(r.right() - 14.0 * z, r.top()));
                     painter.rect_filled(hr, 0.0, p.accent.gamma_multiply(0.85));
                 }
-                Self::paint_laid(ui, painter, &laid, r.min + vec2(6.0, 3.0) * z, z, text_c, dark);
+                let origin = r.min + vec2(6.0, 3.0) * z;
+                self.geos.insert(t.id.clone(), Self::geo_of(&laid, origin, k));
+                self.paint_selection(painter, &t.id, dark);
+                Self::paint_laid(ui, painter, &laid, origin, z, k, 16.0, text_c, dark);
+                if editing {
+                    self.paint_caret(ui, painter, &t.id, z, text_c);
+                }
             }
             PageElement::Shape(s) => {
                 let o = pos2(sx(s.x), sy(s.y));
@@ -454,14 +773,21 @@ impl Canvas {
                 let border = ink(border);
                 let mut total_h = 0.0f64;
                 let mut rows_laid = Vec::new();
+                let ts = text_scale(z);
+                let k = z / ts;
                 for (ri, row) in t.rows.iter().enumerate() {
                     let mut row_h: f64 = 26.0 + 8.0;
                     let mut cells = Vec::new();
                     for (ci, cell) in row.iter().enumerate() {
                         let w = t.col_widths.get(ci).copied().unwrap_or(DEFAULT_COL);
-                        let laid = self.text_laid(ui, cell, &format!("{}:{ri}:{ci}", t.id), (w - 12.0 - 1.0) as f32, dark, 14.0, 20.0, text_c, ink(Color32::from_rgb(0xa3, 0x22, 0x0c)));
-                        row_h = row_h.max(laid.height as f64 + 8.0);
-                        cells.push(laid);
+                        let key = format!("{}:{ri}:{ci}", t.id);
+                        let doc = match self.editor.as_ref().filter(|e| e.target.el_id == t.id && e.target.cell == Some((ri, ci))) {
+                            Some(e) => Arc::new(e.doc.clone()),
+                            None => self.rich_doc(cell, &key),
+                        };
+                        let laid = Self::lay(ui, &doc, (w - 12.0 - 1.0) as f32, dark, 14.0, 20.0, ts, text_c, ink(Color32::from_rgb(0xa3, 0x22, 0x0c)));
+                        row_h = row_h.max((laid.height / ts) as f64 + 8.0);
+                        cells.push((key, laid));
                     }
                     total_h += row_h + 1.0;
                     rows_laid.push((row_h, cells));
@@ -470,17 +796,28 @@ impl Canvas {
                 let tr = Rect::from_min_size(pos2(x0, y0), vec2((total_w * v.zoom) as f32, (total_h * v.zoom) as f32));
                 painter.rect_filled(tr.translate(vec2(0.0, 1.0)), 0.0, Color32::from_black_alpha(14));
                 painter.rect_filled(tr, 0.0, p.paper);
-                for (row_h, cells) in rows_laid {
+                let mut cell_rects = Vec::new();
+                let mut py = t.y;
+                for (ri, (row_h, cells)) in rows_laid.into_iter().enumerate() {
                     let mut x = x0;
-                    for (ci, laid) in cells.iter().enumerate() {
+                    let mut px = t.x;
+                    for (ci, (key, laid)) in cells.iter().enumerate() {
                         let w = t.col_widths.get(ci).copied().unwrap_or(DEFAULT_COL);
                         let cr = Rect::from_min_size(pos2(x, y), vec2((w * v.zoom) as f32, ((row_h + 1.0) * v.zoom) as f32));
                         painter.rect_stroke(cr, 0.0, EStroke::new(1.0, border), egui::StrokeKind::Middle);
-                        Self::paint_laid(ui, painter, laid, cr.min + vec2(6.5, 4.5) * z, z, text_c, dark);
+                        let origin = cr.min + vec2(6.5, 4.5) * z;
+                        self.geos.insert(key.clone(), Self::geo_of(laid, origin, k));
+                        self.paint_selection(painter, key, dark);
+                        Self::paint_laid(ui, painter, laid, origin, z, k, 14.0, text_c, dark);
+                        self.paint_caret(ui, painter, key, z, text_c);
+                        cell_rects.push((ri, ci, [px, py, px + w, py + row_h + 1.0]));
                         x = cr.right();
+                        px += w;
                     }
                     y += ((row_h + 1.0) * v.zoom) as f32;
+                    py += row_h + 1.0;
                 }
+                self.cells.insert(t.id.clone(), cell_rects);
                 if selected {
                     rect_stroke_inside(painter, tr.expand(2.0), 1.0, p.accent);
                 }
@@ -956,8 +1293,7 @@ impl Canvas {
             }
             let ids: Vec<String> = if st.selection.len() > 1 && st.selection.contains(&id) { st.selection.clone() } else { vec![id.clone()] };
             let els: Vec<PageElement> = doc.page.elements.iter().filter(|x| ids.iter().any(|i| i == x.id())).cloned().collect();
-            if is_text_body && st.editing_id.as_deref() == Some(id.as_str()) {
-                // Schon im Text: der Editor bekommt den Klick.
+            if is_text_body && self.text_down(ui, st, e, &el, px, py) {
                 return;
             }
             self.gesture = Some(Gesture::Move { origin: e.pos, els, strokes: vec![], dx: 0.0, dy: 0.0, click_edit: if is_text_body { Some(id) } else { None } });
@@ -1102,6 +1438,19 @@ impl Canvas {
                 }
                 st.touch();
             }
+            Some(Gesture::TextSelect { origin, moved }) => {
+                if !*moved && origin.distance(e.pos) < 3.0 {
+                    return;
+                }
+                *moved = true;
+                if let Some(ed) = &mut self.editor {
+                    if let Some(geo) = self.geos.get(&geo_key(&ed.target)) {
+                        let p = geo.hit(e.pos);
+                        ed.head = p;
+                        ed.typing = None;
+                    }
+                }
+            }
             Some(Gesture::ScrollThumb { vertical, origin, start, total, track }) => {
                 let v = st.viewport;
                 if *vertical {
@@ -1162,6 +1511,13 @@ impl Canvas {
                     let ops: Vec<Op> = self.erased.drain(..).map(Op::DelStroke).collect();
                     // Schon entfernt: nur den Undo-Eintrag anlegen.
                     st.push_undo(ops);
+                }
+            }
+            Some(Gesture::TextSelect { moved, .. }) => {
+                if !moved {
+                    if let Some(l) = self.link_at(e.pos) {
+                        self.follow_link = Some(l);
+                    }
                 }
             }
             Some(Gesture::ClickOrMarquee { moved, .. }) => {
