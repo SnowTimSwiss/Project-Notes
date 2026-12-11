@@ -12,6 +12,7 @@ pub mod ribbon;
 pub mod richtext;
 pub mod search;
 pub mod linkpicker;
+pub mod tagspanel;
 pub mod shapes;
 pub mod state;
 pub mod theme;
@@ -70,6 +71,7 @@ pub struct App {
     env: Env,
     ribbon: ribbon::Ribbon,
     linkpicker: linkpicker::LinkPicker,
+    tagspanel: tagspanel::TagsPanel,
     rail: rail::Rail,
     pages: pagelist::PageList,
     canvas: canvas::Canvas,
@@ -99,6 +101,7 @@ impl App {
             },
             st,
             linkpicker: Default::default(),
+            tagspanel: Default::default(),
             ribbon: ribbon::Ribbon { searcher: Some(search::Searcher::new(ctx)), ..Default::default() },
             rail: rail::Rail::default(),
             pages: pagelist::PageList::default(),
@@ -377,6 +380,7 @@ impl ShellApp for App {
             theme::apply_style(ui.ctx(), &self.env.pal);
             self.styled_dark = Some(self.st.dark);
         }
+        self.tagspanel.show(ui, &mut self.st, &mut self.env);
         self.linkpicker.show(ui, &mut self.st, &mut self.env, self.canvas.editor.as_mut());
         self.shortcuts(ui);
         if ui.input(|i| i.viewport().focused == Some(false)) && self.st.dirty {

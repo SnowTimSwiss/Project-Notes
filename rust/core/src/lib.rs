@@ -6,6 +6,7 @@ pub mod placeholders;
 pub mod search;
 pub mod platform;
 pub mod settings;
+pub mod tags;
 pub mod types;
 pub mod vault;
 
