@@ -9,6 +9,7 @@
 
 mod keys;
 #[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(target_os = "macos")))]
 mod pen_x11;
 
 use egui::{pos2, vec2, Pos2};
@@ -238,9 +239,12 @@ impl<A: ShellApp> Shell<A> {
         if let Some(x) = &mut self.x11_pen {
             let ppp = native_ppp * self.ctx.zoom_factor();
             let t = self.start.elapsed().as_secs_f64();
-            for e in x.poll(ppp, t) {
-                self.pen.push(e);
+            let events = x.poll(ppp, t);
+            // Derselbe Stift kommt über winit auch als Maus an: für die Zeichenfläche nur einmal.
+            if !events.is_empty() || x.active() {
+                self.pen.retain(|e| e.kind != PenKind::Mouse);
             }
+            self.pen.extend(events);
         }
 
         let ppp = native_ppp * self.ctx.zoom_factor();
@@ -430,7 +434,8 @@ impl<A: ShellApp> ApplicationHandler for Shell<A> {
         }
         #[cfg(all(unix, not(target_os = "macos")))]
         {
-            self.x11_pen = pen_x11::X11Pen::attach(window.as_ref());
+            let proxy = event_loop.create_proxy();
+            self.x11_pen = pen_x11::X11Pen::attach(window.as_ref(), self.start, Box::new(move || proxy.wake_up()));
         }
         window.request_redraw();
         self.window = Some(window);
@@ -682,23 +687,16 @@ impl<A: ShellApp> ApplicationHandler for Shell<A> {
         }
     }
 
+    /// Der X11-Stift-Thread weckt die Schleife, sobald Ereignisse da sind.
+    fn proxy_wake_up(&mut self, _event_loop: &dyn ActiveEventLoop) {
+        #[cfg(all(unix, not(target_os = "macos")))]
+        if self.x11_pen.as_ref().map(|x| x.has_pending()).unwrap_or(false) {
+            self.request_redraw();
+        }
+    }
+
     fn about_to_wait(&mut self, event_loop: &dyn ActiveEventLoop) {
         use winit::event_loop::ControlFlow;
-        // Stift unter X11: Ereignisse kommen über eine eigene Verbindung, also regelmässig nachsehen,
-        // solange der Stift in der Nähe ist.
-        #[cfg(all(unix, not(target_os = "macos")))]
-        if let Some(x) = &mut self.x11_pen {
-            let (pending, active) = (x.has_pending(), x.active());
-            if pending {
-                if let Some(w) = &self.window {
-                    w.request_redraw();
-                }
-            }
-            if active {
-                event_loop.set_control_flow(ControlFlow::wait_duration(std::time::Duration::from_millis(4)));
-                return;
-            }
-        }
         match self.next_repaint {
             Some(t) if t <= Instant::now() => {
                 self.next_repaint = None;
@@ -706,15 +704,7 @@ impl<A: ShellApp> ApplicationHandler for Shell<A> {
                 event_loop.set_control_flow(ControlFlow::Wait);
             }
             Some(t) => event_loop.set_control_flow(ControlFlow::WaitUntil(t)),
-            None => {
-                #[cfg(all(unix, not(target_os = "macos")))]
-                if self.x11_pen.is_some() {
-                    // Einmal pro 50 ms prüfen, ob der Stift auftaucht — kostet praktisch nichts.
-                    event_loop.set_control_flow(ControlFlow::wait_duration(std::time::Duration::from_millis(50)));
-                    return;
-                }
-                event_loop.set_control_flow(ControlFlow::Wait)
-            }
+            None => event_loop.set_control_flow(ControlFlow::Wait),
         }
     }
 }

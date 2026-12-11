@@ -2,7 +2,7 @@
 //! und allen Gesten — Stift, Maus, Finger, Radierer, Lasso, Formen, Marquee, Pan und Zoom.
 
 use super::doc::{bbox_of, element_box, point_in_polygon, round2, stroke_hits_point, translate_stroke, Op};
-use super::editor::{Clip, Editor, EditorOut, Geo, Target, TPos};
+use super::editor::{Clip, Editor, EditorOut, Geo, Target};
 use super::richtext::{self, LayoutOpts, RichDoc};
 use super::shapes::paint_shape;
 use super::state::{State, Tool, Viewport};
@@ -1151,7 +1151,7 @@ impl Canvas {
                 self.pen_active_until = e.time + PALM_GRACE;
                 self.gesture_device = Some(e.kind);
                 st.editing_id = None;
-                if st.tool == Tool::Eraser || e.kind == PenKind::Eraser || e.button == PenButton::Secondary && false {
+                if st.tool == Tool::Eraser || e.kind == PenKind::Eraser {
                     self.gesture = Some(Gesture::Erase);
                     self.erase_at(st, px, py);
                 } else if st.tool == Tool::Shape {

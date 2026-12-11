@@ -1647,6 +1647,7 @@ dependencies = [
  "serde_json",
  "ulid",
  "winit",
+ "x11rb 0.14.0",
 ]
 
 [[package]]
