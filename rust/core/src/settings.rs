@@ -80,7 +80,7 @@ impl Settings {
         if let Some(dir) = self.file.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        let _ = crate::fsutil::write_atomic(&self.file, &serde_json::to_string_pretty(&Value::Object(self.data.clone())).unwrap_or_default());
+        let _ = crate::fsutil::write_atomic(&self.file, &crate::fsutil::to_json_pretty(&Value::Object(self.data.clone())).unwrap_or_default());
     }
 
     /// Speicherorte; eine Datei aus der Zeit vor den Speicherorten hat genau `vaultPath`.

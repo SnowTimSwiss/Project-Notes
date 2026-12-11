@@ -128,3 +128,76 @@ pub fn de_collate(a: &str, b: &str) -> std::cmp::Ordering {
     }
     key(a).cmp(&key(b)).then_with(|| a.cmp(b))
 }
+
+/// JSON wie `JSON.stringify` in der Electron-Fassung: ganze Zahlen ohne `.0`.
+/// So bleiben Dateien Byte für Byte gleich, wenn beide Fassungen dieselbe Seite schreiben.
+struct JsFmt<F>(F);
+
+impl<F: serde_json::ser::Formatter> serde_json::ser::Formatter for JsFmt<F> {
+    fn write_f64<W: ?Sized + std::io::Write>(&mut self, w: &mut W, value: f64) -> std::io::Result<()> {
+        if value.is_finite() && value.fract() == 0.0 && value.abs() < 1e21 {
+            // -0 schreibt JS als 0
+            let i = if value == 0.0 { 0 } else { value as i64 };
+            if (i as f64) == value || value == 0.0 {
+                return write!(w, "{i}");
+            }
+        }
+        if !value.is_finite() {
+            return w.write_all(b"null");
+        }
+        self.0.write_f64(w, value)
+    }
+    fn begin_array<W: ?Sized + std::io::Write>(&mut self, w: &mut W) -> std::io::Result<()> {
+        self.0.begin_array(w)
+    }
+    fn end_array<W: ?Sized + std::io::Write>(&mut self, w: &mut W) -> std::io::Result<()> {
+        self.0.end_array(w)
+    }
+    fn begin_array_value<W: ?Sized + std::io::Write>(&mut self, w: &mut W, first: bool) -> std::io::Result<()> {
+        self.0.begin_array_value(w, first)
+    }
+    fn end_array_value<W: ?Sized + std::io::Write>(&mut self, w: &mut W) -> std::io::Result<()> {
+        self.0.end_array_value(w)
+    }
+    fn begin_object<W: ?Sized + std::io::Write>(&mut self, w: &mut W) -> std::io::Result<()> {
+        self.0.begin_object(w)
+    }
+    fn end_object<W: ?Sized + std::io::Write>(&mut self, w: &mut W) -> std::io::Result<()> {
+        self.0.end_object(w)
+    }
+    fn begin_object_key<W: ?Sized + std::io::Write>(&mut self, w: &mut W, first: bool) -> std::io::Result<()> {
+        self.0.begin_object_key(w, first)
+    }
+    fn end_object_key<W: ?Sized + std::io::Write>(&mut self, w: &mut W) -> std::io::Result<()> {
+        self.0.end_object_key(w)
+    }
+    fn begin_object_value<W: ?Sized + std::io::Write>(&mut self, w: &mut W) -> std::io::Result<()> {
+        self.0.begin_object_value(w)
+    }
+    fn end_object_value<W: ?Sized + std::io::Write>(&mut self, w: &mut W) -> std::io::Result<()> {
+        self.0.end_object_value(w)
+    }
+}
+
+pub fn to_json<T: serde::Serialize + ?Sized>(v: &T) -> serde_json::Result<String> {
+    let mut out = Vec::new();
+    let mut ser = serde_json::Serializer::with_formatter(&mut out, JsFmt(serde_json::ser::CompactFormatter));
+    v.serialize(&mut ser)?;
+    Ok(String::from_utf8(out).unwrap_or_default())
+}
+
+pub fn to_json_pretty<T: serde::Serialize + ?Sized>(v: &T) -> serde_json::Result<String> {
+    let mut out = Vec::new();
+    let mut ser = serde_json::Serializer::with_formatter(&mut out, JsFmt(serde_json::ser::PrettyFormatter::with_indent(b"  ")));
+    v.serialize(&mut ser)?;
+    Ok(String::from_utf8(out).unwrap_or_default())
+}
+
+#[cfg(test)]
+mod json_tests {
+    #[test]
+    fn js_numbers() {
+        let v = serde_json::json!({"a": 112.0, "b": 0.5, "c": -0.0, "d": [1.0, 2.25], "e": 3});
+        assert_eq!(super::to_json(&v).unwrap(), r#"{"a":112,"b":0.5,"c":0,"d":[1,2.25],"e":3}"#);
+    }
+}

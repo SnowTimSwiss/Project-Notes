@@ -1,0 +1,724 @@
+//! Linke Spalte: Speicherorte, Notizbücher und Abschnitte (`NotebookRail.tsx`).
+
+use super::widgets::*;
+use super::{theme, Env};
+use super::state::State;
+use egui::{pos2, Align2, Color32, Rect, Sense, Ui};
+use pn_core::types::{NotebookNode, SectionNode};
+use std::collections::HashSet;
+
+pub const INDENT_PER_LEVEL: f32 = 14.0;
+const RAIL_X0: f32 = 12.0;
+const RAIL_X1: f32 = 32.0;
+pub const HEADER_H: f32 = 44.0;
+pub const FOOTER_H: f32 = 55.0;
+
+pub const COLORS: [&str; 16] = [
+    "#e11d48", "#f59e0b", "#16a34a", "#0891b2", "#2563eb", "#7c3aed", "#db2777", "#64748b", "#ea580c", "#65a30d", "#0d9488", "#0284c7",
+    "#4f46e5", "#c026d3", "#92400e", "#1e293b",
+];
+
+#[derive(Default)]
+pub struct Rail {
+    expanded: HashSet<String>,
+    pub renaming: Option<(String, String)>,
+    renaming_space: Option<(String, String)>,
+    scroll: f32,
+    last_active_nb: Option<String>,
+    last_active_sec: Option<String>,
+    drag_nb: Option<String>,
+    drag_sec: Option<(String, Vec<String>)>,
+}
+
+fn ancestors(path: &str) -> Vec<String> {
+    let parts: Vec<&str> = path.split('/').collect();
+    (1..parts.len()).map(|i| parts[..i].join("/")).collect()
+}
+
+fn flatten(secs: &[SectionNode], out: &mut Vec<String>) {
+    for s in secs {
+        out.push(s.path.clone());
+        flatten(&s.sections, out);
+    }
+}
+
+pub enum Action {
+    SelectNotebook(String),
+    SelectSection(String, String),
+    ToggleExpand(String),
+    ToggleSpace(String),
+    AddNotebook(Option<String>),
+    AddSection(String, String),
+    AddPage(String),
+    Rename(String),
+    RenameSpace(String, String),
+    Trash(String, String),
+    Color(String, Option<String>),
+    RemoveSpace(String, String, String),
+    MovePage(String, String),
+    ReorderNb(String, String),
+    MoveNbToSpace(String, String),
+    ReorderSec(String, Vec<String>, String, String),
+    ExportPdf(String),
+    ExportArchive(String),
+    ImportArchive(String),
+}
+
+/// Kontextmenü-Eintrag mit egui-Knopf im passenden Stil.
+pub fn menu_item(ui: &mut Ui, label: &str, danger: bool, p: &theme::Palette) -> bool {
+    let color = if danger { Color32::from_rgb(0xb4, 0x23, 0x18) } else { p.text };
+    let r = ui.add(egui::Button::new(egui::RichText::new(label).color(color).size(13.0)).frame(false).min_size(egui::vec2(200.0, 26.0)));
+    r.clicked()
+}
+
+pub fn color_menu(ui: &mut Ui, current: Option<&str>, p: &theme::Palette) -> Option<Option<String>> {
+    let mut picked = None;
+    ui.label(egui::RichText::new("Farbe").size(11.0).color(p.dim));
+    egui::Grid::new("colors").spacing(egui::vec2(5.0, 5.0)).show(ui, |ui| {
+        for (i, c) in COLORS.iter().enumerate() {
+            let col = theme::parse_css_color(c).unwrap_or(Color32::GRAY);
+            let (r, resp) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), Sense::click());
+            ui.painter().rect_filled(r, 0.0, col);
+            if current == Some(*c) {
+                rect_stroke_inside(ui.painter(), r.expand(2.0), 2.0, p.text);
+            }
+            if resp.clicked() {
+                picked = Some(Some(c.to_string()));
+            }
+            if i % 8 == 7 {
+                ui.end_row();
+            }
+        }
+    });
+    if ui.add(egui::Button::new(egui::RichText::new("Keine Farbe").size(12.0)).frame(false)).clicked() {
+        picked = Some(None);
+    }
+    picked
+}
+
+/// Inline-Umbenennen: Enter übernimmt, Escape bricht ab, Fokusverlust übernimmt.
+/// Ergebnis: None = läuft noch, Some(None) = abgebrochen, Some(Some(name)) = übernommen.
+pub fn inline_rename(ui: &mut Ui, rect: Rect, buf: &mut String, id: &str, font: egui::FontId) -> Option<Option<String>> {
+    let id = ui.id().with(("rename", id));
+    let resp = ui.put(
+        rect,
+        egui::TextEdit::singleline(buf).id(id).font(font).margin(egui::Margin::symmetric(4, 2)),
+    );
+    if !resp.has_focus() && !resp.lost_focus() && ui.memory(|m| m.data.get_temp::<bool>(id.with("init")).is_none()) {
+        resp.request_focus();
+        if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), id) {
+            let ccursor = egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(buf.chars().count()));
+            state.cursor.set_char_range(Some(ccursor));
+            state.store(ui.ctx(), id);
+        }
+        ui.memory_mut(|m| m.data.insert_temp(id.with("init"), true));
+        return None;
+    }
+    if resp.lost_focus() {
+        ui.memory_mut(|m| m.data.remove::<bool>(id.with("init")));
+        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            return Some(None);
+        }
+        let t = buf.trim().to_string();
+        return Some(if t.is_empty() { None } else { Some(t) });
+    }
+    None
+}
+
+impl Rail {
+    /// Was in React die useEffects erledigten: Vorauswahl und Aufklappen.
+    fn sync(&mut self, st: &mut State) {
+        if st.tree.notebooks.is_empty() {
+            return;
+        }
+        if !st.tree.notebooks.iter().any(|nb| Some(&nb.path) == st.active_notebook.as_ref()) {
+            let first = st.tree.notebooks[0].path.clone();
+            let keep_section = st.active_section.clone();
+            st.set_active_notebook(Some(first));
+            if keep_section.is_some() {
+                st.active_section = keep_section;
+            }
+        }
+        if st.active_notebook != self.last_active_nb {
+            if let Some(nb) = &st.active_notebook {
+                self.expanded.insert(nb.clone());
+                if let Some(space) = nb.split('/').next() {
+                    st.collapsed_spaces.remove(space);
+                }
+            }
+            self.last_active_nb = st.active_notebook.clone();
+        }
+        if let Some(nb) = st.active_notebook.as_ref().and_then(|p| st.tree.find_notebook(p)) {
+            let mut flat = Vec::new();
+            flatten(&nb.sections, &mut flat);
+            let ok = st.active_section.as_ref().map(|s| flat.contains(s)).unwrap_or(false);
+            if !ok {
+                let next = flat.first().cloned();
+                if next != st.active_section {
+                    st.set_active_section(next);
+                }
+            }
+        }
+        if st.active_section != self.last_active_sec {
+            if let Some(s) = &st.active_section {
+                for a in ancestors(s) {
+                    self.expanded.insert(a);
+                }
+            }
+            self.last_active_sec = st.active_section.clone();
+        }
+    }
+
+    pub fn show(&mut self, ui: &mut Ui, st: &mut State, env: &mut Env, rect: Rect, collapse: &mut bool) {
+        self.sync(st);
+        let p = env.pal.clone();
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, 0.0, p.surface);
+
+        if st.spaces.is_empty() {
+            let r = rect.shrink2(egui::vec2(RAIL_X0, 18.0));
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r));
+            child.label(egui::RichText::new("Noch kein Speicherort eingerichtet.").color(p.dim));
+            child.add_space(8.0);
+            if child.add(egui::Button::new(egui::RichText::new("Ordner hinzufügen").color(Color32::WHITE).strong()).fill(p.accent)).clicked() {
+                env.pick_space = true;
+            }
+            child.add_space(14.0);
+            child.label(
+                egui::RichText::new(
+                    "Tipp: Nimm einen Ordner in deiner Nextcloud, dann wird alles automatisch synchronisiert. Du kannst auch mehrere Orte einrichten, z. B. Nextcloud und Firmenserver.",
+                )
+                .size(12.0)
+                .color(p.dim),
+            );
+            return;
+        }
+
+        // Kopf
+        let head = Rect::from_min_size(rect.min, egui::vec2(rect.width(), HEADER_H));
+        text_spaced(ui, &painter, pos2(head.left() + 12.0, head.center().y - 1.0), Align2::LEFT_CENTER, "NOTIZBÜCHER", theme::bold(10.5), p.dim, 0.1);
+        let cb = Rect::from_center_size(pos2(head.right() - 12.0 - 12.0, head.center().y), egui::vec2(24.0, 24.0));
+        let cresp = hit(ui, cb, "rail-collapse").on_hover_text("Notizbücher einklappen");
+        if cresp.hovered() {
+            painter.rect_filled(cb, 0.0, p.hover_strong);
+        }
+        double_chevron(&painter, cb.center(), true, if cresp.hovered() { p.text } else { p.dim });
+        if cresp.clicked() {
+            *collapse = true;
+        }
+        hline(&painter, rect.left(), rect.right(), head.bottom() - 1.0, 1.0, p.divider);
+
+        // Fusszeile
+        let foot = Rect::from_min_max(pos2(rect.left(), rect.bottom() - FOOTER_H), rect.max);
+        hline(&painter, rect.left(), rect.right(), foot.top(), 1.0, p.divider);
+        let add = Rect::from_min_max(pos2(foot.left() + 12.0, foot.top() + 9.0), pos2(foot.right() - 12.0, foot.bottom() - 8.0));
+
+        // Liste
+        let list = Rect::from_min_max(pos2(rect.left(), head.bottom()), pos2(rect.right(), foot.top()));
+        let mut actions = Vec::new();
+        let content_h = self.list(ui, st, env, list, &mut actions);
+        let max_scroll = (content_h - list.height()).max(0.0);
+        if ui.rect_contains_pointer(list) {
+            let d = ui.input(|i| i.smooth_scroll_delta.y);
+            self.scroll = (self.scroll - d).clamp(0.0, max_scroll);
+        }
+        self.scroll = self.scroll.clamp(0.0, max_scroll);
+        let list_resp = ui.interact(list, ui.id().with("nb-list-bg"), Sense::click());
+        list_resp.context_menu(|ui| {
+            if menu_item(ui, "Neues Notizbuch", false, &p) {
+                actions.push(Action::AddNotebook(None));
+                ui.close();
+            }
+        });
+
+        if pane_add(ui, &mut env.icons, &p, add, "Notizbuch", "nb-add").on_hover_text("Im ersten erreichbaren Speicherort").clicked() {
+            actions.push(Action::AddNotebook(None));
+        }
+
+        for a in actions {
+            self.apply(a, st, env);
+        }
+    }
+
+    fn list(&mut self, ui: &mut Ui, st: &mut State, env: &mut Env, list: Rect, actions: &mut Vec<Action>) -> f32 {
+        let p = env.pal.clone();
+        let painter = ui.painter_at(list);
+        let mut y = list.top() - self.scroll;
+        let x0 = list.left();
+        let x1 = list.right();
+        let spaces = st.spaces.clone();
+        let pointer_up = ui.input(|i| i.pointer.any_released());
+
+        for sp in &spaces {
+            let open = !st.collapsed_spaces.contains(&sp.id);
+            // Kopf des Speicherorts
+            let row = Rect::from_min_max(pos2(x0, y), pos2(x1, y + 29.0));
+            let vis = row.intersect(list);
+            let resp = if vis.height() > 0.0 { hit(ui, vis, ("space", &sp.id)) } else { ui.interact(Rect::NOTHING, ui.id().with(("space", &sp.id)), Sense::hover()) };
+            let alpha = if sp.available { 1.0 } else { 0.6 };
+            let dim = p.dim.gamma_multiply(alpha);
+            let drop_ok = sp.available
+                && self.drag_nb.as_ref().map(|n| st.tree.find_notebook(n).map(|nb| nb.space_id != sp.id).unwrap_or(false)).unwrap_or(false);
+            let renaming_this = self.renaming_space.as_ref().map(|r| r.0 == sp.id).unwrap_or(false);
+            twisty(&painter, pos2(x0 + RAIL_X0 + 6.0, row.center().y), open, dim);
+            env.icons.paint(&painter, "Folder", pos2(x0 + 37.0, row.center().y), 14.0, dim);
+            if renaming_this {
+                let r = Rect::from_min_max(pos2(x0 + 50.0, row.top() + 3.0), pos2(x1 - 12.0, row.bottom() - 3.0));
+                let (_, buf) = self.renaming_space.as_mut().unwrap();
+                if let Some(res) = inline_rename(ui, r, buf, &sp.id, theme::body(12.5)) {
+                    if let Some(n) = res {
+                        actions.push(Action::RenameSpace(sp.id.clone(), n));
+                    }
+                    self.renaming_space = None;
+                }
+            } else {
+                let g = galley_spaced(ui, &sp.name.to_uppercase(), theme::bold(10.5), dim, 0.08);
+                let r = put(&painter, g, pos2(x0 + 50.0, row.center().y), Align2::LEFT_CENTER);
+                if !sp.available {
+                    text(ui, &painter, pos2(r.right() + 6.0, row.center().y), Align2::LEFT_CENTER, "nicht erreichbar", egui::FontId::new(11.0, egui::FontFamily::Name(theme::ITALIC.into())), Color32::from_rgb(0xb4, 0x53, 0x09));
+                }
+            }
+            if resp.clicked() {
+                actions.push(Action::ToggleSpace(sp.id.clone()));
+            }
+            if resp.double_clicked() {
+                self.renaming_space = Some((sp.id.clone(), sp.name.clone()));
+            }
+            let resp = resp.on_hover_text(format!("Speicherort „{}“ ({})", sp.name, sp.path));
+            resp.context_menu(|ui| {
+                if sp.available {
+                    if menu_item(ui, "Neues Notizbuch hier", false, &p) {
+                        actions.push(Action::AddNotebook(Some(sp.id.clone())));
+                        ui.close();
+                    }
+                    if menu_item(ui, "Notizbuch importieren (.projectnotes) …", false, &p) {
+                        actions.push(Action::ImportArchive(sp.id.clone()));
+                        ui.close();
+                    }
+                }
+                if menu_item(ui, "Umbenennen", false, &p) {
+                    self.renaming_space = Some((sp.id.clone(), sp.name.clone()));
+                    ui.close();
+                }
+                ui.separator();
+                if menu_item(ui, "Aus der Liste entfernen", true, &p) {
+                    actions.push(Action::RemoveSpace(sp.id.clone(), sp.name.clone(), sp.path.clone()));
+                    ui.close();
+                }
+            });
+            let group_top = y;
+            y += 29.0;
+
+            if sp.available && open {
+                let nbs: Vec<NotebookNode> = st.tree.notebooks.iter().filter(|nb| nb.space_id == sp.id).cloned().collect();
+                if nbs.is_empty() {
+                    let it = egui::FontId::new(12.0, egui::FontFamily::Name(theme::ITALIC.into()));
+                    text(ui, &painter, pos2(x0 + RAIL_X1, y + 4.0), Align2::LEFT_TOP, "noch kein Notizbuch", it, p.dim);
+                    y += 26.0;
+                }
+                for nb in &nbs {
+                    y = self.notebook(ui, st, env, &painter, list, nb, y, actions);
+                }
+            }
+            let group = Rect::from_min_max(pos2(x0, group_top), pos2(x1, y));
+            if drop_ok && ui.rect_contains_pointer(group.intersect(list)) {
+                rect_stroke_inside(&painter, group.shrink(1.0), 2.0, p.accent);
+                if pointer_up {
+                    if let Some(from) = self.drag_nb.take() {
+                        actions.push(Action::MoveNbToSpace(from, sp.id.clone()));
+                    }
+                }
+            }
+            hline(&painter, x0, x1, y, 1.0, p.divider);
+            y += 1.0;
+        }
+        if pointer_up {
+            self.drag_nb = None;
+            self.drag_sec = None;
+        }
+        y + self.scroll - list.top() + 8.0
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn notebook(&mut self, ui: &mut Ui, st: &mut State, env: &mut Env, painter: &egui::Painter, list: Rect, nb: &NotebookNode, mut y: f32, actions: &mut Vec<Action>) -> f32 {
+        let p = env.pal.clone();
+        let (x0, x1) = (list.left(), list.right());
+        let open = self.expanded.contains(&nb.path);
+        let active = st.active_notebook.as_deref() == Some(nb.path.as_str());
+        let color = nb.color.as_deref().and_then(theme::parse_css_color).unwrap_or(Color32::from_rgb(0x94, 0xa3, 0xb8));
+        let row = Rect::from_min_max(pos2(x0, y), pos2(x1, y + 41.0));
+        let vis = row.intersect(list);
+        let resp = ui.interact(vis, ui.id().with(("nb", &nb.path)), Sense::click_and_drag());
+        if active {
+            painter.rect_filled(row, 0.0, p.accent_tint);
+        } else if resp.hovered() {
+            painter.rect_filled(row, 0.0, p.hover);
+        }
+        let dragging_other = self.drag_nb.as_ref().map(|d| d != &nb.path).unwrap_or(false);
+        if dragging_other && ui.rect_contains_pointer(vis) {
+            hline(painter, x0, x1, row.top(), 2.0, p.accent);
+            if ui.input(|i| i.pointer.any_released()) {
+                if let Some(from) = self.drag_nb.take() {
+                    actions.push(Action::ReorderNb(from, nb.path.clone()));
+                }
+            }
+        }
+        painter.rect_filled(Rect::from_min_max(pos2(x0, row.top() + 4.0), pos2(x0 + 4.0, row.bottom() - 4.0)), 0.0, color);
+        let tw = Rect::from_center_size(pos2(x0 + RAIL_X0 + 6.0, row.center().y), egui::vec2(14.0, 20.0));
+        twisty(painter, tw.center(), open, p.dim);
+        env.icons.paint(painter, "Notebook", pos2(x0 + 39.5, row.center().y), 17.0, color);
+        let renaming = self.renaming.as_ref().map(|r| r.0 == nb.path).unwrap_or(false);
+        if renaming {
+            let r = Rect::from_min_max(pos2(x0 + 52.0, row.top() + 8.0), pos2(x1 - 10.0, row.bottom() - 8.0));
+            let (_, buf) = self.renaming.as_mut().unwrap();
+            if let Some(res) = inline_rename(ui, r, buf, &nb.path, theme::bold(13.5)) {
+                if let Some(n) = res {
+                    actions.push(Action::Rename(nb.path.clone()));
+                    self.renaming = Some((nb.path.clone(), n));
+                } else {
+                    self.renaming = None;
+                }
+            }
+        } else {
+            let g = galley_elided(ui, &nb.name, theme::bold(13.5), p.text, x1 - 12.0 - (x0 + 55.0));
+            put(painter, g, pos2(x0 + 55.0, row.center().y), Align2::LEFT_CENTER);
+        }
+        if resp.drag_started() {
+            self.drag_nb = Some(nb.path.clone());
+        }
+        if resp.clicked() {
+            if ui.input(|i| i.pointer.interact_pos()).map(|p| tw.contains(p)).unwrap_or(false) {
+                actions.push(Action::ToggleExpand(nb.path.clone()));
+            } else {
+                actions.push(Action::SelectNotebook(nb.path.clone()));
+            }
+        }
+        if resp.double_clicked() {
+            self.renaming = Some((nb.path.clone(), nb.name.clone()));
+        }
+        let resp = resp.on_hover_text(format!("Notizbuch „{}“. Rechtsklick für Farbe, Umbenennen und Papierkorb", nb.name));
+        if resp.secondary_clicked() {
+            actions.push(Action::SelectNotebook(nb.path.clone()));
+        }
+        resp.context_menu(|ui| {
+            if menu_item(ui, "Neuer Abschnitt", false, &p) {
+                actions.push(Action::AddSection(nb.path.clone(), nb.path.clone()));
+                ui.close();
+            }
+            if menu_item(ui, "Umbenennen", false, &p) {
+                self.renaming = Some((nb.path.clone(), nb.name.clone()));
+                ui.close();
+            }
+            if let Some(c) = color_menu(ui, nb.color.as_deref(), &p) {
+                actions.push(Action::Color(nb.path.clone(), c));
+                ui.close();
+            }
+            ui.separator();
+            if menu_item(ui, "Als PDF exportieren …", false, &p) {
+                actions.push(Action::ExportPdf(nb.path.clone()));
+                ui.close();
+            }
+            if menu_item(ui, "Als .projectnotes exportieren …", false, &p) {
+                actions.push(Action::ExportArchive(nb.path.clone()));
+                ui.close();
+            }
+            ui.separator();
+            if menu_item(ui, "In den Papierkorb", true, &p) {
+                actions.push(Action::Trash(nb.path.clone(), nb.name.clone()));
+                ui.close();
+            }
+        });
+        y += 41.0;
+
+        if open {
+            let top = y;
+            // Hintergrund erst nach dem Messen malen: Höhe vorab berechnen.
+            let h = self.sections_height(&nb.sections, 0) + 4.0 + 6.0 + 30.0 + 6.0 + if nb.sections.is_empty() { 22.0 } else { 0.0 };
+            painter.rect_filled(Rect::from_min_max(pos2(x0, top), pos2(x1, top + h)), 0.0, p.surface2);
+            y += 4.0;
+            if nb.sections.is_empty() {
+                let it = egui::FontId::new(12.0, egui::FontFamily::Name(theme::ITALIC.into()));
+                text(ui, painter, pos2(x0 + RAIL_X1, y + 3.0), Align2::LEFT_TOP, "noch keine", it, p.dim);
+                y += 22.0;
+            }
+            let siblings: Vec<String> = nb.sections.iter().map(|s| s.path.clone()).collect();
+            y = self.sections(ui, st, env, painter, list, &nb.path, &nb.path, &nb.sections, &siblings, color, 0, y, actions);
+            // „+ Abschnitt“
+            let r = Rect::from_min_max(pos2(x0 + RAIL_X1, y + 6.0), pos2(x1 - 12.0, y + 36.0));
+            let vis = r.intersect(list);
+            let resp = hit(ui, vis, ("sec-add", &nb.path));
+            let c = if resp.hovered() { p.text } else { p.dim };
+            if resp.hovered() {
+                painter.rect_filled(r, 0.0, p.hover);
+            }
+            dashed_rect(painter, r, if resp.hovered() { p.text } else { p.divider });
+            env.icons.paint(painter, "Plus", pos2(r.left() + 9.0 + 6.5, r.center().y), 13.0, c);
+            text(ui, painter, pos2(r.left() + 9.0 + 13.0 + 6.0, r.center().y), Align2::LEFT_CENTER, "Abschnitt", theme::body(12.0), c);
+            if resp.clicked() {
+                actions.push(Action::AddSection(nb.path.clone(), nb.path.clone()));
+            }
+            y += 36.0 + 6.0;
+            debug_assert!((y - top - h).abs() < 1.0);
+            y = top + h;
+        }
+        hline(painter, x0, x1, y, 1.0, p.divider_soft);
+        y + 1.0
+    }
+
+    fn sections_height(&self, secs: &[SectionNode], _depth: usize) -> f32 {
+        let mut h = 0.0;
+        for s in secs {
+            h += 31.0;
+            if !s.sections.is_empty() && self.expanded.contains(&s.path) {
+                h += self.sections_height(&s.sections, _depth + 1);
+            }
+        }
+        h
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn sections(
+        &mut self,
+        ui: &mut Ui,
+        st: &mut State,
+        env: &mut Env,
+        painter: &egui::Painter,
+        list: Rect,
+        nb_path: &str,
+        parent: &str,
+        secs: &[SectionNode],
+        siblings: &[String],
+        inherited: Color32,
+        depth: usize,
+        mut y: f32,
+        actions: &mut Vec<Action>,
+    ) -> f32 {
+        let p = env.pal.clone();
+        let (x0, x1) = (list.left(), list.right());
+        for sec in secs {
+            let has_children = !sec.sections.is_empty();
+            let open = self.expanded.contains(&sec.path);
+            let color = sec.color.as_deref().and_then(theme::parse_css_color).unwrap_or(inherited);
+            let current = st.active_section.as_deref() == Some(sec.path.as_str());
+            let row = Rect::from_min_max(pos2(x0, y), pos2(x1, y + 31.0));
+            let vis = row.intersect(list);
+            let resp = ui.interact(vis, ui.id().with(("sec", &sec.path)), Sense::click_and_drag());
+            if current {
+                painter.rect_filled(row, 0.0, p.paper);
+                painter.rect_filled(Rect::from_min_max(row.min, pos2(x0 + 3.0, row.bottom())), 0.0, p.accent);
+            } else if resp.hovered() {
+                painter.rect_filled(row, 0.0, p.hover);
+            }
+            // Ziehen: Seite aus der Seitenliste oder Abschnitt derselben Ebene
+            if ui.rect_contains_pointer(vis) {
+                let page_drag = env.drag_page.is_some();
+                let sec_drag = self.drag_sec.as_ref().map(|(d, _)| d != &sec.path).unwrap_or(false);
+                if page_drag || sec_drag {
+                    hline(painter, x0, x1, row.top(), 2.0, p.accent);
+                    if ui.input(|i| i.pointer.any_released()) {
+                        if let Some(file) = env.drag_page.take() {
+                            actions.push(Action::MovePage(file, sec.path.clone()));
+                        } else if let Some((from, sibs)) = self.drag_sec.take() {
+                            if sibs == siblings {
+                                actions.push(Action::ReorderSec(parent.to_string(), sibs, from, sec.path.clone()));
+                            }
+                        }
+                    }
+                }
+            }
+            let indent = depth as f32 * INDENT_PER_LEVEL;
+            let bx = x0 + RAIL_X1 + indent;
+            painter.rect_filled(Rect::from_center_size(pos2(bx + 2.5, row.center().y), egui::vec2(5.0, 16.0)), 0.0, color);
+            let tw = Rect::from_center_size(pos2(bx + 12.0 + 6.0, row.center().y), egui::vec2(14.0, 20.0));
+            if has_children {
+                twisty(painter, tw.center(), open, p.dim);
+            }
+            env.icons.paint(painter, if has_children { "Folder" } else { "Section" }, pos2(bx + 31.0 + 7.5, row.center().y), 15.0, p.dim);
+            let renaming = self.renaming.as_ref().map(|r| r.0 == sec.path).unwrap_or(false);
+            let nx = bx + 53.0;
+            if renaming {
+                let r = Rect::from_min_max(pos2(nx - 4.0, row.top() + 4.0), pos2(x1 - 10.0, row.bottom() - 4.0));
+                let (_, buf) = self.renaming.as_mut().unwrap();
+                if let Some(res) = inline_rename(ui, r, buf, &sec.path, theme::body(13.0)) {
+                    if let Some(n) = res {
+                        actions.push(Action::Rename(sec.path.clone()));
+                        self.renaming = Some((sec.path.clone(), n));
+                    } else {
+                        self.renaming = None;
+                    }
+                }
+            } else {
+                let font = if current { theme::semibold(13.0) } else { theme::body(13.0) };
+                let g = galley_elided(ui, &sec.name, font, p.text, x1 - 12.0 - nx);
+                put(painter, g, pos2(nx, row.center().y), Align2::LEFT_CENTER);
+            }
+            if resp.drag_started() {
+                self.drag_sec = Some((sec.path.clone(), siblings.to_vec()));
+            }
+            if resp.clicked() {
+                if has_children && ui.input(|i| i.pointer.interact_pos()).map(|p| tw.contains(p)).unwrap_or(false) {
+                    actions.push(Action::ToggleExpand(sec.path.clone()));
+                } else {
+                    actions.push(Action::SelectSection(nb_path.to_string(), sec.path.clone()));
+                }
+            }
+            if resp.double_clicked() {
+                self.renaming = Some((sec.path.clone(), sec.name.clone()));
+            }
+            if resp.secondary_clicked() {
+                actions.push(Action::SelectSection(nb_path.to_string(), sec.path.clone()));
+            }
+            let tip = if has_children {
+                format!("Abschnittsgruppe „{}“. Rechtsklick für Unterabschnitt, Farbe und Umbenennen", sec.name)
+            } else {
+                format!("Abschnitt „{}“. Rechtsklick für Farbe, Umbenennen und Papierkorb", sec.name)
+            };
+            let resp = resp.on_hover_text(tip);
+            resp.context_menu(|ui| {
+                if menu_item(ui, "Neue Seite", false, &p) {
+                    actions.push(Action::AddPage(sec.path.clone()));
+                    ui.close();
+                }
+                if menu_item(ui, "Neuer Unterabschnitt", false, &p) {
+                    actions.push(Action::AddSection(sec.path.clone(), nb_path.to_string()));
+                    ui.close();
+                }
+                if menu_item(ui, "Umbenennen", false, &p) {
+                    self.renaming = Some((sec.path.clone(), sec.name.clone()));
+                    ui.close();
+                }
+                if let Some(c) = color_menu(ui, sec.color.as_deref(), &p) {
+                    actions.push(Action::Color(sec.path.clone(), c));
+                    ui.close();
+                }
+                ui.separator();
+                if menu_item(ui, "Als PDF exportieren …", false, &p) {
+                    actions.push(Action::ExportPdf(sec.path.clone()));
+                    ui.close();
+                }
+                ui.separator();
+                if menu_item(ui, "In den Papierkorb", true, &p) {
+                    actions.push(Action::Trash(sec.path.clone(), sec.name.clone()));
+                    ui.close();
+                }
+            });
+            y += 31.0;
+            if has_children && open {
+                let sibs: Vec<String> = sec.sections.iter().map(|s| s.path.clone()).collect();
+                y = self.sections(ui, st, env, painter, list, nb_path, &sec.path, &sec.sections, &sibs, color, depth + 1, y, actions);
+            }
+        }
+        y
+    }
+
+    fn apply(&mut self, a: Action, st: &mut State, env: &mut Env) {
+        match a {
+            Action::SelectNotebook(p) => {
+                if st.active_notebook.as_deref() != Some(p.as_str()) {
+                    st.set_active_notebook(Some(p.clone()));
+                }
+                self.expanded.insert(p);
+            }
+            Action::SelectSection(nb, sec) => {
+                if st.active_notebook.as_deref() != Some(nb.as_str()) {
+                    st.set_active_notebook(Some(nb));
+                }
+                st.set_active_section(Some(sec));
+            }
+            Action::ToggleExpand(p) => {
+                if !self.expanded.remove(&p) {
+                    self.expanded.insert(p);
+                }
+            }
+            Action::ToggleSpace(id) => {
+                if !st.collapsed_spaces.remove(&id) {
+                    st.collapsed_spaces.insert(id);
+                }
+            }
+            Action::AddNotebook(space) => {
+                let target = space.or_else(|| st.spaces.iter().find(|s| s.available).map(|s| s.id.clone()));
+                if let Some(t) = target {
+                    st.collapsed_spaces.remove(&t);
+                    if let Some(p) = st.create_notebook(&t) {
+                        self.expanded.insert(p.clone());
+                        self.renaming = Some((p, "Neues Notizbuch".into()));
+                    }
+                }
+            }
+            Action::AddSection(parent, nb) => {
+                if st.active_notebook.as_deref() != Some(nb.as_str()) {
+                    st.set_active_notebook(Some(nb));
+                }
+                if let Some(p) = st.create_section(&parent) {
+                    self.expanded.insert(parent);
+                    self.renaming = Some((p, "Neuer Abschnitt".into()));
+                }
+            }
+            Action::AddPage(sec) => {
+                st.create_page(&sec);
+            }
+            Action::Rename(path) => {
+                if let Some((p, name)) = self.renaming.take() {
+                    if p == path {
+                        let was_expanded = self.expanded.remove(&path);
+                        st.rename(&path, &name);
+                        if was_expanded {
+                            // Neuer Pfad: das umbenannte Element bleibt aufgeklappt.
+                            let parent = path.rsplit_once('/').map(|(a, _)| a.to_string()).unwrap_or_default();
+                            let np = if parent.is_empty() { name.clone() } else { format!("{parent}/{}", pn_core::vault::sanitize_name(&name)) };
+                            self.expanded.insert(np);
+                        }
+                    }
+                }
+            }
+            Action::RenameSpace(id, name) => st.rename_space(&id, &name),
+            Action::Trash(path, label) => {
+                env.confirm = Some(super::Confirm {
+                    text: format!("„{label}“ in den Papierkorb verschieben?"),
+                    ok: "In den Papierkorb".into(),
+                    action: Box::new(move |st: &mut State| st.trash(&path)),
+                });
+            }
+            Action::Color(path, c) => st.set_color(&path, c.as_deref()),
+            Action::RemoveSpace(id, name, path) => {
+                env.confirm = Some(super::Confirm {
+                    text: format!("„{name}“ aus der Liste entfernen?\n\nDie Notizen bleiben im Ordner {path} liegen."),
+                    ok: "Entfernen".into(),
+                    action: Box::new(move |st: &mut State| st.remove_space(&id)),
+                });
+            }
+            Action::MovePage(file, sec) => {
+                let source = file.rsplit_once('/').map(|(a, _)| a).unwrap_or("");
+                if source != sec {
+                    st.move_page(&file, &sec);
+                }
+            }
+            Action::ReorderNb(from, target) => {
+                let (Some(t), Some(s)) = (st.tree.find_notebook(&target).cloned(), st.tree.find_notebook(&from).cloned()) else { return };
+                if t.space_id != s.space_id {
+                    st.move_notebook(&from, &t.space_id);
+                    return;
+                }
+                let sibs: Vec<String> = st.tree.notebooks.iter().filter(|nb| nb.space_id == t.space_id).map(|nb| nb.path.clone()).collect();
+                st.set_order(&t.space_id, reorder(&sibs, &from, &target));
+            }
+            Action::MoveNbToSpace(from, space) => st.move_notebook(&from, &space),
+            Action::ReorderSec(parent, sibs, from, target) => st.set_order(&parent, reorder(&sibs, &from, &target)),
+            Action::ExportPdf(_) | Action::ExportArchive(_) | Action::ImportArchive(_) => {
+                st.set_notice("Diese Funktion folgt in einer der nächsten Fassungen der Rust-Umsetzung.", None);
+            }
+        }
+    }
+}
+
+/// Wie `util/reorder.ts`: `from` an die Stelle von `target` setzen; gespeichert werden Basisnamen.
+pub fn reorder(siblings: &[String], from: &str, target: &str) -> Vec<String> {
+    let mut next = siblings.to_vec();
+    if let (Some(f), Some(t)) = (next.iter().position(|s| s == from), next.iter().position(|s| s == target)) {
+        if f != t {
+            let moved = next.remove(f);
+            next.insert(t, moved);
+        }
+    }
+    next.into_iter().map(|p| p.rsplit('/').next().unwrap_or(&p).to_string()).collect()
+}

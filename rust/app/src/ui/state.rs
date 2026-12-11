@@ -1,0 +1,920 @@
+//! Zustand der App — Port von `renderer/src/store.ts`.
+
+use super::doc::{bottom_edge, new_id, translate_stroke, Doc, Op};
+use pn_core::settings::Settings;
+use pn_core::types::*;
+use pn_core::vault::{SpaceEntry, Vault};
+use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Tool {
+    Select,
+    Pen,
+    Highlighter,
+    Eraser,
+    Lasso,
+    Shape,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RibbonTab {
+    Start,
+    Draw,
+    Insert,
+    View,
+}
+
+impl RibbonTab {
+    fn key(self) -> &'static str {
+        match self {
+            RibbonTab::Start => "start",
+            RibbonTab::Draw => "draw",
+            RibbonTab::Insert => "insert",
+            RibbonTab::View => "view",
+        }
+    }
+    fn from_key(k: &str) -> RibbonTab {
+        match k {
+            "draw" => RibbonTab::Draw,
+            "insert" => RibbonTab::Insert,
+            "view" => RibbonTab::View,
+            _ => RibbonTab::Start,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Viewport {
+    pub tx: f64,
+    pub ty: f64,
+    pub zoom: f64,
+}
+
+impl Default for Viewport {
+    fn default() -> Self {
+        Viewport { tx: 0.0, ty: 0.0, zoom: 1.0 }
+    }
+}
+
+impl Viewport {
+    pub fn to_screen(&self, x: f64, y: f64) -> (f64, f64) {
+        (x * self.zoom + self.tx, y * self.zoom + self.ty)
+    }
+    pub fn to_page(&self, sx: f64, sy: f64) -> (f64, f64) {
+        ((sx - self.tx) / self.zoom, (sy - self.ty) / self.zoom)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Backstage {
+    Info,
+    Spaces,
+    Assistant,
+    Shortcuts,
+}
+
+pub struct Notice {
+    pub text: String,
+    pub key: Option<String>,
+}
+
+pub struct State {
+    pub settings: Settings,
+    pub vault: Vault,
+    pub spaces: Vec<SpaceInfo>,
+    pub tree: VaultTree,
+
+    pub current_file: Option<String>,
+    pub doc: Option<Doc>,
+    pub mtime_ms: Option<f64>,
+    pub dirty: bool,
+    pub rev: u64,
+    pub saved_at: Option<chrono::DateTime<chrono::Local>>,
+    pub notice: Option<Notice>,
+
+    pub active_notebook: Option<String>,
+    pub active_section: Option<String>,
+    pub just_created_page: Option<String>,
+    pub collapsed_spaces: HashSet<String>,
+
+    pub tool: Tool,
+    pub ribbon_tab: RibbonTab,
+    pub backstage: Option<Backstage>,
+    pub ribbon_collapsed: bool,
+    pub link_picker: Option<bool>,
+    pub tags_open: bool,
+    pub dark: bool,
+
+    pub pen_color: String,
+    pub pen_size: f64,
+    pub highlighter_color: String,
+    pub shape_kind: ShapeKind,
+    pub shape_stroke: String,
+    pub shape_fill: Option<String>,
+    pub shape_width: f64,
+
+    pub selection: Vec<String>,
+    pub selected_strokes: Vec<String>,
+    pub editing_id: Option<String>,
+    pub viewport: Viewport,
+
+    pub undo_stack: Vec<Vec<Op>>,
+    pub redo_stack: Vec<Vec<Op>>,
+
+    save_due: Option<Instant>,
+    /// Striche, wie sie zuletzt auf der Platte standen (für das Delta beim Speichern).
+    saved_ink: Option<(String, Vec<Arc<Stroke>>)>,
+    viewports: HashMap<String, Viewport>,
+    viewport_save_due: Option<Instant>,
+    /// Eigene Schreibvorgänge (für den Dateiwächter).
+    pub own_writes: Vec<(std::path::PathBuf, Instant)>,
+
+    pub nb_width: f32,
+    pub nb_collapsed: bool,
+    pub pages_width: f32,
+    pub pages_collapsed: bool,
+    pub ai_width: f32,
+    pub ai_open: bool,
+}
+
+fn s(v: Option<&Value>, fallback: &str) -> String {
+    v.and_then(|v| v.as_str()).filter(|s| !s.is_empty()).unwrap_or(fallback).to_string()
+}
+fn n(v: Option<&Value>, min: f64, max: f64, fallback: f64) -> f64 {
+    v.and_then(|v| v.as_f64()).filter(|f| f.is_finite()).map(|f| f.clamp(min, max)).unwrap_or(fallback)
+}
+
+impl State {
+    pub fn new() -> State {
+        let mut settings = Settings::load();
+        let device = settings.device_tag();
+        let entries = settings.space_entries();
+        let mut vault = Vault::new(&device);
+        vault.configure_spaces(&entries);
+        for e in &entries {
+            let _ = Vault::init_space(std::path::Path::new(&e.path));
+        }
+        let prefs = settings.ui("prefs").cloned().unwrap_or(json!({}));
+        let last = settings.ui("lastOpen").cloned().unwrap_or(json!({}));
+        let viewports: HashMap<String, Viewport> = settings
+            .ui("viewports")
+            .and_then(|v| v.as_object())
+            .map(|m| {
+                m.iter()
+                    .filter_map(|(k, v)| {
+                        let tx = v.get("tx")?.as_f64()?;
+                        let ty = v.get("ty")?.as_f64()?;
+                        let zoom = v.get("zoom")?.as_f64().filter(|z| *z > 0.0)?;
+                        Some((k.clone(), Viewport { tx, ty, zoom }))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let shape_kind = prefs
+            .get("shapeKind")
+            .and_then(|v| serde_json::from_value::<ShapeKind>(v.clone()).ok())
+            .unwrap_or(ShapeKind::Rect);
+        let dark = settings.ui("theme").and_then(|v| v.as_str()).map(|t| t == "dark").unwrap_or_else(system_prefers_dark);
+        let uif = |settings: &Settings, k: &str, d: f32| settings.ui(k).and_then(|v| v.as_f64()).map(|f| f as f32).unwrap_or(d);
+        let uib = |settings: &Settings, k: &str| settings.ui(k).and_then(|v| v.as_bool()).unwrap_or(false);
+        let mut st = State {
+            spaces: Vec::new(),
+            tree: VaultTree::default(),
+            current_file: None,
+            doc: None,
+            mtime_ms: None,
+            dirty: false,
+            rev: 0,
+            saved_at: None,
+            notice: None,
+            active_notebook: last.get("notebook").and_then(|v| v.as_str()).map(String::from),
+            active_section: last.get("section").and_then(|v| v.as_str()).map(String::from),
+            just_created_page: None,
+            collapsed_spaces: HashSet::new(),
+            tool: Tool::Select,
+            ribbon_tab: RibbonTab::from_key(&s(prefs.get("ribbonTab"), "start")),
+            backstage: None,
+            ribbon_collapsed: uib(&settings, "ribbonCollapsed"),
+            link_picker: None,
+            tags_open: false,
+            dark,
+            pen_color: s(prefs.get("penColor"), "#1b1d22"),
+            pen_size: n(prefs.get("penSize"), 1.0, 12.0, 3.2),
+            highlighter_color: s(prefs.get("highlighterColor"), "#ffe066"),
+            shape_kind,
+            shape_stroke: s(prefs.get("shapeStroke"), "#1b1d22"),
+            shape_fill: prefs.get("shapeFill").and_then(|v| v.as_str()).map(String::from),
+            shape_width: n(prefs.get("shapeWidth"), 0.5, 40.0, 2.0),
+            selection: Vec::new(),
+            selected_strokes: Vec::new(),
+            editing_id: None,
+            viewport: Viewport::default(),
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
+            save_due: None,
+            saved_ink: None,
+            viewports,
+            viewport_save_due: None,
+            own_writes: Vec::new(),
+            nb_width: uif(&settings, "nbWidth", 216.0),
+            nb_collapsed: uib(&settings, "nbCollapsed"),
+            pages_width: uif(&settings, "pagesWidth", 240.0),
+            pages_collapsed: uib(&settings, "pagesCollapsed"),
+            ai_width: uif(&settings, "aiWidth", 340.0),
+            ai_open: uib(&settings, "aiOpen"),
+            settings,
+            vault,
+        };
+        st.refresh_tree();
+        if let Some(file) = last.get("file").and_then(|v| v.as_str()) {
+            if st.open_page(file).is_err() {
+                st.remember_last();
+            }
+        }
+        st
+    }
+
+    /* ---------- Einstellungen ---------- */
+
+    pub fn save_prefs(&mut self) {
+        let prefs = json!({
+            "penColor": self.pen_color,
+            "penSize": self.pen_size,
+            "highlighterColor": self.highlighter_color,
+            "shapeKind": self.shape_kind,
+            "shapeStroke": self.shape_stroke,
+            "shapeFill": self.shape_fill,
+            "shapeWidth": self.shape_width,
+            "ribbonTab": self.ribbon_tab.key(),
+        });
+        self.settings.set_ui("prefs", prefs);
+    }
+
+    pub fn save_layout(&mut self) {
+        self.settings.set_ui("nbWidth", json!(self.nb_width));
+        self.settings.set_ui("nbCollapsed", json!(self.nb_collapsed));
+        self.settings.set_ui("pagesWidth", json!(self.pages_width));
+        self.settings.set_ui("pagesCollapsed", json!(self.pages_collapsed));
+        self.settings.set_ui("aiWidth", json!(self.ai_width));
+        self.settings.set_ui("aiOpen", json!(self.ai_open));
+        self.settings.set_ui("ribbonCollapsed", json!(self.ribbon_collapsed));
+    }
+
+    fn remember_last(&mut self) {
+        let v = json!({"file": self.current_file, "notebook": self.active_notebook, "section": self.active_section});
+        self.settings.set_ui("lastOpen", v);
+    }
+
+    pub fn set_theme(&mut self, dark: bool) {
+        self.dark = dark;
+        self.settings.set_ui("theme", json!(if dark { "dark" } else { "light" }));
+    }
+
+    /* ---------- Speicherorte und Baum ---------- */
+
+    pub fn refresh_tree(&mut self) {
+        self.tree = self.vault.read_tree();
+        self.spaces = self.tree.spaces.clone();
+    }
+
+    pub fn space_entries(&self) -> Vec<SpaceEntry> {
+        self.spaces.iter().map(|s| SpaceEntry { id: s.id.clone(), name: s.name.clone(), path: s.path.clone() }).collect()
+    }
+
+    pub fn add_space(&mut self, path: std::path::PathBuf) {
+        let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Speicherort".into());
+        let mut entries = self.space_entries();
+        let p = path.to_string_lossy().to_string();
+        if entries.iter().any(|e| e.path == p) {
+            self.set_notice("Dieser Ordner ist schon als Speicherort eingetragen.", None);
+            return;
+        }
+        let _ = Vault::init_space(&path);
+        entries.push(SpaceEntry { id: new_id(), name, path: p });
+        self.settings.set_space_entries(&entries);
+        self.vault.configure_spaces(&entries);
+        self.refresh_tree();
+    }
+
+    pub fn rename_space(&mut self, id: &str, name: &str) {
+        let mut entries = self.space_entries();
+        if let Some(e) = entries.iter_mut().find(|e| e.id == id) {
+            e.name = name.trim().to_string();
+        }
+        self.settings.set_space_entries(&entries);
+        self.vault.configure_spaces(&entries);
+        self.refresh_tree();
+    }
+
+    pub fn remove_space(&mut self, id: &str) {
+        let belongs = |f: &Option<String>| f.as_deref().map(|f| f.starts_with(&format!("{id}/"))).unwrap_or(false);
+        if self.dirty && belongs(&self.current_file) {
+            self.save();
+        }
+        let entries: Vec<SpaceEntry> = self.space_entries().into_iter().filter(|e| e.id != id).collect();
+        self.settings.set_space_entries(&entries);
+        self.vault.configure_spaces(&entries);
+        if belongs(&self.current_file) {
+            self.close_page();
+        }
+        if belongs(&self.active_notebook) {
+            self.active_notebook = None;
+            self.active_section = None;
+        }
+        self.refresh_tree();
+    }
+
+    pub fn move_space(&mut self, id: &str, delta: i32) {
+        let mut entries = self.space_entries();
+        if let Some(i) = entries.iter().position(|e| e.id == id) {
+            let j = (i as i32 + delta).clamp(0, entries.len() as i32 - 1) as usize;
+            let e = entries.remove(i);
+            entries.insert(j, e);
+        }
+        self.settings.set_space_entries(&entries);
+        self.vault.configure_spaces(&entries);
+        self.refresh_tree();
+    }
+
+    /* ---------- Seiten ---------- */
+
+    pub fn close_page(&mut self) {
+        self.current_file = None;
+        self.doc = None;
+        self.mtime_ms = None;
+        self.dirty = false;
+        self.undo_stack.clear();
+        self.redo_stack.clear();
+        self.selection.clear();
+        self.selected_strokes.clear();
+        self.editing_id = None;
+    }
+
+    pub fn open_page(&mut self, file: &str) -> anyhow::Result<()> {
+        if self.dirty {
+            self.save();
+        }
+        let loaded = self.vault.read_page(file, true)?;
+        let parts: Vec<&str> = loaded.file.split('/').collect();
+        let doc = Doc::from_page(loaded.page);
+        self.saved_ink = if doc.page.id.is_empty() { None } else { Some((doc.page.id.clone(), doc.strokes.clone())) };
+        let newer = doc.page.v > SCHEMA_VERSION;
+        self.current_file = Some(loaded.file.clone());
+        self.doc = Some(doc);
+        self.mtime_ms = Some(loaded.mtime_ms);
+        self.dirty = false;
+        self.undo_stack.clear();
+        self.redo_stack.clear();
+        self.selection.clear();
+        self.selected_strokes.clear();
+        self.editing_id = None;
+        self.viewport = self.viewports.get(&loaded.file).copied().unwrap_or_default();
+        self.active_notebook = if parts.len() >= 2 { Some(parts[..2].join("/")) } else { None };
+        self.active_section = if parts.len() >= 2 { Some(parts[..parts.len() - 1].join("/")) } else { None };
+        self.saved_at = None;
+        if newer {
+            self.set_notice("Diese Seite wurde mit einer neueren Version von Project Notes gespeichert. Bitte aktualisiere die App, damit nichts verloren geht.", None);
+        }
+        self.remember_last();
+        Ok(())
+    }
+
+    pub fn reload_page(&mut self) {
+        let Some(file) = self.current_file.clone() else { return };
+        if let Ok(loaded) = self.vault.read_page(&file, true) {
+            let doc = Doc::from_page(loaded.page);
+            self.saved_ink = if doc.page.id.is_empty() { None } else { Some((doc.page.id.clone(), doc.strokes.clone())) };
+            self.doc = Some(doc);
+            self.mtime_ms = Some(loaded.mtime_ms);
+            self.dirty = false;
+            self.undo_stack.clear();
+            self.redo_stack.clear();
+        }
+    }
+
+    pub fn section_path(&self) -> Option<String> {
+        let f = self.current_file.as_ref()?;
+        let mut parts: Vec<&str> = f.split('/').collect();
+        parts.pop();
+        Some(parts.join("/"))
+    }
+
+    pub fn save(&mut self) {
+        let (Some(doc), Some(file)) = (self.doc.as_ref(), self.current_file.clone()) else { return };
+        if !self.dirty {
+            return;
+        }
+        self.save_due = None;
+        let rev = self.rev;
+        let mut written = Vec::new();
+        let res = match &self.saved_ink {
+            Some((id, saved)) if !doc.page.id.is_empty() && *id == doc.page.id => {
+                let before: HashSet<*const Stroke> = saved.iter().map(Arc::as_ptr).collect();
+                let after: HashSet<*const Stroke> = doc.strokes.iter().map(Arc::as_ptr).collect();
+                let upserts: Vec<Stroke> = doc.strokes.iter().filter(|s| !before.contains(&Arc::as_ptr(s))).map(|s| (**s).clone()).collect();
+                let changed: HashSet<&str> = upserts.iter().map(|s| s.id.as_str()).collect();
+                let removes: Vec<String> = saved
+                    .iter()
+                    .filter(|s| !after.contains(&Arc::as_ptr(s)) && !changed.contains(s.id.as_str()))
+                    .map(|s| s.id.clone())
+                    .collect();
+                self.vault.write_page_delta(&file, &doc.page, upserts, removes, self.mtime_ms, &mut written)
+            }
+            _ => self.vault.write_page(&file, &doc.to_page(), self.mtime_ms, &mut written),
+        };
+        let now = Instant::now();
+        self.own_writes.extend(written.into_iter().map(|p| (p, now)));
+        match res {
+            Ok(r) => {
+                let doc = self.doc.as_mut().unwrap();
+                if let Some(id) = &r.id {
+                    if doc.page.id.is_empty() {
+                        doc.page.id = id.clone();
+                    }
+                }
+                self.saved_ink = Some((doc.page.id.clone(), doc.strokes.clone()));
+                self.mtime_ms = Some(r.mtime_ms);
+                self.dirty = self.rev != rev;
+                self.saved_at = Some(chrono::Local::now());
+                if let Some(c) = r.conflict_file {
+                    self.set_notice(&format!("Die andere Fassung wurde als „{c}“ gesichert. Deine Änderungen sind erhalten."), None);
+                }
+            }
+            Err(e) => self.set_notice(&format!("Speichern fehlgeschlagen: {e}"), None),
+        }
+    }
+
+    fn schedule_save(&mut self) {
+        self.save_due = Some(Instant::now() + Duration::from_millis(800));
+    }
+
+    /// Regelmässig aufrufen: speichert, wenn die Wartezeit nach der letzten Änderung um ist.
+    pub fn tick(&mut self) -> Option<Duration> {
+        let now = Instant::now();
+        if let Some(t) = self.save_due {
+            if t <= now {
+                self.save();
+            }
+        }
+        if let Some(t) = self.viewport_save_due {
+            if t <= now {
+                self.viewport_save_due = None;
+                self.persist_viewports();
+            }
+        }
+        self.own_writes.retain(|(_, t)| t.elapsed() < Duration::from_secs(3));
+        [self.save_due, self.viewport_save_due].into_iter().flatten().map(|t| t.saturating_duration_since(now)).min()
+    }
+
+    fn persist_viewports(&mut self) {
+        let mut m = serde_json::Map::new();
+        for (k, v) in &self.viewports {
+            m.insert(k.clone(), json!({"tx": v.tx, "ty": v.ty, "zoom": v.zoom}));
+        }
+        self.settings.set_ui("viewports", Value::Object(m));
+    }
+
+    /* ---------- Änderungen ---------- */
+
+    pub fn commit(&mut self, ops: Vec<Op>) {
+        let Some(doc) = self.doc.as_mut() else { return };
+        if ops.is_empty() {
+            return;
+        }
+        doc.apply(&ops);
+        self.undo_stack.push(ops);
+        if self.undo_stack.len() > 200 {
+            self.undo_stack.remove(0);
+        }
+        self.redo_stack.clear();
+        self.touch();
+    }
+
+    /// Änderung ohne Undo-Eintrag (laufendes Ziehen, Radieren); die Geste committet am Ende.
+    pub fn apply_silently(&mut self, ops: &[Op]) {
+        let Some(doc) = self.doc.as_mut() else { return };
+        doc.apply(ops);
+        self.touch();
+    }
+
+    /// Ein Undo-Eintrag für Änderungen, die schon angewendet sind (z. B. nach einem Ziehen).
+    pub fn push_undo(&mut self, ops: Vec<Op>) {
+        if ops.is_empty() {
+            return;
+        }
+        self.undo_stack.push(ops);
+        self.redo_stack.clear();
+        self.touch();
+    }
+
+    pub fn touch(&mut self) {
+        self.dirty = true;
+        self.rev += 1;
+        self.schedule_save();
+    }
+
+    pub fn undo(&mut self) {
+        let Some(ops) = self.undo_stack.pop() else { return };
+        let inverse: Vec<Op> = ops.iter().rev().map(Op::invert).collect();
+        if let Some(doc) = self.doc.as_mut() {
+            doc.apply(&inverse);
+        }
+        self.redo_stack.push(ops);
+        self.prune_selection();
+        self.touch();
+    }
+
+    pub fn redo(&mut self) {
+        let Some(ops) = self.redo_stack.pop() else { return };
+        if let Some(doc) = self.doc.as_mut() {
+            doc.apply(&ops);
+        }
+        self.undo_stack.push(ops);
+        self.prune_selection();
+        self.touch();
+    }
+
+    fn prune_selection(&mut self) {
+        if let Some(doc) = &self.doc {
+            self.selection.retain(|id| doc.element(id).is_some());
+            self.selected_strokes.retain(|id| doc.stroke(id).is_some());
+            if let Some(e) = &self.editing_id {
+                if doc.element(e).is_none() {
+                    self.editing_id = None;
+                }
+            }
+        }
+    }
+
+    pub fn update_el(&mut self, after: PageElement) {
+        let Some(doc) = &self.doc else { return };
+        let Some(before) = doc.element(after.id()).cloned() else { return };
+        if before == after {
+            return;
+        }
+        self.commit(vec![Op::UpdEl { before, after }]);
+    }
+
+    pub fn add_text_at(&mut self, x: f64, y: f64) -> String {
+        let id = new_id();
+        let Some(doc) = &self.doc else { return id };
+        let z = doc.top_z();
+        let el = PageElement::Text(TextElement { id: id.clone(), x, y, w: 380.0, z, html: String::new(), extra: Default::default() });
+        self.commit(vec![Op::AddEl(el)]);
+        self.selection = vec![id.clone()];
+        self.selected_strokes.clear();
+        self.editing_id = Some(id.clone());
+        id
+    }
+
+    pub fn add_elements(&mut self, els: Vec<PageElement>) {
+        if els.is_empty() {
+            return;
+        }
+        self.selection = els.iter().map(|e| e.id().to_string()).collect();
+        self.commit(els.into_iter().map(Op::AddEl).collect());
+        self.editing_id = None;
+    }
+
+    pub fn top_z(&self) -> f64 {
+        self.doc.as_ref().map(|d| d.top_z()).unwrap_or(1.0)
+    }
+
+    pub fn remove_selected(&mut self) {
+        let Some(doc) = &self.doc else { return };
+        if self.selection.is_empty() && self.selected_strokes.is_empty() {
+            return;
+        }
+        let mut ops: Vec<Op> = doc.page.elements.iter().filter(|e| self.selection.iter().any(|s| s == e.id())).cloned().map(Op::DelEl).collect();
+        ops.extend(doc.strokes.iter().filter(|s| self.selected_strokes.contains(&s.id)).cloned().map(Op::DelStroke));
+        self.commit(ops);
+        self.selection.clear();
+        self.selected_strokes.clear();
+        self.editing_id = None;
+    }
+
+    pub fn select_all(&mut self) {
+        let Some(doc) = &self.doc else { return };
+        self.selection = doc.page.elements.iter().map(|e| e.id().to_string()).collect();
+        self.selected_strokes = doc.strokes.iter().map(|s| s.id.clone()).collect();
+        self.editing_id = None;
+    }
+
+    pub fn duplicate_selected(&mut self) {
+        let Some(doc) = &self.doc else { return };
+        let els: Vec<PageElement> = doc.page.elements.iter().filter(|e| self.selection.iter().any(|s| s == e.id())).cloned().collect();
+        let strokes: Vec<Arc<Stroke>> = doc.strokes.iter().filter(|s| self.selected_strokes.contains(&s.id)).cloned().collect();
+        if els.is_empty() && strokes.is_empty() {
+            return;
+        }
+        let off = 24.0;
+        let mut z = doc.top_z();
+        let copies: Vec<PageElement> = els
+            .into_iter()
+            .map(|mut e| {
+                e.set_id(new_id());
+                let (x, y) = (e.x() + off, e.y() + off);
+                e.set_pos(x, y);
+                e.set_z(z);
+                z += 1.0;
+                e
+            })
+            .collect();
+        let stroke_copies: Vec<Arc<Stroke>> = strokes
+            .iter()
+            .map(|s| {
+                let mut c = translate_stroke(s, off, off);
+                c.id = new_id();
+                Arc::new(c)
+            })
+            .collect();
+        let sel: Vec<String> = copies.iter().map(|e| e.id().to_string()).collect();
+        let ssel: Vec<String> = stroke_copies.iter().map(|s| s.id.clone()).collect();
+        let mut ops: Vec<Op> = copies.into_iter().map(Op::AddEl).collect();
+        ops.extend(stroke_copies.into_iter().map(Op::AddStroke));
+        self.commit(ops);
+        self.selection = sel;
+        self.selected_strokes = ssel;
+        self.editing_id = None;
+    }
+
+    pub fn raise_selected(&mut self, to_front: bool) {
+        let Some(doc) = &self.doc else { return };
+        if self.selection.is_empty() {
+            return;
+        }
+        let zs: Vec<f64> = doc.page.elements.iter().map(|e| e.z()).collect();
+        let base = if to_front {
+            zs.iter().cloned().fold(0.0, f64::max) + 1.0
+        } else {
+            zs.iter().cloned().fold(0.0, f64::min) - self.selection.len() as f64
+        };
+        let mut ops = Vec::new();
+        for (i, e) in doc.page.elements.iter().filter(|e| self.selection.iter().any(|s| s == e.id())).enumerate() {
+            let mut after = e.clone();
+            after.set_z(base + i as f64);
+            ops.push(Op::UpdEl { before: e.clone(), after });
+        }
+        self.commit(ops);
+    }
+
+    pub fn set_tool(&mut self, tool: Tool) {
+        self.tool = tool;
+        if tool != Tool::Select {
+            self.editing_id = None;
+        }
+    }
+
+    pub fn set_ribbon_tab(&mut self, tab: RibbonTab) {
+        self.ribbon_tab = tab;
+        self.backstage = None;
+        self.save_prefs();
+    }
+
+    pub fn set_viewport(&mut self, v: Viewport) {
+        let v = Viewport { tx: v.tx.min(0.0), ty: v.ty.min(0.0), zoom: v.zoom };
+        self.viewport = v;
+        if let Some(f) = &self.current_file {
+            self.viewports.insert(f.clone(), v);
+            if self.viewports.len() > 300 {
+                if let Some(k) = self.viewports.keys().next().cloned() {
+                    self.viewports.remove(&k);
+                }
+            }
+            self.viewport_save_due = Some(Instant::now() + Duration::from_millis(500));
+        }
+    }
+
+    pub fn set_notice(&mut self, text: &str, key: Option<&str>) {
+        if let Some(k) = key {
+            let muted = self.settings.ui("mutedNotices").and_then(|v| v.as_array().cloned()).unwrap_or_default();
+            if muted.iter().any(|m| m.as_str() == Some(k)) {
+                return;
+            }
+        }
+        self.notice = Some(Notice { text: text.to_string(), key: key.map(String::from) });
+    }
+
+    pub fn mute_notice(&mut self, key: &str) {
+        let mut muted = self.settings.ui("mutedNotices").and_then(|v| v.as_array().cloned()).unwrap_or_default();
+        if !muted.iter().any(|m| m.as_str() == Some(key)) {
+            muted.push(json!(key));
+        }
+        self.settings.set_ui("mutedNotices", Value::Array(muted));
+        self.notice = None;
+    }
+
+    pub fn set_background(&mut self, bg: PageBackground) {
+        if let Some(doc) = self.doc.as_mut() {
+            doc.page.background = bg;
+            self.touch();
+        }
+    }
+
+    pub fn set_active_notebook(&mut self, path: Option<String>) {
+        self.active_notebook = path;
+        self.active_section = None;
+        self.remember_last();
+    }
+
+    pub fn set_active_section(&mut self, path: Option<String>) {
+        self.active_section = path;
+        self.remember_last();
+    }
+
+    /* ---------- Vault-Aktionen mit Rückmeldung ---------- */
+
+    pub fn create_notebook(&mut self, space_id: &str) -> Option<String> {
+        match self.vault.create_notebook("Neues Notizbuch", space_id) {
+            Ok(p) => {
+                self.refresh_tree();
+                self.set_active_notebook(Some(p.clone()));
+                Some(p)
+            }
+            Err(e) => {
+                self.set_notice(&format!("Notizbuch konnte nicht angelegt werden: {e}"), None);
+                None
+            }
+        }
+    }
+
+    pub fn create_section(&mut self, parent: &str) -> Option<String> {
+        match self.vault.create_section(parent, "Neuer Abschnitt") {
+            Ok(p) => {
+                self.refresh_tree();
+                self.set_active_section(Some(p.clone()));
+                Some(p)
+            }
+            Err(e) => {
+                self.set_notice(&format!("Abschnitt konnte nicht angelegt werden: {e}"), None);
+                None
+            }
+        }
+    }
+
+    pub fn create_page(&mut self, section: &str) -> Option<String> {
+        match self.vault.create_page(section, "Neue Seite") {
+            Ok(p) => {
+                self.refresh_tree();
+                let _ = self.open_page(&p);
+                self.just_created_page = Some(p.clone());
+                Some(p)
+            }
+            Err(e) => {
+                self.set_notice(&format!("Seite konnte nicht angelegt werden: {e}"), None);
+                None
+            }
+        }
+    }
+
+    pub fn rename(&mut self, path: &str, name: &str) {
+        if self.dirty && self.current_file.as_deref() == Some(path) {
+            self.save();
+        }
+        match self.vault.rename_entry(path, name) {
+            Ok(next) => self.remap_paths(path, &next),
+            Err(e) => self.set_notice(&format!("Umbenennen fehlgeschlagen: {e}"), None),
+        }
+        self.refresh_tree();
+    }
+
+    /// Nach Umbenennen/Verschieben: offene Seite und aktive Auswahl auf den neuen Pfad ziehen.
+    pub fn remap_paths(&mut self, from: &str, to: &str) {
+        let remap = |p: &Option<String>| -> Option<String> {
+            p.as_ref().map(|p| {
+                if p == from {
+                    to.to_string()
+                } else if let Some(rest) = p.strip_prefix(&format!("{from}/")) {
+                    format!("{to}/{rest}")
+                } else {
+                    p.clone()
+                }
+            })
+        };
+        self.active_notebook = remap(&self.active_notebook);
+        self.active_section = remap(&self.active_section);
+        let cur = remap(&self.current_file);
+        if cur != self.current_file {
+            if let Some(v) = self.current_file.as_ref().and_then(|f| self.viewports.remove(f)) {
+                if let Some(c) = &cur {
+                    self.viewports.insert(c.clone(), v);
+                }
+            }
+            self.current_file = cur;
+            // Titel und mtime neu lesen, die Datei hat sich bewegt.
+            if let Some(f) = self.current_file.clone() {
+                if let Ok(lp) = self.vault.read_page(&f, false) {
+                    if let Some(doc) = self.doc.as_mut() {
+                        doc.page.title = lp.page.title;
+                    }
+                    self.mtime_ms = Some(lp.mtime_ms);
+                }
+            }
+        }
+        self.remember_last();
+    }
+
+    pub fn trash(&mut self, path: &str) {
+        let inside = |p: &Option<String>| p.as_deref().map(|p| p == path || p.starts_with(&format!("{path}/"))).unwrap_or(false);
+        if inside(&self.current_file) {
+            if self.dirty {
+                self.save();
+            }
+            self.close_page();
+        }
+        if let Err(e) = self.vault.trash_entry(path) {
+            self.set_notice(&format!("Löschen fehlgeschlagen: {e}"), None);
+        }
+        if inside(&self.active_section) {
+            self.active_section = None;
+        }
+        if inside(&self.active_notebook) {
+            self.active_notebook = None;
+            self.active_section = None;
+        }
+        self.remember_last();
+        self.refresh_tree();
+    }
+
+    pub fn move_page(&mut self, file: &str, target_section: &str) {
+        if self.dirty && self.current_file.as_deref() == Some(file) {
+            self.save();
+        }
+        match self.vault.move_page(file, target_section) {
+            Ok(next) => {
+                self.refresh_tree();
+                if self.current_file.as_deref() == Some(file) {
+                    let _ = self.open_page(&next);
+                }
+            }
+            Err(e) => self.set_notice(&format!("Verschieben fehlgeschlagen: {e}"), None),
+        }
+    }
+
+    pub fn move_notebook(&mut self, path: &str, space_id: &str) {
+        let inside = self.current_file.as_deref().map(|f| f.starts_with(&format!("{path}/"))).unwrap_or(false);
+        if self.dirty && inside {
+            self.save();
+        }
+        match self.vault.move_notebook(path, space_id) {
+            Ok(next) if next != path => {
+                self.remap_paths(path, &next);
+                self.refresh_tree();
+                let name = self.spaces.iter().find(|s| s.id == space_id).map(|s| s.name.clone()).unwrap_or_default();
+                self.set_notice(&format!("Notizbuch verschoben nach „{name}“."), None);
+            }
+            Ok(_) => {}
+            Err(e) => self.set_notice(&format!("Verschieben fehlgeschlagen: {e}"), None),
+        }
+    }
+
+    pub fn set_order(&mut self, container: &str, order: Vec<String>) {
+        if let Err(e) = self.vault.set_order(container, &order) {
+            self.set_notice(&format!("Reihenfolge konnte nicht gespeichert werden: {e}"), None);
+        }
+        self.refresh_tree();
+    }
+
+    pub fn set_color(&mut self, path: &str, color: Option<&str>) {
+        let _ = self.vault.set_color(path, color);
+        self.refresh_tree();
+    }
+
+    pub fn add_audio(&mut self, asset: String, duration: f64) {
+        let Some(doc) = &self.doc else { return };
+        let y = bottom_edge(&doc.page.elements) + 28.0;
+        let el = PageElement::Audio(AudioElement {
+            id: new_id(),
+            x: 40.0,
+            y,
+            z: doc.top_z(),
+            asset,
+            duration,
+            created: now_iso(),
+            extra: Default::default(),
+        });
+        self.add_elements(vec![el]);
+    }
+}
+
+fn system_prefers_dark() -> bool {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Ok(o) = std::process::Command::new("gsettings").args(["get", "org.gnome.desktop.interface", "color-scheme"]).output() {
+            return String::from_utf8_lossy(&o.stdout).contains("dark");
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(o) = std::process::Command::new("reg")
+            .args(["query", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "/v", "AppsUseLightTheme"])
+            .output()
+        {
+            return String::from_utf8_lossy(&o.stdout).contains("0x0");
+        }
+    }
+    false
+}

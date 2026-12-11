@@ -1,0 +1,287 @@
+//! Farben, Schriften und Abstände — aus `styles.css` der Electron-Fassung übernommen.
+
+use egui::{Color32, FontData, FontDefinitions, FontFamily, FontId};
+use std::sync::Arc;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mode {
+    Light,
+    Dark,
+}
+
+/// Die Farbrollen aus `:root` bzw. `:root[data-theme='dark']`.
+#[derive(Clone, Copy, Debug)]
+pub struct Palette {
+    pub mode: Mode,
+    pub bg: Color32,
+    pub surface: Color32,
+    pub surface2: Color32,
+    pub paper: Color32,
+    pub text: Color32,
+    pub accent: Color32,
+    pub accent600: Color32,
+    pub accent700: Color32,
+    pub accent_tint: Color32,
+    pub divider: Color32,
+    pub divider_soft: Color32,
+    pub hover: Color32,
+    pub hover_strong: Color32,
+    pub dim: Color32,
+}
+
+/// `color-mix(in srgb, a p%, transparent)` → Farbe a mit Deckkraft p.
+pub fn mix_t(c: Color32, p: f32) -> Color32 {
+    Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (p * 255.0).round() as u8)
+}
+
+/// `color-mix(in srgb, a p%, b)`.
+pub fn mix(a: Color32, p: f32, b: Color32) -> Color32 {
+    let l = |x: u8, y: u8| (x as f32 * p + y as f32 * (1.0 - p)).round() as u8;
+    Color32::from_rgb(l(a.r(), b.r()), l(a.g(), b.g()), l(a.b(), b.b()))
+}
+
+pub const fn hex(v: u32) -> Color32 {
+    Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
+}
+
+impl Palette {
+    pub fn light() -> Palette {
+        let text = hex(0x201e1d);
+        Palette {
+            mode: Mode::Light,
+            bg: hex(0xf2f1f0),
+            surface: hex(0xe8e6e5),
+            surface2: hex(0xdedbd9),
+            paper: hex(0xffffff),
+            text,
+            accent: hex(0xec3013),
+            accent600: hex(0xc92a10),
+            accent700: hex(0xa3220c),
+            accent_tint: hex(0xfce8e3),
+            divider: mix_t(text, 0.35),
+            divider_soft: mix_t(text, 0.14),
+            hover: mix_t(text, 0.06),
+            hover_strong: mix_t(text, 0.11),
+            dim: mix_t(text, 0.55),
+        }
+    }
+    pub fn dark() -> Palette {
+        let text = hex(0xf1efec);
+        Palette {
+            mode: Mode::Dark,
+            bg: hex(0x1b1b1c),
+            surface: hex(0x222123),
+            surface2: hex(0x2b2a2c),
+            paper: hex(0x131314),
+            text,
+            accent: hex(0xff5a3c),
+            accent600: hex(0xff755c),
+            accent700: hex(0xff9d89),
+            accent_tint: hex(0x3a1d17),
+            divider: mix_t(text, 0.35),
+            divider_soft: mix_t(text, 0.14),
+            hover: mix_t(text, 0.06),
+            hover_strong: mix_t(text, 0.11),
+            dim: mix_t(text, 0.55),
+        }
+    }
+    pub fn dark_mode(&self) -> bool {
+        self.mode == Mode::Dark
+    }
+    /// Gespeicherte Papierfarben (Text, Tinte) im dunklen Modus wie per CSS-Filter umkehren.
+    pub fn ink(&self, c: Color32) -> Color32 {
+        if self.dark_mode() { invert_hue(c) } else { c }
+    }
+}
+
+/// CSS `filter: invert(1) hue-rotate(180deg)`.
+pub fn invert_hue(c: Color32) -> Color32 {
+    let [r, g, b, a] = c.to_srgba_unmultiplied();
+    let (r, g, b) = (1.0 - r as f32 / 255.0, 1.0 - g as f32 / 255.0, 1.0 - b as f32 / 255.0);
+    let nr = -0.574 * r + 1.430 * g + 0.144 * b;
+    let ng = 0.426 * r + 0.430 * g + 0.144 * b;
+    let nb = 0.426 * r + 1.430 * g - 0.856 * b;
+    let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    Color32::from_rgba_unmultiplied(q(nr), q(ng), q(nb), a)
+}
+
+/// `#rgb`, `#rrggbb`, `#rrggbbaa`, `rgb()/rgba()` und ein paar Namen.
+pub fn parse_css_color(s: &str) -> Option<Color32> {
+    let s = s.trim().to_ascii_lowercase();
+    if let Some(h) = s.strip_prefix('#') {
+        let v = |i: usize, n: usize| u8::from_str_radix(&h[i..i + n], 16).ok();
+        return match h.len() {
+            3 => Some(Color32::from_rgb(v(0, 1)? * 17, v(1, 1)? * 17, v(2, 1)? * 17)),
+            4 => Some(Color32::from_rgba_unmultiplied(v(0, 1)? * 17, v(1, 1)? * 17, v(2, 1)? * 17, v(3, 1)? * 17)),
+            6 => Some(Color32::from_rgb(v(0, 2)?, v(2, 2)?, v(4, 2)?)),
+            8 => Some(Color32::from_rgba_unmultiplied(v(0, 2)?, v(2, 2)?, v(4, 2)?, v(6, 2)?)),
+            _ => None,
+        };
+    }
+    if let Some(inner) = s.strip_prefix("rgba(").or_else(|| s.strip_prefix("rgb(")) {
+        let inner = inner.trim_end_matches(')');
+        let parts: Vec<f32> = inner
+            .split([',', ' ', '/'])
+            .filter(|p| !p.is_empty())
+            .filter_map(|p| {
+                if let Some(pc) = p.strip_suffix('%') {
+                    pc.parse::<f32>().ok().map(|v| v / 100.0)
+                } else {
+                    p.parse::<f32>().ok()
+                }
+            })
+            .collect();
+        if parts.len() >= 3 {
+            let a = parts.get(3).copied().unwrap_or(1.0);
+            let a = if a <= 1.0 { a } else { a / 255.0 };
+            return Some(Color32::from_rgba_unmultiplied(parts[0] as u8, parts[1] as u8, parts[2] as u8, (a * 255.0) as u8));
+        }
+        return None;
+    }
+    Some(match s.as_str() {
+        "black" => Color32::BLACK,
+        "white" => Color32::WHITE,
+        "red" => hex(0xff0000),
+        "green" => hex(0x008000),
+        "blue" => hex(0x0000ff),
+        "yellow" => hex(0xffff00),
+        "orange" => hex(0xffa500),
+        "purple" => hex(0x800080),
+        "gray" | "grey" => hex(0x808080),
+        "transparent" => Color32::TRANSPARENT,
+        _ => return None,
+    })
+}
+
+pub fn css_hex(c: Color32) -> String {
+    format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b())
+}
+
+/* ---------- Schriften ---------- */
+
+pub const BOLD: &str = "bold";
+pub const SEMIBOLD: &str = "semibold";
+pub const ITALIC: &str = "italic";
+pub const BOLD_ITALIC: &str = "bolditalic";
+
+pub fn family(bold: bool, italic: bool) -> FontFamily {
+    match (bold, italic) {
+        (false, false) => FontFamily::Proportional,
+        (true, false) => FontFamily::Name(BOLD.into()),
+        (false, true) => FontFamily::Name(ITALIC.into()),
+        (true, true) => FontFamily::Name(BOLD_ITALIC.into()),
+    }
+}
+
+pub fn body(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Proportional)
+}
+pub fn bold(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(BOLD.into()))
+}
+pub fn semibold(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(SEMIBOLD.into()))
+}
+
+/// Systemschriften als Rückfall für Zeichen, die Inter nicht hat (Symbole, CJK, Emoji).
+fn system_fallbacks() -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+    #[cfg(target_os = "windows")]
+    {
+        for f in ["seguisym.ttf", "segoeui.ttf", "msyh.ttc", "seguiemj.ttf"] {
+            if let Ok(b) = std::fs::read(format!("C:\\Windows\\Fonts\\{f}")) {
+                out.push(b);
+            }
+        }
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        for pattern in ["DejaVu Sans", "Noto Sans Symbols2", "Noto Sans CJK SC"] {
+            if let Ok(o) = std::process::Command::new("fc-match").arg("-f").arg("%{file}").arg(pattern).output() {
+                let path = String::from_utf8_lossy(&o.stdout).to_string();
+                let lower = path.to_lowercase();
+                let wanted = pattern.split(' ').next().unwrap_or("").to_lowercase();
+                if lower.contains(&wanted) && (lower.ends_with(".ttf") || lower.ends_with(".otf") || lower.ends_with(".ttc")) {
+                    if let Ok(b) = std::fs::read(&path) {
+                        out.push(b);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+pub fn install_fonts(ctx: &egui::Context) {
+    let mut fonts = FontDefinitions::empty();
+    let add = |fonts: &mut FontDefinitions, name: &str, bytes: &'static [u8]| {
+        fonts.font_data.insert(name.into(), Arc::new(FontData::from_static(bytes)));
+    };
+    add(&mut fonts, "inter", include_bytes!("../../assets/fonts/Inter-Regular.ttf"));
+    add(&mut fonts, "inter-bold", include_bytes!("../../assets/fonts/Inter-Bold.ttf"));
+    add(&mut fonts, "inter-semibold", include_bytes!("../../assets/fonts/Inter-SemiBold.ttf"));
+    add(&mut fonts, "inter-italic", include_bytes!("../../assets/fonts/Inter-Italic.ttf"));
+    add(&mut fonts, "inter-bolditalic", include_bytes!("../../assets/fonts/Inter-BoldItalic.ttf"));
+    let mut fallback = Vec::new();
+    for (i, b) in system_fallbacks().into_iter().enumerate() {
+        let name = format!("sys{i}");
+        fonts.font_data.insert(name.clone(), Arc::new(FontData::from_owned(b)));
+        fallback.push(name);
+    }
+    let chain = |first: &str| {
+        let mut v = vec![first.to_string()];
+        v.extend(fallback.iter().cloned());
+        v
+    };
+    fonts.families.insert(FontFamily::Proportional, chain("inter"));
+    fonts.families.insert(FontFamily::Monospace, chain("inter"));
+    fonts.families.insert(FontFamily::Name(BOLD.into()), chain("inter-bold"));
+    fonts.families.insert(FontFamily::Name(SEMIBOLD.into()), chain("inter-semibold"));
+    fonts.families.insert(FontFamily::Name(ITALIC.into()), chain("inter-italic"));
+    fonts.families.insert(FontFamily::Name(BOLD_ITALIC.into()), chain("inter-bolditalic"));
+    ctx.set_fonts(fonts);
+}
+
+pub fn apply_style(ctx: &egui::Context, p: &Palette) {
+    let mut v = if p.dark_mode() { egui::Visuals::dark() } else { egui::Visuals::light() };
+    v.panel_fill = p.bg;
+    v.window_fill = p.paper;
+    v.extreme_bg_color = p.paper;
+    v.faint_bg_color = p.surface;
+    v.override_text_color = Some(p.text);
+    v.hyperlink_color = p.accent700;
+    v.selection.bg_fill = mix_t(p.accent, 0.25);
+    v.selection.stroke = egui::Stroke::new(1.0, p.accent);
+    v.window_corner_radius = egui::CornerRadius::ZERO;
+    v.menu_corner_radius = egui::CornerRadius::ZERO;
+    v.window_stroke = egui::Stroke::new(1.0, p.divider);
+    v.window_shadow = egui::Shadow { offset: [0, 3], blur: 10, spread: 0, color: Color32::from_black_alpha(40) };
+    v.popup_shadow = v.window_shadow;
+    v.text_cursor.stroke = egui::Stroke::new(1.5, p.text);
+    for w in [&mut v.widgets.noninteractive, &mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
+        w.corner_radius = egui::CornerRadius::ZERO;
+        w.fg_stroke.color = p.text;
+    }
+    v.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, p.divider_soft);
+    v.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+    v.widgets.inactive.bg_fill = p.surface;
+    v.widgets.inactive.bg_stroke = egui::Stroke::NONE;
+    v.widgets.hovered.weak_bg_fill = p.hover;
+    v.widgets.hovered.bg_fill = p.hover_strong;
+    v.widgets.hovered.bg_stroke = egui::Stroke::NONE;
+    v.widgets.active.weak_bg_fill = p.hover_strong;
+    v.widgets.active.bg_fill = p.hover_strong;
+    v.widgets.active.bg_stroke = egui::Stroke::NONE;
+    ctx.set_visuals(v);
+    ctx.global_style_mut(|s| {
+        s.spacing.item_spacing = egui::vec2(6.0, 4.0);
+        s.spacing.button_padding = egui::vec2(8.0, 4.0);
+        s.spacing.interact_size.y = 22.0;
+        s.text_styles.insert(egui::TextStyle::Body, body(14.0));
+        s.text_styles.insert(egui::TextStyle::Button, body(13.0));
+        s.text_styles.insert(egui::TextStyle::Small, body(11.5));
+        s.text_styles.insert(egui::TextStyle::Heading, bold(20.0));
+        s.text_styles.insert(egui::TextStyle::Monospace, body(13.0));
+        s.interaction.selectable_labels = false;
+    });
+}

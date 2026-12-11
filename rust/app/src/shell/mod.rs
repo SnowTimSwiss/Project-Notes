@@ -1,0 +1,768 @@
+//! Fenster, OpenGL und Eingabe — eine schlanke egui-Anbindung direkt auf winit 0.31.
+//!
+//! Warum nicht eframe: eframe hängt (Stand egui 0.38) an winit 0.30, und das liefert unter Linux
+//! keinen Stiftdruck. winit 0.31 meldet Stifte unter Wayland und Windows als `TabletTool` mit
+//! Druck, Neigung und Radierer-Ende. Unter X11 ergänzt `pen_x11` die Stiftdaten über XInput2.
+//!
+//! Die Stift-/Touch-/Maus-Ereignisse gehen zweimal raus: an egui (damit Knöpfe usw. funktionieren)
+//! und unverfälscht als [`PenEvent`] an die App, die damit zeichnet.
+
+mod keys;
+#[cfg(all(unix, not(target_os = "macos")))]
+mod pen_x11;
+
+use egui::{pos2, vec2, Pos2};
+use glutin::config::{ConfigTemplateBuilder, GlConfig};
+use glutin::context::{ContextApi, ContextAttributesBuilder, NotCurrentGlContext, PossiblyCurrentContext, Version};
+use glutin::display::{Display, DisplayApiPreference, GetGlDisplay, GlDisplay};
+use glutin::surface::{GlSurface, Surface, SurfaceAttributesBuilder, SwapInterval, WindowSurface};
+use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
+use std::num::NonZeroU32;
+use std::sync::Arc;
+use std::time::Instant;
+use winit::application::ApplicationHandler;
+use winit::event::{ButtonSource, ElementState, MouseButton, MouseScrollDelta, PointerKind, PointerSource, TabletToolKind, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, EventLoop};
+use winit::window::{Window, WindowAttributes, WindowId};
+
+/// Welches Gerät ein Zeigerereignis ausgelöst hat.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PenKind {
+    Mouse,
+    Pen,
+    /// Radierer-Ende des Stifts (oder Stift mit gedrückter Radiertaste).
+    Eraser,
+    Touch(u64),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PenPhase {
+    Down,
+    Move,
+    Up,
+    /// Stift schwebt / Maus bewegt sich ohne Taste.
+    Hover,
+    Cancel,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PenButton {
+    Primary,
+    Secondary,
+    Middle,
+}
+
+/// Ein Zeigerereignis in logischen Punkten, mit Druck (0..1; 0.5 wenn das Gerät keinen liefert).
+#[derive(Clone, Copy, Debug)]
+pub struct PenEvent {
+    pub pos: Pos2,
+    pub pressure: f32,
+    /// true, wenn der Druck vom Gerät stammt (nicht der 0.5-Ersatzwert).
+    pub real_pressure: bool,
+    pub kind: PenKind,
+    pub phase: PenPhase,
+    pub button: PenButton,
+    pub time: f64,
+}
+
+/// Was die App dem Fenster pro Bild mitteilt.
+#[derive(Default)]
+pub struct FrameOutput {
+    pub title: Option<String>,
+    pub close: bool,
+}
+
+pub trait ShellApp {
+    fn update(&mut self, ui: &mut egui::Ui, pen: &[PenEvent], out: &mut FrameOutput);
+    /// Fenster soll schliessen; false = abbrechen (z. B. laufende Aufnahme).
+    fn on_close_requested(&mut self) -> bool {
+        true
+    }
+    fn on_exit(&mut self) {}
+    /// Dateien, die auf das Fenster gezogen wurden (Position in Punkten).
+    fn on_files_dropped(&mut self, _files: Vec<std::path::PathBuf>, _pos: Option<Pos2>) {}
+}
+
+struct Gl {
+    context: PossiblyCurrentContext,
+    surface: Surface<WindowSurface>,
+    painter: egui_glow::Painter,
+}
+
+struct Shell<A: ShellApp> {
+    app: A,
+    title: String,
+    window: Option<Box<dyn Window>>,
+    gl: Option<Gl>,
+    ctx: egui::Context,
+    events: Vec<egui::Event>,
+    pen: Vec<PenEvent>,
+    modifiers: egui::Modifiers,
+    pointer: Option<Pos2>,
+    /// Finger, der den egui-Zeiger nachahmt (wie egui-winit es tut).
+    primary_touch: Option<u64>,
+    start: Instant,
+    clipboard: Option<arboard::Clipboard>,
+    next_repaint: Option<Instant>,
+    focused: bool,
+    ime_enabled: bool,
+    pen_down: bool,
+    #[cfg(all(unix, not(target_os = "macos")))]
+    x11_pen: Option<pen_x11::X11Pen>,
+}
+
+pub fn run<A: ShellApp + 'static>(title: &str, app: A, ctx: egui::Context) -> anyhow::Result<()> {
+    let event_loop = EventLoop::new()?;
+    let shell = Shell {
+        app,
+        title: title.to_string(),
+        window: None,
+        gl: None,
+        ctx,
+        events: Vec::new(),
+        pen: Vec::new(),
+        modifiers: egui::Modifiers::default(),
+        pointer: None,
+        primary_touch: None,
+        start: Instant::now(),
+        clipboard: arboard::Clipboard::new().ok(),
+        next_repaint: None,
+        focused: true,
+        ime_enabled: false,
+        pen_down: false,
+        #[cfg(all(unix, not(target_os = "macos")))]
+        x11_pen: None,
+    };
+    event_loop.run_app(Box::new(shell))?;
+    Ok(())
+}
+
+fn create_gl(window: &dyn Window) -> anyhow::Result<Gl> {
+    let raw_display = window.display_handle()?.as_raw();
+    let raw_window = window.window_handle()?.as_raw();
+    #[cfg(target_os = "windows")]
+    let pref = DisplayApiPreference::WglThenEgl(Some(raw_window));
+    #[cfg(target_os = "macos")]
+    let pref = DisplayApiPreference::Cgl;
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let pref = DisplayApiPreference::Egl;
+    let display = unsafe { Display::new(raw_display, pref)? };
+
+    // Mit Multisampling, damit Tinte und Formen glatte Kanten haben; ohne, wenn es das nicht gibt.
+    let pick = |samples: u8| -> Option<glutin::config::Config> {
+        let template = ConfigTemplateBuilder::new()
+            .compatible_with_native_window(raw_window)
+            .with_alpha_size(8)
+            .with_multisampling(samples)
+            .build();
+        let configs = unsafe { display.find_configs(template).ok()? };
+        configs.max_by_key(|c| (c.num_samples() <= samples, c.num_samples()))
+    };
+    let config = pick(4).or_else(|| pick(0)).ok_or_else(|| anyhow::anyhow!("Keine passende OpenGL-Konfiguration gefunden"))?;
+
+    let attempts = [
+        ContextAttributesBuilder::new().build(Some(raw_window)),
+        ContextAttributesBuilder::new()
+            .with_context_api(ContextApi::Gles(Some(Version::new(3, 0))))
+            .build(Some(raw_window)),
+        ContextAttributesBuilder::new()
+            .with_context_api(ContextApi::Gles(Some(Version::new(2, 0))))
+            .build(Some(raw_window)),
+    ];
+    let mut not_current = None;
+    for a in &attempts {
+        if let Ok(c) = unsafe { display.create_context(&config, a) } {
+            not_current = Some(c);
+            break;
+        }
+    }
+    let not_current = not_current.ok_or_else(|| anyhow::anyhow!("OpenGL-Kontext konnte nicht angelegt werden"))?;
+
+    let size = window.surface_size();
+    let attrs = SurfaceAttributesBuilder::<WindowSurface>::new().build(
+        raw_window,
+        NonZeroU32::new(size.width.max(1)).unwrap(),
+        NonZeroU32::new(size.height.max(1)).unwrap(),
+    );
+    let surface = unsafe { config.display().create_window_surface(&config, &attrs)? };
+    let context = not_current.make_current(&surface)?;
+    let _ = surface.set_swap_interval(&context, SwapInterval::Wait(NonZeroU32::new(1).unwrap()));
+
+    let gl = unsafe {
+        egui_glow::glow::Context::from_loader_function_cstr(|s| config.display().get_proc_address(s) as *const _)
+    };
+    let painter = egui_glow::Painter::new(Arc::new(gl), "", None, false)
+        .map_err(|e| anyhow::anyhow!("egui-Renderer: {e}"))?;
+    Ok(Gl { context, surface, painter })
+}
+
+impl<A: ShellApp> Shell<A> {
+    fn ppp(&self) -> f32 {
+        let native = self.window.as_ref().map(|w| w.scale_factor() as f32).unwrap_or(1.0);
+        native * self.ctx.zoom_factor()
+    }
+
+    fn to_points(&self, x: f64, y: f64) -> Pos2 {
+        let ppp = self.ppp();
+        pos2(x as f32 / ppp, y as f32 / ppp)
+    }
+
+    fn now(&self) -> f64 {
+        self.start.elapsed().as_secs_f64()
+    }
+
+    fn push_pen(&mut self, pos: Pos2, kind: PenKind, phase: PenPhase, button: PenButton, force: Option<f64>) {
+        let (pressure, real) = match force {
+            Some(f) if f > 0.0 => (f.clamp(0.0, 1.0) as f32, true),
+            _ => (0.5, false),
+        };
+        let time = self.now();
+        self.pen.push(PenEvent { pos, pressure, real_pressure: real, kind, phase, button, time });
+    }
+
+    fn request_redraw(&self) {
+        if let Some(w) = &self.window {
+            w.request_redraw();
+        }
+    }
+
+    fn redraw(&mut self) {
+        let Some(window) = self.window.as_ref() else { return };
+        let size = window.surface_size();
+        if size.width == 0 || size.height == 0 {
+            return;
+        }
+        let native_ppp = window.scale_factor() as f32;
+
+        #[cfg(all(unix, not(target_os = "macos")))]
+        if let Some(x) = &mut self.x11_pen {
+            let ppp = native_ppp * self.ctx.zoom_factor();
+            let t = self.start.elapsed().as_secs_f64();
+            for e in x.poll(ppp, t) {
+                self.pen.push(e);
+            }
+        }
+
+        let ppp = native_ppp * self.ctx.zoom_factor();
+        let mut viewport = egui::ViewportInfo::default();
+        viewport.native_pixels_per_point = Some(native_ppp);
+        viewport.focused = Some(self.focused);
+        viewport.inner_rect = Some(egui::Rect::from_min_size(
+            Pos2::ZERO,
+            vec2(size.width as f32, size.height as f32) / native_ppp,
+        ));
+        let mut raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                Pos2::ZERO,
+                vec2(size.width as f32, size.height as f32) / ppp,
+            )),
+            time: Some(self.now()),
+            events: std::mem::take(&mut self.events),
+            focused: self.focused,
+            max_texture_side: Some(self.gl.as_ref().map(|g| g.painter.max_texture_side()).unwrap_or(2048)),
+            ..Default::default()
+        };
+        raw.viewports.insert(egui::ViewportId::ROOT, viewport);
+
+        let pen = std::mem::take(&mut self.pen);
+        let mut out = FrameOutput::default();
+        let app = &mut self.app;
+        let full = self.ctx.run_ui(raw, |ui| app.update(ui, &pen, &mut out));
+        if let Some(t) = out.title {
+            if t != self.title {
+                if let Some(w) = &self.window {
+                    w.set_title(&t);
+                }
+                self.title = t;
+            }
+        }
+
+        self.handle_platform_output(full.platform_output);
+
+        let ppp = full.pixels_per_point;
+        let prims = self.ctx.tessellate(full.shapes, ppp);
+        if let Some(gl) = &mut self.gl {
+            let dims = [size.width, size.height];
+            gl.painter.clear(dims, [0.0, 0.0, 0.0, 1.0]);
+            let mut deltas = full.textures_delta;
+            gl.painter.paint_and_update_textures(dims, ppp, &prims, &mut deltas);
+            if let Some(w) = &self.window {
+                w.pre_present_notify();
+            }
+            let _ = gl.surface.swap_buffers(&gl.context);
+        }
+
+        let delay = full
+            .viewport_output
+            .get(&egui::ViewportId::ROOT)
+            .map(|v| v.repaint_delay)
+            .unwrap_or(std::time::Duration::MAX);
+        if delay.is_zero() {
+            self.request_redraw();
+            self.next_repaint = None;
+        } else if delay < std::time::Duration::from_secs(3600) {
+            self.next_repaint = Some(Instant::now() + delay);
+        } else {
+            self.next_repaint = None;
+        }
+        if out.close {
+            self.close_now();
+        }
+    }
+
+    fn handle_platform_output(&mut self, out: egui::PlatformOutput) {
+        for cmd in out.commands {
+            match cmd {
+                egui::OutputCommand::CopyText(t) => {
+                    if let Some(c) = &mut self.clipboard {
+                        let _ = c.set_text(t);
+                    }
+                }
+                egui::OutputCommand::CopyImage(img) => {
+                    if let Some(c) = &mut self.clipboard {
+                        let _ = c.set_image(arboard::ImageData {
+                            width: img.size()[0],
+                            height: img.size()[1],
+                            bytes: std::borrow::Cow::Owned(img.as_raw().to_vec()),
+                        });
+                    }
+                }
+                egui::OutputCommand::OpenUrl(u) => {
+                    let _ = pn_core::platform::open_url(&u.url);
+                }
+                _ => {}
+            }
+        }
+        if let Some(w) = &self.window {
+            w.set_cursor(keys::cursor(out.cursor_icon).into());
+            match out.ime {
+                Some(ime) => {
+                    let ppp = self.ppp() as f64;
+                    let r = ime.cursor_rect;
+                    if !self.ime_enabled {
+                        w.set_ime_allowed(true);
+                        self.ime_enabled = true;
+                    }
+                    w.set_ime_cursor_area(
+                        winit::dpi::PhysicalPosition::new(r.min.x as f64 * ppp, r.min.y as f64 * ppp).into(),
+                        winit::dpi::PhysicalSize::new(r.width().max(1.0) as f64 * ppp, r.height().max(1.0) as f64 * ppp).into(),
+                    );
+                }
+                None => {
+                    if self.ime_enabled {
+                        w.set_ime_allowed(false);
+                        self.ime_enabled = false;
+                    }
+                }
+            }
+        }
+    }
+
+    fn close_now(&mut self) {
+        self.app.on_exit();
+        if let Some(gl) = &mut self.gl {
+            gl.painter.destroy();
+        }
+        self.gl = None;
+        self.window = None;
+        std::process::exit(0);
+    }
+
+    fn paste(&mut self) {
+        if let Some(c) = &mut self.clipboard {
+            if let Ok(t) = c.get_text() {
+                if !t.is_empty() {
+                    self.events.push(egui::Event::Paste(t.replace("\r\n", "\n")));
+                    return;
+                }
+            }
+            if let Ok(img) = c.get_image() {
+                let ci = egui::ColorImage::from_rgba_unmultiplied([img.width, img.height], &img.bytes);
+                self.events.push(egui::Event::PasteImage(Arc::new(ci)));
+            }
+        }
+    }
+}
+
+fn pen_kind(k: TabletToolKind) -> PenKind {
+    match k {
+        TabletToolKind::Eraser => PenKind::Eraser,
+        _ => PenKind::Pen,
+    }
+}
+
+impl<A: ShellApp> ApplicationHandler for Shell<A> {
+    fn can_create_surfaces(&mut self, event_loop: &dyn ActiveEventLoop) {
+        if self.window.is_some() {
+            return;
+        }
+        let icon = crate::assets::window_icon();
+        let attrs = WindowAttributes::default()
+            .with_title(self.title.clone())
+            .with_surface_size(winit::dpi::LogicalSize::new(1440.0, 920.0))
+            .with_min_surface_size(winit::dpi::LogicalSize::new(900.0, 600.0))
+            .with_window_icon(icon);
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let attrs = {
+            use winit::platform::wayland::WindowAttributesWayland;
+            use winit::platform::x11::WindowAttributesX11;
+            if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+                attrs.with_platform_attributes(Box::new(WindowAttributesWayland::default().with_name("ch.tim.projectnotes", "")))
+            } else {
+                attrs.with_platform_attributes(Box::new(WindowAttributesX11::default().with_name("ch.tim.projectnotes", "project-notes")))
+            }
+        };
+        let window = match event_loop.create_window(attrs) {
+            Ok(w) => w,
+            Err(e) => {
+                eprintln!("Fenster konnte nicht angelegt werden: {e}");
+                event_loop.exit();
+                return;
+            }
+        };
+        match create_gl(window.as_ref()) {
+            Ok(gl) => self.gl = Some(gl),
+            Err(e) => {
+                eprintln!("OpenGL: {e}");
+                event_loop.exit();
+                return;
+            }
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            self.x11_pen = pen_x11::X11Pen::attach(window.as_ref());
+        }
+        window.request_redraw();
+        self.window = Some(window);
+    }
+
+    fn window_event(&mut self, event_loop: &dyn ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        match event {
+            WindowEvent::CloseRequested => {
+                if self.app.on_close_requested() {
+                    self.close_now();
+                    event_loop.exit();
+                }
+                self.request_redraw();
+            }
+            WindowEvent::RedrawRequested => self.redraw(),
+            WindowEvent::SurfaceResized(size) => {
+                if let Some(gl) = &self.gl {
+                    gl.surface.resize(
+                        &gl.context,
+                        NonZeroU32::new(size.width.max(1)).unwrap(),
+                        NonZeroU32::new(size.height.max(1)).unwrap(),
+                    );
+                }
+                self.request_redraw();
+            }
+            WindowEvent::ScaleFactorChanged { .. } => self.request_redraw(),
+            WindowEvent::Focused(f) => {
+                self.focused = f;
+                self.events.push(egui::Event::WindowFocused(f));
+                self.request_redraw();
+            }
+            WindowEvent::ModifiersChanged(m) => {
+                let s = m.state();
+                self.modifiers = egui::Modifiers {
+                    alt: s.alt_key(),
+                    ctrl: s.control_key(),
+                    shift: s.shift_key(),
+                    mac_cmd: cfg!(target_os = "macos") && s.meta_key(),
+                    command: if cfg!(target_os = "macos") { s.meta_key() } else { s.control_key() },
+                };
+                self.events.push(egui::Event::ModifiersChanged(self.modifiers));
+                self.request_redraw();
+            }
+            WindowEvent::KeyboardInput { event, is_synthetic, .. } => {
+                if is_synthetic && event.state == ElementState::Pressed {
+                    return;
+                }
+                let pressed = event.state == ElementState::Pressed;
+                let key = keys::translate(&event.logical_key);
+                let physical = keys::translate_physical(event.physical_key);
+                if pressed {
+                    if let Some(k) = key.or(physical) {
+                        let m = self.modifiers;
+                        if m.command && k == egui::Key::V && !m.shift {
+                            self.paste();
+                        } else if m.command && k == egui::Key::C && !m.alt {
+                            self.events.push(egui::Event::Copy);
+                        } else if m.command && k == egui::Key::X && !m.alt {
+                            self.events.push(egui::Event::Cut);
+                        }
+                    }
+                }
+                if let Some(k) = key.or(physical) {
+                    self.events.push(egui::Event::Key {
+                        key: k,
+                        physical_key: physical,
+                        pressed,
+                        repeat: event.repeat,
+                        modifiers: self.modifiers,
+                    });
+                }
+                if pressed {
+                    if let Some(text) = &event.text {
+                        let t: String = text.chars().filter(|c| !c.is_control()).collect();
+                        let ctrl_only = self.modifiers.ctrl && !self.modifiers.alt;
+                        if !t.is_empty() && !ctrl_only && !(self.modifiers.mac_cmd) {
+                            self.events.push(egui::Event::Text(t));
+                        }
+                    }
+                }
+                self.request_redraw();
+            }
+            WindowEvent::Ime(ime) => {
+                use winit::event::Ime;
+                match ime {
+                    Ime::Preedit(text, _) => self.events.push(egui::Event::Ime(egui::ImeEvent::Preedit {
+                        text,
+                        active_range_chars: None,
+                    })),
+                    Ime::Commit(text) => self.events.push(egui::Event::Ime(egui::ImeEvent::Commit(text))),
+                    
+                    _ => {}
+                }
+                self.request_redraw();
+            }
+            WindowEvent::PointerMoved { position, source, primary, .. } => {
+                let pos = self.to_points(position.x, position.y);
+                match source {
+                    PointerSource::Mouse => {
+                        self.pointer = Some(pos);
+                        self.events.push(egui::Event::PointerMoved(pos));
+                        let phase = if self.ctx.input(|i| i.pointer.any_down()) { PenPhase::Move } else { PenPhase::Hover };
+                        self.push_pen(pos, PenKind::Mouse, phase, PenButton::Primary, None);
+                    }
+                    PointerSource::TabletTool { kind, data } => {
+                        self.pointer = Some(pos);
+                        self.events.push(egui::Event::PointerMoved(pos));
+                        let force = data.force.map(|f| f.normalized(None));
+                        let phase = if self.pen_down { PenPhase::Move } else { PenPhase::Hover };
+                        self.push_pen(pos, pen_kind(kind), phase, PenButton::Primary, force);
+                    }
+                    PointerSource::Touch { finger_id, force } => {
+                        let id = finger_hash(&finger_id);
+                        self.events.push(egui::Event::Touch {
+                            device_id: egui::TouchDeviceId(0),
+                            id: egui::TouchId(id),
+                            phase: egui::TouchPhase::Move,
+                            pos,
+                            force: force.map(|f| f.normalized(None) as f32),
+                        });
+                        if self.primary_touch == Some(id) || (primary && self.primary_touch.is_none()) {
+                            self.events.push(egui::Event::PointerMoved(pos));
+                        }
+                        self.push_pen(pos, PenKind::Touch(id), PenPhase::Move, PenButton::Primary, None);
+                    }
+                    _ => {}
+                }
+                self.request_redraw();
+            }
+            WindowEvent::PointerButton { state, position, button, primary, .. } => {
+                let pos = self.to_points(position.x, position.y);
+                let pressed = state == ElementState::Pressed;
+                let phase = if pressed { PenPhase::Down } else { PenPhase::Up };
+                match button {
+                    ButtonSource::Mouse(b) => {
+                        let (eb, pb) = match b {
+                            MouseButton::Left => (Some(egui::PointerButton::Primary), PenButton::Primary),
+                            MouseButton::Right => (Some(egui::PointerButton::Secondary), PenButton::Secondary),
+                            MouseButton::Middle => (Some(egui::PointerButton::Middle), PenButton::Middle),
+                            MouseButton::Back => (Some(egui::PointerButton::Extra1), PenButton::Secondary),
+                            MouseButton::Forward => (Some(egui::PointerButton::Extra2), PenButton::Secondary),
+                            _ => (None, PenButton::Secondary),
+                        };
+                        if let Some(eb) = eb {
+                            self.events.push(egui::Event::PointerButton { pos, button: eb, pressed, modifiers: self.modifiers });
+                        }
+                        self.push_pen(pos, PenKind::Mouse, phase, pb, None);
+                    }
+                    ButtonSource::TabletTool { kind, button, data } => {
+                        use winit::event::TabletToolButton;
+                        let force = data.force.map(|f| f.normalized(None));
+                        let (eb, pb, kind) = match button {
+                            TabletToolButton::Contact => (egui::PointerButton::Primary, PenButton::Primary, pen_kind(kind)),
+                            // Seitentaste: wie ein Rechtsklick (Kontextmenü). Die zweite Taste
+                            // vieler Stifte ist als Radierer belegt.
+                            TabletToolButton::Barrel => (egui::PointerButton::Secondary, PenButton::Secondary, pen_kind(kind)),
+                            TabletToolButton::Other(_) => (egui::PointerButton::Secondary, PenButton::Secondary, PenKind::Eraser),
+                        };
+                        if pb == PenButton::Primary {
+                            self.pen_down = pressed;
+                        }
+                        self.events.push(egui::Event::PointerButton { pos, button: eb, pressed, modifiers: self.modifiers });
+                        self.push_pen(pos, kind, phase, pb, force);
+                    }
+                    ButtonSource::Touch { finger_id, force } => {
+                        let id = finger_hash(&finger_id);
+                        self.events.push(egui::Event::Touch {
+                            device_id: egui::TouchDeviceId(0),
+                            id: egui::TouchId(id),
+                            phase: if pressed { egui::TouchPhase::Start } else { egui::TouchPhase::End },
+                            pos,
+                            force: force.map(|f| f.normalized(None) as f32),
+                        });
+                        if pressed && (primary || self.primary_touch.is_none()) && self.primary_touch.is_none() {
+                            self.primary_touch = Some(id);
+                            self.events.push(egui::Event::PointerMoved(pos));
+                            self.events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, modifiers: self.modifiers });
+                        } else if !pressed && self.primary_touch == Some(id) {
+                            self.primary_touch = None;
+                            self.events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, modifiers: self.modifiers });
+                            self.events.push(egui::Event::PointerGone);
+                        }
+                        self.push_pen(pos, PenKind::Touch(id), phase, PenButton::Primary, None);
+                    }
+                    _ => {}
+                }
+                self.request_redraw();
+            }
+            WindowEvent::PointerLeft { kind, .. } => {
+                match kind {
+                    PointerKind::Touch(f) => {
+                        let id = finger_hash(&f);
+                        if self.primary_touch == Some(id) {
+                            self.primary_touch = None;
+                        }
+                    }
+                    _ => {
+                        self.pointer = None;
+                        self.events.push(egui::Event::PointerGone);
+                    }
+                }
+                self.request_redraw();
+            }
+            WindowEvent::MouseWheel { delta, phase, .. } => {
+                let (unit, d) = match delta {
+                    MouseScrollDelta::LineDelta(x, y) => (egui::MouseWheelUnit::Line, vec2(x, y)),
+                    MouseScrollDelta::PixelDelta(p) => {
+                        let ppp = self.ppp();
+                        (egui::MouseWheelUnit::Point, vec2(p.x as f32, p.y as f32) / ppp)
+                    }
+                    _ => return,
+                };
+                let phase = match phase {
+                    winit::event::TouchPhase::Started => egui::TouchPhase::Start,
+                    winit::event::TouchPhase::Moved => egui::TouchPhase::Move,
+                    winit::event::TouchPhase::Ended => egui::TouchPhase::End,
+                    winit::event::TouchPhase::Cancelled => egui::TouchPhase::Cancel,
+                };
+                self.events.push(egui::Event::MouseWheel {
+                    unit,
+                    delta: d,
+                    phase,
+                    source: egui::MouseWheelSource::Unknown,
+                    modifiers: self.modifiers,
+                });
+                self.request_redraw();
+            }
+            WindowEvent::PinchGesture { delta, .. } => {
+                self.events.push(egui::Event::Zoom((delta as f32).exp()));
+                self.request_redraw();
+            }
+            WindowEvent::DragEntered { .. } | WindowEvent::DragPosition { .. } | WindowEvent::DragDropped { .. } => {
+                self.handle_drag(event_loop, event);
+            }
+            WindowEvent::DataTransferReceived { value, .. } => {
+                if let Ok(uris) = value.try_as_uris() {
+                    let files: Vec<std::path::PathBuf> = uris
+                        .iter()
+                        .filter_map(|u| uri_to_path(u))
+                        .collect();
+                    if !files.is_empty() {
+                        let pos = self.pointer;
+                        self.app.on_files_dropped(files, pos);
+                    }
+                }
+                self.request_redraw();
+            }
+            _ => {}
+        }
+    }
+
+    fn about_to_wait(&mut self, event_loop: &dyn ActiveEventLoop) {
+        use winit::event_loop::ControlFlow;
+        // Stift unter X11: Ereignisse kommen über eine eigene Verbindung, also regelmässig nachsehen,
+        // solange der Stift in der Nähe ist.
+        #[cfg(all(unix, not(target_os = "macos")))]
+        if let Some(x) = &mut self.x11_pen {
+            let (pending, active) = (x.has_pending(), x.active());
+            if pending {
+                if let Some(w) = &self.window {
+                    w.request_redraw();
+                }
+            }
+            if active {
+                event_loop.set_control_flow(ControlFlow::wait_duration(std::time::Duration::from_millis(4)));
+                return;
+            }
+        }
+        match self.next_repaint {
+            Some(t) if t <= Instant::now() => {
+                self.next_repaint = None;
+                self.request_redraw();
+                event_loop.set_control_flow(ControlFlow::Wait);
+            }
+            Some(t) => event_loop.set_control_flow(ControlFlow::WaitUntil(t)),
+            None => {
+                #[cfg(all(unix, not(target_os = "macos")))]
+                if self.x11_pen.is_some() {
+                    // Einmal pro 50 ms prüfen, ob der Stift auftaucht — kostet praktisch nichts.
+                    event_loop.set_control_flow(ControlFlow::wait_duration(std::time::Duration::from_millis(50)));
+                    return;
+                }
+                event_loop.set_control_flow(ControlFlow::Wait)
+            }
+        }
+    }
+}
+
+impl<A: ShellApp> Shell<A> {
+    fn handle_drag(&mut self, event_loop: &dyn ActiveEventLoop, event: WindowEvent) {
+        use winit::data_transfer::TypeHint;
+        use winit::event_loop::DndAction;
+        match event {
+            WindowEvent::DragEntered { id, .. } => {
+                let ok = event_loop.data_transfer(id).map(|dt| dt.has_type(&TypeHint::UriList)).unwrap_or(false);
+                let _ = event_loop.set_valid_dnd_actions(id, if ok { &[DndAction::Copy] } else { &[] });
+            }
+            WindowEvent::DragDropped { id, .. } => {
+                let _ = event_loop.fetch_data_transfer(id, &TypeHint::UriList);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// `file:///home/x/a%20b.pdf` → Pfad.
+fn uri_to_path(u: &str) -> Option<std::path::PathBuf> {
+    let rest = u.trim().strip_prefix("file://")?;
+    let rest = rest.strip_prefix("localhost").unwrap_or(rest);
+    let bytes = rest.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() + 0 && i + 2 <= bytes.len() - 1 {
+            if let Ok(b) = u8::from_str_radix(std::str::from_utf8(&bytes[i + 1..i + 3]).ok()?, 16) {
+                out.push(b);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    let s = String::from_utf8(out).ok()?;
+    #[cfg(windows)]
+    let s = s.trim_start_matches('/').to_string();
+    Some(std::path::PathBuf::from(s))
+}
+
+fn finger_hash(f: &winit::event::FingerId) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    f.hash(&mut h);
+    h.finish()
+}

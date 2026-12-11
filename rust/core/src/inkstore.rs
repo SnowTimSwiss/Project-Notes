@@ -310,7 +310,7 @@ impl InkStore {
                 }
             }
             let strokes = apply_ops(&base, &o);
-            let json = serde_json::to_string(&ChunkFile { v: CHUNK_VERSION, strokes })?;
+            let json = crate::fsutil::to_json(&ChunkFile { v: CHUNK_VERSION, strokes })?;
             write_atomic(&path, &json)?;
             let strokes = serde_json::from_str::<ChunkFile>(&json)?.strokes;
             for s in &strokes {

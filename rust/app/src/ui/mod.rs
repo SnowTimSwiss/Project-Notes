@@ -1,0 +1,577 @@
+//! Die Oberfläche: Menüband, Spalten, Seite und Dialoge (Port von `App.tsx`).
+
+pub mod backstage;
+pub mod canvas;
+pub mod doc;
+pub mod icons;
+mod icons_data;
+pub mod pagelist;
+pub mod rail;
+pub mod ribbon;
+pub mod richtext;
+pub mod shapes;
+pub mod state;
+pub mod theme;
+pub mod widgets;
+
+use crate::shell::{FrameOutput, PenEvent, ShellApp};
+use egui::{pos2, vec2, Align2, Color32, Key, Rect, Ui};
+use state::{State, Tool};
+use std::path::PathBuf;
+use theme::Palette;
+use widgets::*;
+
+/// Befehl an den Texteditor (aus dem Menüband oder per Tastenkürzel).
+#[derive(Clone, Debug, PartialEq)]
+pub enum FormatCmd {
+    Block(&'static str),
+    FontSize(u32),
+    StepSize(i32),
+    Bold,
+    Italic,
+    Underline,
+    Strike,
+    Color(String),
+    Highlight(String),
+    ClearFormat,
+    BulletList,
+    NumberList,
+    Indent(i32),
+    Align(&'static str),
+    Tag(&'static str),
+}
+
+pub struct Confirm {
+    pub text: String,
+    pub ok: String,
+    pub action: Box<dyn FnOnce(&mut State)>,
+}
+
+/// Was die Teilansichten gemeinsam brauchen.
+pub struct Env {
+    pub pal: Palette,
+    pub icons: icons::Icons,
+    pub confirm: Option<Confirm>,
+    pub drag_page: Option<String>,
+    pub drag_page_release: bool,
+    pub pick_space: bool,
+    pub pick_insert: bool,
+    pub format: Option<FormatCmd>,
+    pub search_rect: Option<Rect>,
+    pub search_active: bool,
+    pub popup_closed_this_frame: bool,
+}
+
+pub struct App {
+    st: State,
+    env: Env,
+    ribbon: ribbon::Ribbon,
+    rail: rail::Rail,
+    pages: pagelist::PageList,
+    canvas: canvas::Canvas,
+    backstage: backstage::BackstageView,
+    styled_dark: Option<bool>,
+    title: String,
+}
+
+impl App {
+    pub fn new(ctx: &egui::Context) -> App {
+        theme::install_fonts(ctx);
+        let st = State::new();
+        let pal = if st.dark { Palette::dark() } else { Palette::light() };
+        App {
+            env: Env {
+                pal,
+                icons: icons::Icons::default(),
+                confirm: None,
+                drag_page: None,
+                drag_page_release: false,
+                pick_space: false,
+                pick_insert: false,
+                format: None,
+                search_rect: None,
+                search_active: false,
+                popup_closed_this_frame: false,
+            },
+            st,
+            ribbon: ribbon::Ribbon::default(),
+            rail: rail::Rail::default(),
+            pages: pagelist::PageList::default(),
+            canvas: canvas::Canvas::default(),
+            backstage: backstage::BackstageView::default(),
+            styled_dark: None,
+            title: String::new(),
+        }
+    }
+
+    fn shortcuts(&mut self, ui: &Ui) {
+        let st = &mut self.st;
+        let typing = ui.ctx().egui_wants_keyboard_input();
+        let events = ui.input(|i| i.events.clone());
+        for ev in events {
+            let egui::Event::Key { key, pressed: true, modifiers, .. } = ev else { continue };
+            let ctrl = modifiers.ctrl || modifiers.command;
+            match key {
+                Key::Z if ctrl && !typing => {
+                    if modifiers.shift {
+                        st.redo()
+                    } else {
+                        st.undo()
+                    }
+                }
+                Key::Y if ctrl && !typing => st.redo(),
+                Key::S if ctrl => st.save(),
+                Key::P if ctrl => {
+                    let inking = matches!(st.tool, Tool::Pen | Tool::Highlighter);
+                    st.set_tool(if inking { Tool::Select } else { Tool::Pen });
+                }
+                Key::Escape => {
+                    if st.backstage.is_some() {
+                        st.backstage = None;
+                    } else if typing || st.editing_id.is_some() {
+                        st.editing_id = None;
+                        ui.ctx().memory_mut(|m| m.stop_text_input());
+                    } else if st.tool != Tool::Select {
+                        st.set_tool(Tool::Select);
+                    } else {
+                        st.selection.clear();
+                        st.selected_strokes.clear();
+                    }
+                }
+                Key::F if ctrl => self.ribbon.search_focus = true,
+                Key::Num1 | Key::Num2 | Key::Num3 | Key::Num4 | Key::Num5 if ctrl && !modifiers.alt && !modifiers.shift => {
+                    let k = match key {
+                        Key::Num1 => "1",
+                        Key::Num2 => "2",
+                        Key::Num3 => "3",
+                        Key::Num4 => "4",
+                        _ => "5",
+                    };
+                    if let Some(t) = ribbon::TAGS.iter().find(|t| t.key == Some(k)) {
+                        self.env.format = Some(FormatCmd::Tag(t.id));
+                    }
+                }
+                Key::K if ctrl => st.link_picker = Some(false),
+                Key::D if ctrl => st.duplicate_selected(),
+                Key::A if ctrl && !typing && st.backstage.is_none() && st.editing_id.is_none() => st.select_all(),
+                Key::F1 if ctrl => {
+                    st.ribbon_collapsed = !st.ribbon_collapsed;
+                    st.save_layout();
+                }
+                Key::Num0 if ctrl => st.set_viewport(state::Viewport { tx: 0.0, ty: 0.0, zoom: 1.0 }),
+                Key::Delete | Key::Backspace if !typing && st.editing_id.is_none() && (!st.selection.is_empty() || !st.selected_strokes.is_empty()) => {
+                    st.remove_selected()
+                }
+                _ if !typing && !ctrl && !modifiers.alt && st.editing_id.is_none() => {
+                    let pick = match key {
+                        Key::V => Some((Tool::Select, None)),
+                        Key::P => Some((Tool::Pen, Some(state::RibbonTab::Draw))),
+                        Key::M => Some((Tool::Highlighter, Some(state::RibbonTab::Draw))),
+                        Key::E => Some((Tool::Eraser, Some(state::RibbonTab::Draw))),
+                        Key::L => Some((Tool::Lasso, Some(state::RibbonTab::Draw))),
+                        Key::F => Some((Tool::Shape, Some(state::RibbonTab::Insert))),
+                        _ => None,
+                    };
+                    if let Some((t, tab)) = pick {
+                        st.set_tool(t);
+                        if let Some(tab) = tab {
+                            st.set_ribbon_tab(tab);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        // Strg+< / Strg+> (Zeichen, nicht Taste — Schweizer Tastatur)
+        let texts: Vec<String> = ui.input(|i| {
+            i.events
+                .iter()
+                .filter_map(|e| match e {
+                    egui::Event::Text(t) if i.modifiers.ctrl => Some(t.clone()),
+                    _ => None,
+                })
+                .collect()
+        });
+        for t in texts {
+            if t == ">" {
+                self.env.format = Some(FormatCmd::StepSize(1));
+            } else if t == "<" {
+                self.env.format = Some(FormatCmd::StepSize(-1));
+            }
+        }
+    }
+
+    fn welcome(&self, ui: &Ui, rect: Rect) {
+        let p = &self.env.pal;
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, 0.0, p.bg);
+        let c = rect.center();
+        let lines = [
+            "Klick irgendwo auf die Seite und fang an zu tippen.",
+            "Mit dem Stift kannst du immer direkt zeichnen, egal welches Werkzeug gerade aktiv ist.",
+            "Mit einem Finger verschiebst du die Seite, mit zwei Fingern zoomst du.",
+        ];
+        let msg = if self.st.spaces.is_empty() {
+            "Wähl zuerst einen Speicherort. Am besten nimmst du einen Ordner in deiner Nextcloud, dann wird alles automatisch synchronisiert."
+        } else {
+            "Leg links ein Notizbuch und einen Abschnitt an und öffne dann eine Seite."
+        };
+        let total = 27.0 + 8.0 + 21.0 + 8.0 + 8.0 + 3.0 * 23.4;
+        let mut y = c.y - total / 2.0;
+        text(ui, &painter, pos2(c.x, y), Align2::CENTER_TOP, "Project Notes", egui::FontId::new(22.0, egui::FontFamily::Name(theme::BOLD.into())), p.text);
+        y += 27.0 + 8.0;
+        let g = ui.fonts_mut(|f| {
+            let mut job = egui::text::LayoutJob::simple(msg.to_string(), theme::body(14.0), p.dim, (rect.width() - 80.0).min(640.0));
+            job.halign = egui::Align::Center;
+            f.layout_job(job)
+        });
+        let h = g.size().y;
+        painter.galley(pos2(c.x, y), g, p.dim);
+        y += h + 16.0;
+        for l in lines {
+            text(ui, &painter, pos2(c.x, y), Align2::CENTER_TOP, l, theme::body(13.0), p.dim);
+            y += 23.4;
+        }
+    }
+
+    /// Hinweiszeile über der Seite (`.notice`). Gibt die belegte Höhe zurück.
+    fn notice(&mut self, ui: &mut Ui, rect: Rect) -> f32 {
+        let Some(n) = &self.st.notice else { return 0.0 };
+        let p = self.env.pal.clone();
+        let text_s = n.text.clone();
+        let key = n.key.clone();
+        let g = galley(ui, &text_s, theme::body(13.0), p.text);
+        let h = g.size().y.max(18.0) + 14.0 + 1.0;
+        let r = Rect::from_min_size(rect.min, vec2(rect.width(), h));
+        let painter = ui.painter();
+        painter.rect_filled(r, 0.0, p.accent_tint);
+        hline(painter, r.left(), r.right(), r.bottom() - 1.0, 1.0, p.accent);
+        put(painter, g, pos2(r.left() + 14.0, r.center().y), Align2::LEFT_CENTER);
+        let mut x = r.right() - 14.0;
+        let mut ghost = |ui: &mut Ui, label: &str, id: &str, x: &mut f32| -> bool {
+            let w = text_width(ui, label, theme::body(12.0)) + 16.0;
+            let br = Rect::from_min_size(pos2(*x - w, r.center().y - 12.0), vec2(w, 24.0));
+            *x -= w + 10.0;
+            let resp = hit(ui, br, id);
+            if resp.hovered() {
+                ui.painter().rect_filled(br, 0.0, p.hover_strong);
+            }
+            text(ui, ui.painter(), br.center(), Align2::CENTER_CENTER, label, theme::body(12.0), p.text);
+            resp.clicked()
+        };
+        if ghost(ui, "ok", "notice-ok", &mut x) {
+            self.st.notice = None;
+        }
+        if let Some(k) = key {
+            if ghost(ui, "nicht mehr anzeigen", "notice-mute", &mut x) {
+                self.st.mute_notice(&k);
+            }
+        }
+        h
+    }
+
+    fn confirm_dialog(&mut self, ui: &mut Ui) {
+        let Some(c) = &self.env.confirm else { return };
+        let p = self.env.pal.clone();
+        let text_s = c.text.clone();
+        let ok = c.ok.clone();
+        let screen = ui.ctx().content_rect();
+        let mut result = None;
+        egui::Area::new(egui::Id::new("confirm-shade")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ui.ctx(), |ui| {
+            let (r, _) = ui.allocate_exact_size(screen.size(), egui::Sense::click());
+            ui.painter().rect_filled(r, 0.0, Color32::from_black_alpha(80));
+        });
+        egui::Window::new("confirm")
+            .title_bar(false)
+            .resizable(false)
+            .collapsible(false)
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
+            .frame(egui::Frame::new().fill(p.paper).stroke(egui::Stroke::new(1.0, p.divider)).inner_margin(20.0))
+            .show(ui.ctx(), |ui| {
+                ui.set_max_width(380.0);
+                ui.label(egui::RichText::new(&text_s).size(14.0).color(p.text));
+                ui.add_space(16.0);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.add(egui::Button::new(egui::RichText::new(&ok).color(Color32::WHITE).strong()).fill(p.accent).min_size(vec2(0.0, 30.0))).clicked() {
+                        result = Some(true);
+                    }
+                    if ui.add(egui::Button::new(egui::RichText::new("Abbrechen")).stroke(egui::Stroke::new(1.0, p.divider)).fill(p.paper).min_size(vec2(0.0, 30.0))).clicked() {
+                        result = Some(false);
+                    }
+                });
+                if ui.input(|i| i.key_pressed(Key::Enter)) {
+                    result = Some(true);
+                }
+                if ui.input(|i| i.key_pressed(Key::Escape)) {
+                    result = Some(false);
+                }
+            });
+        if let Some(yes) = result {
+            let c = self.env.confirm.take().unwrap();
+            if yes {
+                (c.action)(&mut self.st);
+            }
+        }
+    }
+
+    fn pick_folder(&mut self) {
+        if let Some(dir) = pick_directory() {
+            self.st.add_space(dir);
+        }
+    }
+}
+
+/// Ordner wählen über den Dateidialog des Systems (zenity/kdialog unter Linux, PowerShell unter Windows).
+pub fn pick_directory() -> Option<PathBuf> {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        for (cmd, args) in [
+            ("zenity", vec!["--file-selection", "--directory", "--title=Speicherort wählen"]),
+            ("kdialog", vec!["--getexistingdirectory", "."]),
+        ] {
+            if let Ok(o) = std::process::Command::new(cmd).args(&args).output() {
+                if o.status.success() {
+                    let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
+                    if !s.is_empty() {
+                        return Some(PathBuf::from(s));
+                    }
+                }
+                return None;
+            }
+        }
+        None
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let script = "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; if ($d.ShowDialog() -eq 'OK') { $d.SelectedPath }";
+        let o = std::process::Command::new("powershell").args(["-NoProfile", "-Command", script]).output().ok()?;
+        let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
+        if s.is_empty() {
+            None
+        } else {
+            Some(PathBuf::from(s))
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let o = std::process::Command::new("osascript").args(["-e", "POSIX path of (choose folder)"]).output().ok()?;
+        let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
+        if s.is_empty() {
+            None
+        } else {
+            Some(PathBuf::from(s))
+        }
+    }
+}
+
+impl ShellApp for App {
+    fn update(&mut self, ui: &mut Ui, pen: &[PenEvent], out: &mut FrameOutput) {
+        if self.styled_dark != Some(self.st.dark) {
+            self.env.pal = if self.st.dark { Palette::dark() } else { Palette::light() };
+            theme::apply_style(ui.ctx(), &self.env.pal);
+            self.styled_dark = Some(self.st.dark);
+        }
+        self.shortcuts(ui);
+        if ui.input(|i| i.viewport().focused == Some(false)) && self.st.dirty {
+            self.st.save();
+        }
+
+        let full = ui.max_rect();
+        let p = self.env.pal.clone();
+        ui.painter().rect_filled(full, 0.0, p.bg);
+
+        // Menüband
+        let ribbon_h = if self.st.ribbon_collapsed { ribbon::TABS_H + 1.0 } else { ribbon::TABS_H + ribbon::BAR_H + 2.0 };
+        let ribbon_r = Rect::from_min_size(full.min, vec2(full.width(), ribbon_h));
+        let body = Rect::from_min_max(pos2(full.left(), ribbon_r.bottom()), full.max);
+
+        // Spalten
+        let mut x = body.left();
+        let nb_w = if self.st.nb_collapsed { 26.0 } else { self.st.nb_width };
+        let nb_r = Rect::from_min_max(pos2(x, body.top()), pos2(x + nb_w, body.bottom()));
+        x = nb_r.right() + if self.st.nb_collapsed { 0.0 } else { 2.0 };
+        let pg_w = if self.st.pages_collapsed { 26.0 } else { self.st.pages_width };
+        let pg_r = Rect::from_min_max(pos2(x, body.top()), pos2(x + pg_w, body.bottom()));
+        x = pg_r.right() + if self.st.pages_collapsed { 0.0 } else { 2.0 };
+        let ai_w = if self.st.ai_open { self.st.ai_width } else { 26.0 };
+        let ai_r = Rect::from_min_max(pos2(body.right() - ai_w, body.top()), body.max);
+        let main_r = Rect::from_min_max(pos2(x, body.top()), pos2(ai_r.left() - if self.st.ai_open { 2.0 } else { 0.0 }, body.bottom()));
+
+        self.env.popup_closed_this_frame = false;
+
+        // Hauptbereich zuerst (unterste Ebene), damit die Spalten darüber liegen.
+        if self.st.doc.is_some() {
+            let nh = self.notice(ui, main_r);
+            let stage = Rect::from_min_max(pos2(main_r.left(), main_r.top() + nh), main_r.max);
+            self.canvas.show(ui, &mut self.st, &mut self.env, stage, pen);
+        } else {
+            self.welcome(ui, main_r);
+        }
+
+        // Notizbücher
+        if self.st.nb_collapsed {
+            if collapsed_strip(ui, &p, nb_r, "Notizbücher", false, "nb-strip").clicked() {
+                self.st.nb_collapsed = false;
+                self.st.save_layout();
+            }
+        } else {
+            let mut collapse = false;
+            self.rail.show(ui, &mut self.st, &mut self.env, nb_r, &mut collapse);
+            vline(ui.painter(), nb_r.right(), body.top(), body.bottom(), 2.0, p.divider);
+            if let Some(w) = pane_handle(ui, &p, nb_r.right() + 1.0, body.top(), body.bottom(), self.st.nb_width, 170.0, 420.0, false, "nb-handle") {
+                self.st.nb_width = w;
+            }
+            if ui.input(|i| i.pointer.any_released()) {
+                self.st.save_layout();
+            }
+            if collapse {
+                self.st.nb_collapsed = true;
+                self.st.save_layout();
+            }
+        }
+        // Seiten
+        if self.st.pages_collapsed {
+            if collapsed_strip(ui, &p, pg_r, "Seiten", false, "pages-strip").clicked() {
+                self.st.pages_collapsed = false;
+                self.st.save_layout();
+            }
+        } else {
+            let mut collapse = false;
+            self.pages.show(ui, &mut self.st, &mut self.env, pg_r, &mut collapse);
+            vline(ui.painter(), pg_r.right(), body.top(), body.bottom(), 2.0, p.divider);
+            if let Some(w) = pane_handle(ui, &p, pg_r.right() + 1.0, body.top(), body.bottom(), self.st.pages_width, 190.0, 420.0, false, "pg-handle") {
+                self.st.pages_width = w;
+            }
+            if collapse {
+                self.st.pages_collapsed = true;
+                self.st.save_layout();
+            }
+        }
+        if self.env.drag_page_release {
+            self.env.drag_page = None;
+            self.env.drag_page_release = false;
+        }
+        // Assistent
+        if self.st.ai_open {
+            let painter = ui.painter();
+            painter.rect_filled(ai_r, 0.0, p.surface);
+            vline(painter, ai_r.left() - 2.0, body.top(), body.bottom(), 2.0, p.divider);
+            text_spaced(ui, painter, pos2(ai_r.left() + 12.0, ai_r.top() + 22.0), Align2::LEFT_CENTER, "ASSISTENT", theme::bold(10.5), p.dim, 0.1);
+            let cb = Rect::from_center_size(pos2(ai_r.right() - 24.0, ai_r.top() + 22.0), vec2(24.0, 24.0));
+            let r = hit(ui, cb, "ai-collapse");
+            double_chevron(ui.painter(), cb.center(), false, if r.hovered() { p.text } else { p.dim });
+            if r.clicked() {
+                self.st.ai_open = false;
+                self.st.save_layout();
+            }
+            text(ui, ui.painter(), pos2(ai_r.left() + 12.0, ai_r.top() + 60.0), Align2::LEFT_TOP, "Der Assistent folgt in Kürze.", theme::body(13.0), p.dim);
+            if let Some(w) = pane_handle(ui, &p, ai_r.left() - 1.0, body.top(), body.bottom(), self.st.ai_width, 260.0, 620.0, true, "ai-handle") {
+                self.st.ai_width = w;
+            }
+        } else if collapsed_strip(ui, &p, ai_r, "Assistent", true, "ai-strip").clicked() {
+            self.st.ai_open = true;
+            self.st.save_layout();
+        }
+
+        // Menüband zuletzt (Popups liegen darüber)
+        self.ribbon.show(ui, &mut self.st, &mut self.env, ribbon_r);
+
+        if self.st.backstage.is_some() {
+            self.backstage.show(ui, &mut self.st, &mut self.env, body);
+        }
+        self.confirm_dialog(ui);
+
+        if self.env.pick_space {
+            self.env.pick_space = false;
+            self.pick_folder();
+        }
+        if self.env.pick_insert {
+            self.env.pick_insert = false;
+            self.st.set_notice("Dateien einfügen geht vorerst per Drag & Drop auf die Seite.", None);
+        }
+        // Formatbefehle ohne Editor: Hinweis
+        if let Some(cmd) = self.env.format.take() {
+            if self.st.editing_id.is_none() {
+                if let FormatCmd::Tag(_) = cmd {
+                    self.st.set_notice("Klick zuerst in einen Textblock, um ein Tag zu setzen.", None);
+                }
+            }
+        }
+
+        // Autosave und Titel
+        if let Some(wait) = self.st.tick() {
+            ui.ctx().request_repaint_after(wait);
+        }
+        let title = match self.st.doc.as_ref() {
+            Some(d) => format!("{} – Project Notes", d.page.title),
+            None => "Project Notes".to_string(),
+        };
+        if title != self.title {
+            self.title = title.clone();
+            out.title = Some(title);
+        }
+    }
+
+    fn on_close_requested(&mut self) -> bool {
+        self.st.save();
+        true
+    }
+
+    fn on_exit(&mut self) {
+        self.st.save();
+    }
+
+    fn on_files_dropped(&mut self, files: Vec<PathBuf>, _pos: Option<egui::Pos2>) {
+        let Some(section) = self.st.section_path() else { return };
+        if self.st.doc.is_none() {
+            return;
+        }
+        let v = self.st.viewport;
+        let (mut x, mut y) = ((-v.tx + 80.0) / v.zoom, (-v.ty + 80.0) / v.zoom);
+        let mut els = Vec::new();
+        let mut z = self.st.top_z();
+        for f in files {
+            let Ok(bytes) = std::fs::read(&f) else { continue };
+            let ext = f.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+            let Ok(asset) = self.st.vault.import_asset(&section, &bytes, &ext) else { continue };
+            let name = f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp") {
+                if let Ok(img) = image::load_from_memory(&bytes) {
+                    let (nw, nh) = (img.width() as f64, img.height() as f64);
+                    let w = nw.min(560.0);
+                    let h = (w * nh / nw.max(1.0)).round();
+                    els.push(pn_core::types::PageElement::Image(pn_core::types::ImageElement {
+                        id: doc::new_id(),
+                        x,
+                        y,
+                        w,
+                        h,
+                        z,
+                        asset,
+                        natural_w: nw,
+                        natural_h: nh,
+                        extra: Default::default(),
+                    }));
+                    y += h + 24.0;
+                    z += 1.0;
+                    continue;
+                }
+            }
+            els.push(pn_core::types::PageElement::File(pn_core::types::FileElement {
+                id: doc::new_id(),
+                x,
+                y,
+                z,
+                asset,
+                name,
+                size: bytes.len() as f64,
+                extra: Default::default(),
+            }));
+            y += 52.0 + 16.0;
+            z += 1.0;
+            x += 0.0;
+        }
+        self.st.add_elements(els);
+    }
+}

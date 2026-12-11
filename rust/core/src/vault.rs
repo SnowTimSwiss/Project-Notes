@@ -298,7 +298,7 @@ impl Vault {
         let file = unique_path(&dir, &sanitize_name(title), PAGE_SUFFIX);
         let mut page = Page::new(&file_title(&file));
         page.id = ulid::Ulid::generate().to_string();
-        write_atomic(&file, &serde_json::to_string(&page)?)?;
+        write_atomic(&file, &crate::fsutil::to_json(&page)?)?;
         self.rel(&file)
     }
 
@@ -328,7 +328,7 @@ impl Vault {
         match std::fs::read_to_string(path).ok().and_then(|r| serde_json::from_str::<Value>(&r).ok()) {
             Some(Value::Object(mut theirs)) => {
                 theirs.insert("id".into(), Value::String(ulid::Ulid::generate().to_string()));
-                write_atomic(&target, &serde_json::to_string(&Value::Object(theirs))?)?;
+                write_atomic(&target, &crate::fsutil::to_json(&Value::Object(theirs))?)?;
             }
             _ => {
                 std::fs::copy(path, &target)?;
@@ -415,7 +415,7 @@ impl Vault {
     pub fn write_ink(&self, rel: &str, cache: &InkCache) -> Result<()> {
         let mut c = cache.clone();
         c.v = SCHEMA_VERSION;
-        write_atomic(&self.ink_path(rel)?, &serde_json::to_string(&c)?)?;
+        write_atomic(&self.ink_path(rel)?, &crate::fsutil::to_json(&c)?)?;
         Ok(())
     }
 
@@ -448,7 +448,7 @@ impl Vault {
             if let Ok(raw) = std::fs::read_to_string(&target) {
                 if let Ok(Value::Object(mut obj)) = serde_json::from_str::<Value>(&raw) {
                     obj.insert("title".into(), Value::String(file_title(&target)));
-                    write_atomic(&target, &serde_json::to_string(&Value::Object(obj))?)?;
+                    write_atomic(&target, &crate::fsutil::to_json(&Value::Object(obj))?)?;
                 }
             }
         }
@@ -661,7 +661,7 @@ fn absolutize(p: &Path) -> PathBuf {
 
 /// Wie `JSON.stringify(x, null, 2)`.
 pub fn pretty(v: &Value) -> String {
-    serde_json::to_string_pretty(v).unwrap_or_default()
+    crate::fsutil::to_json_pretty(v).unwrap_or_default()
 }
 
 /// Liest eine Seite und behält Elemente unbekannter Art.
@@ -698,7 +698,7 @@ pub fn page_json(page: &Page, title: &str) -> Result<String> {
     elements.extend(page.foreign.iter().cloned());
     obj.insert("elements".into(), Value::Array(elements));
     obj.insert("strokes".into(), Value::Array(vec![]));
-    Ok(serde_json::to_string(&Value::Object(obj))?)
+    Ok(crate::fsutil::to_json(&Value::Object(obj))?)
 }
 
 #[cfg(test)]
