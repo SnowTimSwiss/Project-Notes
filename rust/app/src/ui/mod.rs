@@ -53,6 +53,22 @@ pub struct Confirm {
     pub action: Box<dyn FnOnce(&mut State)>,
 }
 
+/// Laufende Dialoge und Hintergrundarbeit.
+enum Job {
+    Folder(std::sync::mpsc::Receiver<Option<PathBuf>>),
+    Files(std::sync::mpsc::Receiver<Vec<PathBuf>>),
+    Export(std::sync::mpsc::Receiver<Result<Option<PathBuf>, String>>),
+    Import(std::sync::mpsc::Receiver<Result<Option<String>, String>>),
+}
+
+/// Archiv-Wünsche aus den Menüs.
+pub enum ArchiveReq {
+    Export(String),
+    Import(String),
+    /// Eine von aussen geöffnete .projectnotes-Datei.
+    External(PathBuf),
+}
+
 /// Was die Teilansichten gemeinsam brauchen.
 pub struct Env {
     pub pal: Palette,
@@ -64,6 +80,7 @@ pub struct Env {
     pub pick_insert: bool,
     /// Aufnahme starten oder stoppen (Menüband, Abzeichen).
     pub toggle_recording: bool,
+    pub archive: Option<ArchiveReq>,
     pub format: Option<FormatCmd>,
     pub search_rect: Option<Rect>,
     pub search_active: bool,
@@ -78,7 +95,9 @@ pub struct App {
     /// Offene Nachfrage beim Einfügen eines PDFs.
     import_prompt: Option<import::ImportPrompt>,
     /// Laufender Dateidialog („Datei einfügen“).
-    file_pick: Option<std::sync::mpsc::Receiver<Vec<PathBuf>>>,
+    jobs: Vec<Job>,
+    instance: Option<crate::instance::Instance>,
+    pending_external: Vec<PathBuf>,
     /// Fehler beim Öffnen von Anlagen (das Öffnen läuft in einem eigenen Thread).
     open_errors: (std::sync::mpsc::Sender<String>, std::sync::mpsc::Receiver<String>),
     ctx: egui::Context,
@@ -108,6 +127,7 @@ impl App {
                 pick_space: false,
                 pick_insert: false,
                 toggle_recording: false,
+                archive: None,
                 format: None,
                 search_rect: None,
                 search_active: false,
@@ -116,7 +136,9 @@ impl App {
             st,
             linkpicker: Default::default(),
             import_prompt: None,
-            file_pick: None,
+            jobs: Vec::new(),
+            instance: None,
+            pending_external: Vec::new(),
             open_errors: std::sync::mpsc::channel(),
             ctx: ctx.clone(),
             recorder: None,
@@ -533,51 +555,98 @@ impl App {
     }
 
     fn pick_folder(&mut self) {
-        if let Some(dir) = pick_directory() {
-            self.st.add_space(dir);
+        if self.jobs.iter().any(|j| matches!(j, Job::Folder(_))) {
+            return;
         }
+        let ctx = self.ctx.clone();
+        self.jobs.push(Job::Folder(crate::dialogs::spawn(|| crate::dialogs::pick_directory("Speicherort wählen (z. B. der Notiz-Ordner in der Nextcloud)"), move || ctx.request_repaint())));
     }
-}
 
-/// Ordner wählen über den Dateidialog des Systems (zenity/kdialog unter Linux, PowerShell unter Windows).
-pub fn pick_directory() -> Option<PathBuf> {
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        for (cmd, args) in [
-            ("zenity", vec!["--file-selection", "--directory", "--title=Speicherort wählen"]),
-            ("kdialog", vec!["--getexistingdirectory", "."]),
-        ] {
-            if let Ok(o) = std::process::Command::new(cmd).args(&args).output() {
-                if o.status.success() {
-                    let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
-                    if !s.is_empty() {
-                        return Some(PathBuf::from(s));
+    /// Einzelinstanz: Startargumente (Doppelklick auf .projectnotes) und spätere Starts.
+    pub fn attach_instance(&mut self, inst: crate::instance::Instance, args: &[String]) {
+        for f in crate::instance::archives_in(args) {
+            self.pending_external.push(f);
+        }
+        self.instance = Some(inst);
+    }
+
+    /// Ergebnisse von Dialogen und Hintergrundarbeit übernehmen.
+    fn poll_jobs(&mut self) {
+        let jobs = std::mem::take(&mut self.jobs);
+        for job in jobs {
+            match job {
+                Job::Folder(rx) => match rx.try_recv() {
+                    Ok(Some(dir)) => self.st.add_space(dir),
+                    Ok(None) => {}
+                    Err(std::sync::mpsc::TryRecvError::Empty) => self.jobs.push(Job::Folder(rx)),
+                    Err(_) => {}
+                },
+                Job::Files(rx) => match rx.try_recv() {
+                    Ok(files) => {
+                        // Oben links im sichtbaren Ausschnitt einfügen, nicht am Seitenursprung.
+                        let v = self.st.viewport;
+                        self.insert_files(files, ((-v.tx + 60.0) / v.zoom, (-v.ty + 60.0) / v.zoom));
                     }
-                }
-                return None;
+                    Err(std::sync::mpsc::TryRecvError::Empty) => self.jobs.push(Job::Files(rx)),
+                    Err(_) => {}
+                },
+                Job::Export(rx) => match rx.try_recv() {
+                    Ok(Ok(Some(path))) => self.st.set_notice(&format!("Exportiert: {}", path.display()), None),
+                    Ok(Ok(None)) => self.st.notice = None,
+                    Ok(Err(e)) => self.st.set_notice(&format!("Export fehlgeschlagen: {e}"), None),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => self.jobs.push(Job::Export(rx)),
+                    Err(_) => {}
+                },
+                Job::Import(rx) => match rx.try_recv() {
+                    Ok(Ok(Some(nb))) => {
+                        self.st.refresh_tree();
+                        self.st.set_active_notebook(Some(nb.clone()));
+                        let name = nb.rsplit('/').next().unwrap_or("").to_string();
+                        self.st.set_notice(&format!("Notizbuch „{name}“ importiert."), None);
+                    }
+                    Ok(Ok(None)) => {}
+                    Ok(Err(e)) => self.st.set_notice(&format!("Import fehlgeschlagen: {e}"), None),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => self.jobs.push(Job::Import(rx)),
+                    Err(_) => {}
+                },
             }
         }
-        None
-    }
-    #[cfg(target_os = "windows")]
-    {
-        let script = "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; if ($d.ShowDialog() -eq 'OK') { $d.SelectedPath }";
-        let o = std::process::Command::new("powershell").args(["-NoProfile", "-Command", script]).output().ok()?;
-        let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
-        if s.is_empty() {
-            None
-        } else {
-            Some(PathBuf::from(s))
-        }
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let o = std::process::Command::new("osascript").args(["-e", "POSIX path of (choose folder)"]).output().ok()?;
-        let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
-        if s.is_empty() {
-            None
-        } else {
-            Some(PathBuf::from(s))
+        if let Some(req) = self.env.archive.take() {
+            let ctx = self.ctx.clone();
+            let vault = self.st.vault.reader();
+            match req {
+                ArchiveReq::Export(nb) => {
+                    self.st.set_notice("Notizbuch wird exportiert …", None);
+                    let name = nb.rsplit('/').next().unwrap_or("Notizbuch").to_string();
+                    self.jobs.push(Job::Export(crate::dialogs::spawn(
+                        move || {
+                            let Some(dest) = crate::dialogs::save_file("Notizbuch exportieren", &format!("{name}.projectnotes"), Some(("Project-Notes-Notizbuch", "projectnotes"))) else { return Ok(None) };
+                            pn_core::archive::export_notebook(&vault, &nb, &dest).map(|_| Some(dest)).map_err(|e| e.to_string())
+                        },
+                        move || ctx.request_repaint(),
+                    )));
+                }
+                ArchiveReq::Import(space) => {
+                    self.jobs.push(Job::Import(crate::dialogs::spawn(
+                        move || {
+                            let Some(file) = crate::dialogs::open_files("Notizbuch importieren", Some(("Project-Notes-Notizbuch", "projectnotes")), false).into_iter().next() else { return Ok(None) };
+                            pn_core::archive::import_notebook(&vault, &file, &space).map(Some).map_err(|e| e.to_string())
+                        },
+                        move || ctx.request_repaint(),
+                    )));
+                }
+                ArchiveReq::External(file) => {
+                    // Doppelklick auf eine .projectnotes-Datei: in den ersten Speicherort.
+                    let Some((space, _)) = self.st.vault.reachable_spaces().into_iter().next() else {
+                        self.st.set_notice("Richte zuerst einen Speicherort ein, dann kannst du importieren.", None);
+                        return;
+                    };
+                    self.jobs.push(Job::Import(crate::dialogs::spawn(
+                        move || pn_core::archive::import_notebook(&vault, &file, &space).map(Some).map_err(|e| e.to_string()),
+                        move || ctx.request_repaint(),
+                    )));
+                }
+            }
         }
     }
 }
@@ -602,18 +671,18 @@ impl ShellApp for App {
                 None => {}
             }
         }
-        if let Some(rx) = &self.file_pick {
-            match rx.try_recv() {
-                Ok(files) => {
-                    self.file_pick = None;
-                    // Oben links im sichtbaren Ausschnitt einfügen, nicht am Seitenursprung.
-                    let v = self.st.viewport;
-                    self.insert_files(files, ((-v.tx + 60.0) / v.zoom, (-v.ty + 60.0) / v.zoom));
-                }
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.file_pick = None,
-                Err(_) => ui.ctx().request_repaint_after(std::time::Duration::from_millis(100)),
+        if let Some(inst) = &self.instance {
+            for args in inst.rx.try_iter() {
+                out.focus = true;
+                self.pending_external.extend(crate::instance::archives_in(&args));
             }
         }
+        if self.env.archive.is_none() {
+            if let Some(f) = self.pending_external.pop() {
+                self.env.archive = Some(ArchiveReq::External(f));
+            }
+        }
+        self.poll_jobs();
         self.shortcuts(ui);
         if ui.input(|i| i.viewport().focused == Some(false)) && self.st.dirty {
             self.st.save();
@@ -730,8 +799,9 @@ impl ShellApp for App {
         }
         if self.env.pick_insert {
             self.env.pick_insert = false;
-            if self.file_pick.is_none() && self.st.doc.is_some() {
-                self.file_pick = Some(import::pick_files_async());
+            if self.st.doc.is_some() && !self.jobs.iter().any(|j| matches!(j, Job::Files(_))) {
+                let ctx = self.ctx.clone();
+                self.jobs.push(Job::Files(crate::dialogs::spawn(|| crate::dialogs::open_files("Datei einfügen", None, true), move || ctx.request_repaint())));
             }
         }
         // Formatbefehle ohne Editor: Hinweis

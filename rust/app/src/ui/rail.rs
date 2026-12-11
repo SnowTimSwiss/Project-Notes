@@ -216,6 +216,9 @@ impl Rail {
         // Liste
         let list = Rect::from_min_max(pos2(rect.left(), head.bottom()), pos2(rect.right(), foot.top()));
         let mut actions = Vec::new();
+        // Hintergrund zuerst anmelden: später angemeldete Zeilen liegen darüber und bekommen
+        // ihre eigenen Klicks (sonst stiehlt das Hintergrundmenü den Rechtsklick).
+        let list_resp = ui.interact(list, ui.id().with("nb-list-bg"), Sense::click());
         let content_h = self.list(ui, st, env, list, &mut actions);
         let max_scroll = (content_h - list.height()).max(0.0);
         if ui.rect_contains_pointer(list) {
@@ -223,7 +226,6 @@ impl Rail {
             self.scroll = (self.scroll - d).clamp(0.0, max_scroll);
         }
         self.scroll = self.scroll.clamp(0.0, max_scroll);
-        let list_resp = ui.interact(list, ui.id().with("nb-list-bg"), Sense::click());
         list_resp.context_menu(|ui| {
             if menu_item(ui, "Neues Notizbuch", false, &p) {
                 actions.push(Action::AddNotebook(None));
@@ -704,7 +706,9 @@ impl Rail {
             }
             Action::MoveNbToSpace(from, space) => st.move_notebook(&from, &space),
             Action::ReorderSec(parent, sibs, from, target) => st.set_order(&parent, reorder(&sibs, &from, &target)),
-            Action::ExportPdf(_) | Action::ExportArchive(_) | Action::ImportArchive(_) => {
+            Action::ExportArchive(nb) => env.archive = Some(super::ArchiveReq::Export(nb)),
+            Action::ImportArchive(space) => env.archive = Some(super::ArchiveReq::Import(space)),
+            Action::ExportPdf(_) => {
                 st.set_notice("Diese Funktion folgt in einer der nächsten Fassungen der Rust-Umsetzung.", None);
             }
         }

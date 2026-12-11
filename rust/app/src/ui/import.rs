@@ -242,51 +242,6 @@ fn galley_wrap(ui: &Ui, text: &str, font: egui::FontId, color: Color32, max_w: f
     ui.fonts_mut(|f| f.layout_job(job))
 }
 
-/// Mehrere Dateien wählen über den Dateidialog des Systems — in einem eigenen Thread, damit das
-/// Fenster weiterzeichnet.
-pub fn pick_files_async() -> Receiver<Vec<PathBuf>> {
-    let (tx, rx) = channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(pick_files());
-    });
-    rx
-}
-
-fn pick_files() -> Vec<PathBuf> {
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        for (cmd, args) in [
-            ("zenity", vec!["--file-selection", "--multiple", "--separator=\n", "--title=Datei einfügen"]),
-            ("kdialog", vec!["--getopenfilename", ".", "--multiple", "--separate-output"]),
-        ] {
-            if let Ok(o) = std::process::Command::new(cmd).args(&args).output() {
-                return lines(&o.stdout);
-            }
-        }
-        Vec::new()
-    }
-    #[cfg(target_os = "windows")]
-    {
-        let script = "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Multiselect = $true; if ($d.ShowDialog() -eq 'OK') { $d.FileNames -join \"`n\" }";
-        match std::process::Command::new("powershell").args(["-NoProfile", "-STA", "-Command", script]).output() {
-            Ok(o) => lines(&o.stdout),
-            Err(_) => Vec::new(),
-        }
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let script = "set fs to choose file with multiple selections allowed\nset out to \"\"\nrepeat with f in fs\nset out to out & POSIX path of f & linefeed\nend repeat\nreturn out";
-        match std::process::Command::new("osascript").args(["-e", script]).output() {
-            Ok(o) => lines(&o.stdout),
-            Err(_) => Vec::new(),
-        }
-    }
-}
-
-fn lines(b: &[u8]) -> Vec<PathBuf> {
-    String::from_utf8_lossy(b).lines().map(|l| l.trim()).filter(|l| !l.is_empty()).map(PathBuf::from).collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

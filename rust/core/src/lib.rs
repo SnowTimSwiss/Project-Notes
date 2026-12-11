@@ -3,6 +3,7 @@
 pub mod fsutil;
 pub mod inkstore;
 pub mod placeholders;
+pub mod archive;
 pub mod search;
 pub mod platform;
 pub mod settings;

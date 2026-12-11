@@ -71,6 +71,8 @@ pub struct PenEvent {
 pub struct FrameOutput {
     pub title: Option<String>,
     pub close: bool,
+    /// Fenster nach vorne holen (zweiter Start).
+    pub focus: bool,
 }
 
 pub trait ShellApp {
@@ -318,6 +320,12 @@ impl<A: ShellApp> Shell<A> {
             self.next_repaint = Some(Instant::now() + delay);
         } else {
             self.next_repaint = None;
+        }
+        if out.focus {
+            if let Some(w) = &self.window {
+                w.set_minimized(false);
+                w.focus_window();
+            }
         }
         if out.close {
             self.close_now();

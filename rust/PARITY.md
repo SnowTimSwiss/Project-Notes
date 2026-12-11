@@ -43,6 +43,9 @@ Legende: ✅ fertig · 🟡 teilweise · ⬜ offen
 - ✅ Stift unter Wayland und Windows (winit 0.31: Druck, Radierer)
 - ✅ Stift unter X11 über XInput2 (eigene Verbindung im Hintergrund): Druck aus „Abs Pressure“, Radierer-Ende, Seitentasten, doppelte Maus-Ereignisse werden unterdrückt. Getestet mit einem simulierten Gerät, noch nicht mit echtem Wacom/libinput-Tablett. Gerät mit ungewöhnlichem Namen: `PROJECT_NOTES_PEN_DEVICE=<Namensteil>`
 - ✅ Dateiwächter: Änderungen anderer Geräte laden die offene Seite neu (bei ungespeicherten Änderungen Hinweis + Konfliktkopie), Strich-Häppchen, Baum-Aktualisierung; eigene Schreibvorgänge werden ausgeblendet
-- ⬜ Einzelinstanz, Dateizuordnung
-- ⬜ KI-Assistent, PDF-Export, .projectnotes-Archiv
+- ✅ Einzelinstanz: ein zweiter Start reicht Argumente weiter und holt das Fenster nach vorne; .projectnotes per Doppelklick wird importiert
+- ⬜ Dateizuordnung im Installer (gehört zu den Paketen)
+- ✅ .projectnotes-Archiv exportieren/importieren (byte-kompatibel, Schutz gegen Pfade ausserhalb)
+- ✅ System-Dateidialoge (Öffnen, Speichern, Ordner) ohne das Fenster zu blockieren
+- ⬜ KI-Assistent, PDF-Export
 - ⬜ Updater-kompatible Pakete (deb/rpm/AppImage/NSIS/Flatpak)
