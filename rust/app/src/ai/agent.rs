@@ -24,7 +24,7 @@ const MAX_SAME_CALL: usize = 2;
 #[derive(Clone, Debug)]
 pub enum AiEvent {
     Delta(String),
-    Tool { id: String, label: String, detail: String },
+    Tool { id: String, name: String, label: String, detail: String },
     ToolDone { id: String, ok: bool, summary: String, detail: String },
     Changed(usize),
     Done,
@@ -315,12 +315,12 @@ pub fn ask(job: AskJob) {
                 let args = call.args.as_object().unwrap_or(&empty);
                 let Some(label) = tools::describe(&call.name, args) else {
                     let m = format!("Es gibt kein Werkzeug „{}\".", call.name);
-                    send(AiEvent::Tool { id: call.id.clone(), label: "unbekanntes Werkzeug".into(), detail: args_preview(&call.args) });
+                    send(AiEvent::Tool { id: call.id.clone(), name: call.name.clone(), label: "unbekanntes Werkzeug".into(), detail: args_preview(&call.args) });
                     send(AiEvent::ToolDone { id: call.id.clone(), ok: false, summary: "unbekannt".into(), detail: m.clone() });
                     conv.history.push(ChatMessage::tool(&call.id, &call.name, m));
                     continue;
                 };
-                send(AiEvent::Tool { id: call.id.clone(), label, detail: args_preview(&call.args) });
+                send(AiEvent::Tool { id: call.id.clone(), name: call.name.clone(), label, detail: args_preview(&call.args) });
 
                 let fingerprint = format!("{}:{}", call.name, call.args);
                 if failures.get(&fingerprint).copied().unwrap_or(0) >= MAX_SAME_CALL {

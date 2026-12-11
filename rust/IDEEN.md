@@ -26,3 +26,6 @@ Diese Punkte übernehme ich vorerst 1:1, damit das Update nahtlos bleibt, sie so
 - **PDF-Export als Bilder**: Jedes Blatt ist ein JPEG. Text ist im PDF weder durchsuchbar noch auswählbar, und die Dateien werden gross. Text und Tinte als Vektoren zu schreiben wäre deutlich besser; die Bausteine dafür (Glyphen-Layout, Tinten-Netze) gibt es in Rust bereits.
 - **PDF-Export von Anlagen und Aufnahmen**: Electron druckt dafür nur einen gestrichelten Platzhalter. Die Rust-Fassung druckt die echten Blöcke.
 - **Abbrechen beim Assistenten**: Ein laufender Netzaufruf wird erst beim nächsten Datenstück wirklich beendet. Das Panel gibt sofort frei, die Antwort wird verworfen.
+- **Assistent öffnet Ausführbares**: `open_attachment` reichte in Electron jede Datei ans System weiter, auch .exe, .sh oder .bat. Die Rust-Fassung lehnt ausführbare Endungen ab; der Benutzer kann sie selbst per Doppelklick öffnen.
+- **Mathe im Chat**: LaTeX wird nur grob in Unicode übersetzt (Brüche als „(a)/(b)“). Ein kleiner Formelsatz (Brüche gestapelt, Wurzeln mit Strich) wäre mit egui-Galerien machbar.
+- **„vorher fragen“-Einstellung**: liegt jetzt unter `ui.aiConfirmEdits` in `settings.json`; der alte Wert aus dem localStorage wird noch nicht übernommen (Standard ist „an“, also sicher).

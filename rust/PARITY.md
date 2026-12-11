@@ -48,5 +48,5 @@ Legende: ✅ fertig · 🟡 teilweise · ⬜ offen
 - ✅ .projectnotes-Archiv exportieren/importieren (byte-kompatibel, Schutz gegen Pfade ausserhalb)
 - ✅ System-Dateidialoge (Öffnen, Speichern, Ordner) ohne das Fenster zu blockieren
 - ✅ PDF-Export (Seite, Abschnitt, Notizbuch): derselbe Zeichencode in ein unsichtbares GPU-Bild, A4-Blätter, JPEG 92, PDF-Aufbau wie main/pdf.ts
-- ⬜ KI-Assistent
+- ✅ KI-Assistent: Panel (Verlauf, Werkzeugzeilen zum Aufklappen, Kurzbefehle, Modellwahl, „vorher fragen“, Rückfrage-Karte, „zurücknehmen“), alle 24 Werkzeuge, Ollama und OpenAI-kompatible Dienste, Rastern über die Offscreen-Fläche, Handschrift-Transkripte (.ink.json), Office-Bearbeitung, „Verbindung prüfen“ und „Assistent testen“. Mit nachgebautem Ollama-Server getestet, noch nicht mit einem echten Modell
 - ⬜ Updater-kompatible Pakete (deb/rpm/AppImage/NSIS/Flatpak)

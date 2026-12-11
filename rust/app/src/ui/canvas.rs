@@ -128,6 +128,8 @@ pub struct Canvas {
     pub renderer: Option<InkRenderer>,
     /// Der Texteditor, solange ein Textblock oder eine Zelle bearbeitet wird.
     pub editor: Option<Editor>,
+    /// `paint_print` zeichnet nur die Tinte (Transkription einzelner Handschriftblöcke).
+    pub print_ink_only: bool,
     pub clip: Clip,
     /// Lage aller gezeichneten Texte (Schlüssel: Element-ID bzw. „ID:Zeile:Spalte“) — nur für
     /// Trefferprüfungen, gezeichnet wird jedes Bild neu.
@@ -590,6 +592,9 @@ impl Canvas {
         }
         let mut els = st.doc.as_ref().map(|d| d.page.elements.clone()).unwrap_or_default();
         els.sort_by(|a, b| a.z().partial_cmp(&b.z()).unwrap_or(std::cmp::Ordering::Equal));
+        if self.print_ink_only {
+            els.clear();
+        }
         for el in &els {
             self.paint_element(ui, &painter, st, env, rect, v, el, false, false, section);
         }
@@ -1970,11 +1975,11 @@ impl Canvas {
             use super::rail::menu_item;
             if has_target {
                 if menu_item(ui, "Assistent fragen …", false, &p) {
-                    st.ai_open = true;
+                    env.ai_compose = Some("Zur Auswahl: ".into());
                     ui.close();
                 }
                 if !st.selected_strokes.is_empty() && menu_item(ui, "Handschrift in Text umwandeln", false, &p) {
-                    st.ai_open = true;
+                    env.ai_quick = Some("Wandle die ausgewählte Handschrift in getippten Text um und stell ihn daneben.".into());
                     ui.close();
                 }
                 ui.separator();

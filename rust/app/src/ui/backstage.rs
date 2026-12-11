@@ -65,6 +65,13 @@ pub struct BackstageView {
     renaming: Option<(String, String)>,
     ai: Option<AiSettings>,
     ai_selected: Option<String>,
+    /// „Verbindung prüfen“: angebotene Modelle (Vorschläge für die Modellfelder) und Meldung.
+    ai_models: Vec<String>,
+    ai_status: Option<String>,
+    ai_models_rx: Option<std::sync::mpsc::Receiver<Vec<String>>>,
+    /// „Assistent testen“.
+    ai_steps: Option<Vec<crate::ai::agent::ProbeStep>>,
+    ai_probe_rx: Option<std::sync::mpsc::Receiver<Vec<crate::ai::agent::ProbeStep>>>,
 }
 
 fn card<R>(ui: &mut Ui, p: &theme::Palette, add: impl FnOnce(&mut Ui) -> R) -> R {
@@ -417,16 +424,94 @@ impl BackstageView {
                         prof.api_key = if key.is_empty() { None } else { Some(key) };
                         changed = true;
                     }
+                    let models = self.ai_models.clone();
+                    let suggest = |ui: &mut Ui, v: &mut String, id: &str| -> bool {
+                        let mut ch = false;
+                        if !models.is_empty() {
+                            ui.horizontal(|ui| {
+                                ui.add_space(150.0 + ui.spacing().item_spacing.x);
+                                egui::ComboBox::from_id_salt(id).selected_text(RichText::new("Vorschläge").size(12.0).color(p.dim)).show_ui(ui, |ui| {
+                                    for m in &models {
+                                        if ui.selectable_label(v == m, m).clicked() {
+                                            *v = m.clone();
+                                            ch = true;
+                                        }
+                                    }
+                                });
+                            });
+                            ui.add_space(6.0);
+                        }
+                        ch
+                    };
                     changed |= field(ui, "Zum Denken", &mut prof.model, "z. B. gemma4", false);
+                    changed |= suggest(ui, &mut prof.model, "ai-model-suggest");
                     let mut vm = prof.vision_model.clone().unwrap_or_default();
-                    if field(ui, "Zum Sehen", &mut vm, "Leer lassen für dasselbe Modell", false) {
+                    let vch = field(ui, "Zum Sehen", &mut vm, "Leer lassen für dasselbe Modell", false) | suggest(ui, &mut vm, "ai-vision-suggest");
+                    if vch {
                         prof.vision_model = if vm.is_empty() { None } else { Some(vm) };
                         changed = true;
+                    }
+                    let prof_now = prof.clone();
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        if primary(ui, &p, "Verbindung prüfen") && self.ai_models_rx.is_none() {
+                            self.ai_status = Some("Verbinde …".into());
+                            let (tx, rx) = std::sync::mpsc::channel();
+                            self.ai_models_rx = Some(rx);
+                            let ctx = ui.ctx().clone();
+                            let prof = prof_now.clone();
+                            std::thread::spawn(move || {
+                                let _ = tx.send(crate::ai::provider::Provider::for_profile(&prof).list_models());
+                                ctx.request_repaint();
+                            });
+                        }
+                        let probing = self.ai_probe_rx.is_some();
+                        if ui.add_enabled(!probing, egui::Button::new(RichText::new(if probing { "Teste …" } else { "Assistent testen" }).size(12.0).color(p.text)).fill(Color32::TRANSPARENT).stroke(egui::Stroke::new(1.0, p.divider)).min_size(vec2(0.0, 32.0))).clicked() {
+                            self.ai_steps = None;
+                            let (tx, rx) = std::sync::mpsc::channel();
+                            self.ai_probe_rx = Some(rx);
+                            let ctx = ui.ctx().clone();
+                            let prof = prof_now.clone();
+                            std::thread::spawn(move || {
+                                let _ = tx.send(crate::ai::agent::probe(&prof));
+                                ctx.request_repaint();
+                            });
+                        }
+                    });
+                    if let Some(rx) = &self.ai_models_rx {
+                        if let Ok(list) = rx.try_recv() {
+                            self.ai_status = Some(if list.is_empty() { "Keine Antwort. Läuft der Dienst, und stimmen Adresse und Schlüssel?".into() } else { format!("{} Modelle erreichbar.", list.len()) });
+                            self.ai_models = list;
+                            self.ai_models_rx = None;
+                        }
+                    }
+                    if let Some(rx) = &self.ai_probe_rx {
+                        if let Ok(steps) = rx.try_recv() {
+                            self.ai_steps = Some(steps);
+                            self.ai_probe_rx = None;
+                        }
+                    }
+                    if let Some(st_) = &self.ai_status {
+                        hint(ui, &p, st_);
+                    }
+                    if let Some(steps) = &self.ai_steps {
+                        ui.add_space(8.0);
+                        for s in steps {
+                            let mut job = egui::text::LayoutJob::default();
+                            let (mark, color) = if s.ok { ("✓", Color32::from_rgb(0x15, 0x80, 0x3d)) } else { ("✕", Color32::from_rgb(0xb4, 0x23, 0x18)) };
+                            job.append(mark, 0.0, egui::TextFormat { font_id: theme::bold(13.0), color, ..Default::default() });
+                            job.append("  ", 0.0, egui::TextFormat { font_id: theme::body(13.0), color: p.text, ..Default::default() });
+                            job.append(&format!("{}:", s.name), 0.0, egui::TextFormat { font_id: theme::bold(13.0), color: p.text, ..Default::default() });
+                            job.append(&format!(" {}", s.detail), 0.0, egui::TextFormat { font_id: theme::body(13.0), color: p.text, ..Default::default() });
+                            job.wrap.max_width = 560.0;
+                            ui.label(job);
+                            ui.add_space(4.0);
+                        }
                     }
                     hint(
                         ui,
                         &p,
-                        "Handschrift liest das Seh-Modell, es muss also Bilder verstehen können (z. B. gemma4). Das Ergebnis landet neben der Seite in einer .ink.json und wird nur neu berechnet, wenn sich die Striche geändert haben.",
+                        "Nach dem Prüfen schlagen die beiden Modellfelder die Namen vor, die der Dienst tatsächlich anbietet. Handschrift liest das Seh-Modell, es muss also Bilder verstehen können (z. B. gemma4). Das Ergebnis landet neben der Seite in einer .ink.json und wird nur neu berechnet, wenn sich die Striche geändert haben.",
                     );
                 });
             }

@@ -1,6 +1,8 @@
 //! Die Oberfläche: Menüband, Spalten, Seite und Dialoge (Port von `App.tsx`).
 
+pub mod assistant;
 pub mod backstage;
+pub mod chatmd;
 pub mod canvas;
 pub mod doc;
 pub mod editor;
@@ -85,6 +87,9 @@ pub struct Env {
     pub archive: Option<ArchiveReq>,
     /// PDF-Export aus einem Kontextmenü.
     pub export_pdf: Option<export_pdf::Scope>,
+    /// Assistent: Text ins Eingabefeld setzen bzw. gleich fragen (Kontextmenü der Fläche).
+    pub ai_compose: Option<String>,
+    pub ai_quick: Option<String>,
     pub format: Option<FormatCmd>,
     pub search_rect: Option<Rect>,
     pub search_active: bool,
@@ -104,6 +109,9 @@ pub struct App {
     pending_external: Vec<PathBuf>,
     /// Laufender PDF-Export.
     export: Option<export_pdf::Export>,
+    ai: assistant::Assistant,
+    /// Die Zeichenfläche im letzten Bild (für den sichtbaren Ausschnitt).
+    stage: Rect,
     /// Fehler beim Öffnen von Anlagen (das Öffnen läuft in einem eigenen Thread).
     open_errors: (std::sync::mpsc::Sender<String>, std::sync::mpsc::Receiver<String>),
     ctx: egui::Context,
@@ -123,6 +131,7 @@ impl App {
         theme::install_fonts(ctx);
         let st = State::new();
         let pal = if st.dark { Palette::dark() } else { Palette::light() };
+        let ai = assistant::Assistant::new(&st);
         App {
             env: Env {
                 pal,
@@ -135,6 +144,8 @@ impl App {
                 toggle_recording: false,
                 archive: None,
                 export_pdf: None,
+                ai_compose: None,
+                ai_quick: None,
                 format: None,
                 search_rect: None,
                 search_active: false,
@@ -147,6 +158,8 @@ impl App {
             instance: None,
             pending_external: Vec::new(),
             export: None,
+            ai,
+            stage: Rect::NOTHING,
             open_errors: std::sync::mpsc::channel(),
             ctx: ctx.clone(),
             recorder: None,
@@ -298,7 +311,11 @@ impl App {
         let p = self.env.pal.clone();
         let text_s = n.text.clone();
         let key = n.key.clone();
-        let g = galley(ui, &text_s, theme::body(13.0), p.text);
+        // Wie `.notice span { flex: 1 }`: der Text bricht vor den Knöpfen um.
+        let btns = text_width(ui, "ok", theme::body(12.0)) + 16.0 + 10.0 + key.as_ref().map(|_| text_width(ui, "nicht mehr anzeigen", theme::body(12.0)) + 16.0 + 10.0).unwrap_or(0.0);
+        let mut job = egui::text::LayoutJob::single_section(text_s.clone(), egui::TextFormat { font_id: theme::body(13.0), color: p.text, ..Default::default() });
+        job.wrap.max_width = (rect.width() - 28.0 - btns).max(80.0);
+        let g = ui.fonts_mut(|f| f.layout_job(job));
         let h = g.size().y.max(18.0) + 14.0 + 1.0;
         let r = Rect::from_min_size(rect.min, vec2(rect.width(), h));
         let painter = ui.painter();
@@ -741,6 +758,7 @@ impl ShellApp for App {
         }
         self.poll_jobs();
         self.run_export(ui, out);
+        self.ai.poll(ui, &mut self.st, &mut self.env, out, self.stage);
         self.shortcuts(ui);
         if ui.input(|i| i.viewport().focused == Some(false)) && self.st.dirty {
             self.st.save();
@@ -773,8 +791,10 @@ impl ShellApp for App {
         if self.st.doc.is_some() {
             let nh = self.notice(ui, main_r);
             let stage = Rect::from_min_max(pos2(main_r.left(), main_r.top() + nh), main_r.max);
+            self.stage = stage;
             self.canvas.show(ui, &mut self.st, &mut self.env, stage, pen);
         } else {
+            self.stage = Rect::NOTHING;
             self.welcome(ui, main_r);
         }
 
@@ -822,23 +842,27 @@ impl ShellApp for App {
             self.env.drag_page_release = false;
         }
         // Assistent
+        if let Some(t) = self.env.ai_compose.take() {
+            self.ai.compose(&mut self.st, &t);
+        }
+        if let Some(t) = self.env.ai_quick.take() {
+            self.ai.quick(&mut self.st, ui.ctx(), &t);
+        }
         if self.st.ai_open {
-            let painter = ui.painter();
-            painter.rect_filled(ai_r, 0.0, p.surface);
-            vline(painter, ai_r.left() - 2.0, body.top(), body.bottom(), 2.0, p.divider);
-            text_spaced(ui, painter, pos2(ai_r.left() + 12.0, ai_r.top() + 22.0), Align2::LEFT_CENTER, "ASSISTENT", theme::bold(10.5), p.dim, 0.1);
-            let cb = Rect::from_center_size(pos2(ai_r.right() - 24.0, ai_r.top() + 22.0), vec2(24.0, 24.0));
-            let r = hit(ui, cb, "ai-collapse");
-            double_chevron(ui.painter(), cb.center(), false, if r.hovered() { p.text } else { p.dim });
-            if r.clicked() {
+            vline(ui.painter(), ai_r.left() - 2.0, body.top(), body.bottom(), 2.0, p.divider);
+            let mut collapse = false;
+            self.ai.show(ui, &mut self.st, &mut self.env, ai_r, &mut collapse);
+            if collapse {
                 self.st.ai_open = false;
                 self.st.save_layout();
             }
-            text(ui, ui.painter(), pos2(ai_r.left() + 12.0, ai_r.top() + 60.0), Align2::LEFT_TOP, "Der Assistent folgt in Kürze.", theme::body(13.0), p.dim);
             if let Some(w) = pane_handle(ui, &p, ai_r.left() - 1.0, body.top(), body.bottom(), self.st.ai_width, 260.0, 620.0, true, "ai-handle") {
                 self.st.ai_width = w;
             }
-        } else if collapsed_strip(ui, &p, ai_r, "Assistent", true, "ai-strip").clicked() {
+        } else if {
+            self.ai.hidden();
+            collapsed_strip(ui, &p, ai_r, "Assistent", true, "ai-strip").clicked()
+        } {
             self.st.ai_open = true;
             self.st.save_layout();
         }
@@ -951,8 +975,9 @@ impl ShellApp for App {
 
     fn on_offscreen(&mut self, id: u64, image: Option<egui::ColorImage>) {
         if let Some(e) = &mut self.export {
-            e.deliver(id, image);
+            e.deliver(id, image.clone());
         }
+        self.ai.deliver(id, image);
     }
 
     fn on_image_pasted(&mut self, w: usize, h: usize, rgba: &[u8]) -> bool {
