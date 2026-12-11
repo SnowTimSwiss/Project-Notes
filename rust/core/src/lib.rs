@@ -2,6 +2,7 @@
 
 pub mod fsutil;
 pub mod inkstore;
+pub mod localstorage;
 pub mod placeholders;
 pub mod ai;
 pub mod archive;

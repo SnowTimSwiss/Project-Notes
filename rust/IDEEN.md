@@ -28,6 +28,6 @@ Diese Punkte übernehme ich vorerst 1:1, damit das Update nahtlos bleibt, sie so
 - **Abbrechen beim Assistenten**: Ein laufender Netzaufruf wird erst beim nächsten Datenstück wirklich beendet. Das Panel gibt sofort frei, die Antwort wird verworfen.
 - **Assistent öffnet Ausführbares**: `open_attachment` reichte in Electron jede Datei ans System weiter, auch .exe, .sh oder .bat. Die Rust-Fassung lehnt ausführbare Endungen ab; der Benutzer kann sie selbst per Doppelklick öffnen.
 - **Mathe im Chat**: LaTeX wird nur grob in Unicode übersetzt (Brüche als „(a)/(b)“). Ein kleiner Formelsatz (Brüche gestapelt, Wurzeln mit Strich) wäre mit egui-Galerien machbar.
-- **„vorher fragen“-Einstellung**: liegt jetzt unter `ui.aiConfirmEdits` in `settings.json`; der alte Wert aus dem localStorage wird noch nicht übernommen (Standard ist „an“, also sicher).
+- **„vorher fragen“-Einstellung**: liegt jetzt unter `ui.aiConfirmEdits` in `settings.json`; der alte Wert wird beim ersten Start aus dem localStorage übernommen.
 - **Update-Hinweis „Später“**: lag im localStorage (`ui-update-dismissed`), jetzt unter `ui.updateDismissed` in `settings.json`.
 - **Updates signieren**: Heute schützt nur die SHA-512 aus der latest.yml, die im selben Release liegt. Wer das Release ändern kann, kann beides tauschen. Eine Signatur (z. B. minisign) mit einem Schlüssel, der in der App steckt, wäre robuster.

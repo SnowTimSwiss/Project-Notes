@@ -8,7 +8,7 @@ Legende: ✅ fertig · 🟡 teilweise · ⬜ offen
 - ✅ Konfliktkopien, atomisches Schreiben, Papierkorb, Nextcloud-Platzhalter
 - ✅ settings.json am selben Ort (`~/.config/Project Notes`, `%APPDATA%\Project Notes`), unbekannte Felder bleiben erhalten
 - ✅ JSON wird wie `JSON.stringify` geschrieben (ganze Zahlen ohne `.0`)
-- 🟡 Einstellungen aus localStorage (Spaltenbreiten, Stiftfarbe, Viewport je Seite) liegen jetzt in settings.json unter `ui`. Die alten Werte aus localStorage werden nicht übernommen, sie fallen auf die Standardwerte zurück.
+- ✅ Einstellungen aus localStorage (Spaltenbreiten, Stiftfarbe, Viewport je Seite, Design, „vorher fragen“, ausgeblendete Hinweise, Update „Später“) liegen in settings.json unter `ui`. Beim ersten Start werden die Werte der Electron-Fassung aus Chromiums LevelDB (`Local Storage/leveldb`, .log und Snappy-Tabellen) übernommen; geprüft mit einem echten Chromium-Profil
 
 ## Oberfläche
 - ✅ Menüband: Register, Suchfeld (Optik), Schnellzugriff, Status, Dunkelmodus, Einklappen

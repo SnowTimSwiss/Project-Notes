@@ -163,6 +163,8 @@ fn n(v: Option<&Value>, min: f64, max: f64, fallback: f64) -> f64 {
 impl State {
     pub fn new() -> State {
         let mut settings = Settings::load();
+        // Erster Start nach dem Wechsel von Electron: Vorlieben aus dessen localStorage übernehmen.
+        settings.import_electron_local_storage();
         let device = settings.device_tag();
         let entries = settings.space_entries();
         let mut vault = Vault::new(&device);

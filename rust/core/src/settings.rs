@@ -154,4 +154,87 @@ impl Settings {
         ui.insert(key.into(), value);
         self.set("ui", Some(Value::Object(ui)));
     }
+
+    /// Beim ersten Start nach dem Update: die Werte aus dem localStorage der Electron-Fassung
+    /// (`<userData>/Local Storage/leveldb`) unter `ui` übernehmen. Was unter `ui` schon steht, bleibt.
+    /// Läuft nur einmal (`ui.localStorageImported`). Gibt zurück, wie viele Werte übernommen wurden.
+    pub fn import_electron_local_storage(&mut self) -> usize {
+        let dir = user_data_dir().join("Local Storage").join("leveldb");
+        if self.ui("localStorageImported").is_some() || !dir.is_dir() {
+            return 0;
+        }
+        let entries = crate::localstorage::read_origin(&dir, "file://");
+        let mut ui = self.data.get("ui").and_then(|u| u.as_object().cloned()).unwrap_or_default();
+        let mut n = 0;
+        for (k, v) in electron_ui_values(&entries) {
+            if !ui.contains_key(&k) {
+                ui.insert(k, v);
+                n += 1;
+            }
+        }
+        ui.insert("localStorageImported".into(), Value::Bool(true));
+        self.set("ui", Some(Value::Object(ui)));
+        n
+    }
+}
+
+/// localStorage-Schlüssel der Electron-Fassung → Werte unter `ui` (gleiche JSON-Formen).
+pub fn electron_ui_values(ls: &std::collections::HashMap<String, String>) -> Vec<(String, Value)> {
+    let mut out = Vec::new();
+    let get = |k: &str| ls.get(k).map(String::as_str);
+    if let Some(t @ ("light" | "dark")) = get("ui-theme") {
+        out.push(("theme".into(), Value::from(t)));
+    }
+    if let Some(d) = get("ui-update-dismissed").filter(|d| !d.is_empty()) {
+        out.push(("updateDismissed".into(), Value::from(d)));
+    }
+    for (from, to) in [("ui-nb-width", "nbWidth"), ("ui-pages-width", "pagesWidth"), ("ui-ai-width", "aiWidth")] {
+        if let Some(w) = get(from).and_then(|v| v.trim().parse::<f64>().ok()).filter(|w| w.is_finite() && *w > 0.0) {
+            out.push((to.into(), Value::from(w)));
+        }
+    }
+    for (from, to) in [("ui-nb-collapsed", "nbCollapsed"), ("ui-pages-collapsed", "pagesCollapsed"), ("ui-ribbon-collapsed", "ribbonCollapsed")] {
+        if let Some(v) = get(from) {
+            out.push((to.into(), Value::Bool(v == "1")));
+        }
+    }
+    if let Some(v) = get("ai-confirm-edits") {
+        out.push(("aiConfirmEdits".into(), Value::Bool(v != "0")));
+    }
+    for (from, to, array) in [("ui-muted-notices", "mutedNotices", true), ("ui-prefs", "prefs", false), ("ui-last-open", "lastOpen", false), ("ui-viewports", "viewports", false)] {
+        if let Some(v) = get(from).and_then(|raw| serde_json::from_str::<Value>(raw).ok()) {
+            if (array && v.is_array()) || (!array && v.is_object()) {
+                out.push((to.into(), v));
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod ls_tests {
+    #[test]
+    fn electron_werte_werden_umgesetzt() {
+        let ls: std::collections::HashMap<String, String> = [
+            ("ui-theme", "dark"),
+            ("ui-nb-width", "250"),
+            ("ui-ai-width", "0"),
+            ("ui-pages-collapsed", "1"),
+            ("ui-ribbon-collapsed", "0"),
+            ("ai-confirm-edits", "0"),
+            ("ui-muted-notices", "[\"ai-edit\"]"),
+            ("ui-prefs", "{\"penColor\":\"#2563eb\"}"),
+            ("ui-viewports", "kaputt"),
+        ]
+        .into_iter()
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .collect();
+        let mut v = super::electron_ui_values(&ls);
+        v.sort_by(|a, b| a.0.cmp(&b.0));
+        let s = serde_json::to_string(&v).unwrap();
+        assert_eq!(
+            s,
+            r##"[["aiConfirmEdits",false],["mutedNotices",["ai-edit"]],["nbWidth",250.0],["pagesCollapsed",true],["prefs",{"penColor":"#2563eb"}],["ribbonCollapsed",false],["theme","dark"]]"##
+        );
+    }
 }
