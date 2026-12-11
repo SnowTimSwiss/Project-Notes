@@ -19,7 +19,7 @@ use glutin::display::{Display, DisplayApiPreference, GetGlDisplay, GlDisplay};
 use glutin::surface::{GlSurface, Surface, SurfaceAttributesBuilder, SwapInterval, WindowSurface};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use std::num::NonZeroU32;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use winit::application::ApplicationHandler;
 use winit::event::{ButtonSource, ElementState, MouseButton, MouseScrollDelta, PointerKind, PointerSource, TabletToolKind, WindowEvent};
@@ -98,6 +98,8 @@ struct Gl {
 }
 
 struct Shell<A: ShellApp> {
+    /// Von anderen Threads angeforderte Neuzeichnung (ctx.request_repaint aus Hintergrundarbeit).
+    repaint_at: Arc<Mutex<Option<Instant>>>,
     app: A,
     title: String,
     window: Option<Box<dyn Window>>,
@@ -122,6 +124,7 @@ struct Shell<A: ShellApp> {
 pub fn run<A: ShellApp + 'static>(title: &str, app: A, ctx: egui::Context) -> anyhow::Result<()> {
     let event_loop = EventLoop::new()?;
     let shell = Shell {
+        repaint_at: Arc::new(Mutex::new(None)),
         app,
         title: title.to_string(),
         window: None,
@@ -448,6 +451,20 @@ impl<A: ShellApp> ApplicationHandler for Shell<A> {
                 return;
             }
         }
+        {
+            // Hintergrund-Threads (Suche, PDF, Dateiwächter, Ton) wecken die Schleife.
+            let proxy = event_loop.create_proxy();
+            let at = self.repaint_at.clone();
+            self.ctx.set_request_repaint_callback(move |info| {
+                let when = Instant::now() + info.delay;
+                let mut g = at.lock().unwrap();
+                if g.map(|t| when < t).unwrap_or(true) {
+                    *g = Some(when);
+                }
+                drop(g);
+                proxy.wake_up();
+            });
+        }
         #[cfg(all(unix, not(target_os = "macos")))]
         {
             let proxy = event_loop.create_proxy();
@@ -705,6 +722,13 @@ impl<A: ShellApp> ApplicationHandler for Shell<A> {
 
     /// Der X11-Stift-Thread weckt die Schleife, sobald Ereignisse da sind.
     fn proxy_wake_up(&mut self, _event_loop: &dyn ActiveEventLoop) {
+        if let Some(t) = self.repaint_at.lock().unwrap().take() {
+            if t <= Instant::now() + std::time::Duration::from_millis(1) {
+                self.request_redraw();
+            } else if self.next_repaint.map(|n| t < n).unwrap_or(true) {
+                self.next_repaint = Some(t);
+            }
+        }
         #[cfg(all(unix, not(target_os = "macos")))]
         if self.x11_pen.as_ref().map(|x| x.has_pending()).unwrap_or(false) {
             self.request_redraw();

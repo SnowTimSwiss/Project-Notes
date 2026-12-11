@@ -6,6 +6,7 @@ mod assets;
 mod ink;
 mod shell;
 mod ui;
+mod watcher;
 
 fn main() -> anyhow::Result<()> {
     let ctx = egui::Context::default();

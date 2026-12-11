@@ -83,6 +83,7 @@ pub struct App {
     open_errors: (std::sync::mpsc::Sender<String>, std::sync::mpsc::Receiver<String>),
     ctx: egui::Context,
     recorder: Option<crate::audio::Recorder>,
+    watcher: Option<crate::watcher::Watcher>,
     tagspanel: tagspanel::TagsPanel,
     rail: rail::Rail,
     pages: pagelist::PageList,
@@ -119,6 +120,7 @@ impl App {
             open_errors: std::sync::mpsc::channel(),
             ctx: ctx.clone(),
             recorder: None,
+            watcher: None,
             tagspanel: Default::default(),
             ribbon: ribbon::Ribbon { searcher: Some(search::Searcher::new(ctx)), ..Default::default() },
             rail: rail::Rail::default(),
@@ -354,6 +356,61 @@ impl App {
             if yes {
                 (c.action)(&mut self.st);
             }
+        }
+    }
+
+    /// Dateiwächter an die Speicherorte anpassen und seine Meldungen verarbeiten (App.tsx).
+    fn watch_vault(&mut self) {
+        let roots = self.st.vault.space_roots();
+        if self.watcher.as_ref().map(|w| w.targets != roots).unwrap_or(true) {
+            let ctx = self.ctx.clone();
+            self.watcher = Some(crate::watcher::Watcher::start(roots, move || ctx.request_repaint()));
+        }
+        let Some(w) = &self.watcher else { return };
+        let changes: Vec<_> = w.rx.try_iter().collect();
+        let targets = w.targets.clone();
+        let own = |st: &State, p: &std::path::Path| st.own_writes.iter().any(|(q, t)| q == p && t.elapsed() < std::time::Duration::from_secs(2));
+        let mut tree = false;
+        for c in changes {
+            let file = match c {
+                crate::watcher::Change::Tree(paths) => {
+                    // Nur eigene Schreibvorgänge (atomares Umbenennen beim Speichern)? Dann nichts tun.
+                    if paths.is_empty() || paths.iter().any(|p| !own(&self.st, p)) {
+                        tree = true;
+                    }
+                    continue;
+                }
+                crate::watcher::Change::Page(f) => {
+                    match self.st.vault.abs(&f) {
+                        Ok(abs) if own(&self.st, &abs) => continue,
+                        _ => f,
+                    }
+                }
+                crate::watcher::Change::Chunk(abs) => {
+                    if own(&self.st, &abs) {
+                        continue;
+                    }
+                    let Some(page) = self.st.vault.ink.page_for_chunk(&abs) else { continue };
+                    let Some(f) = targets.iter().find_map(|(id, root)| crate::watcher::to_vault_path(id, root, &page)) else { continue };
+                    f
+                }
+            };
+            if self.st.current_file.as_deref() != Some(file.as_str()) {
+                continue;
+            }
+            if self.st.dirty {
+                self.st.set_notice("Diese Seite wurde auf einem anderen Gerät geändert. Beim nächsten Speichern wird die andere Fassung als Konfliktkopie aufbewahrt.", None);
+            } else {
+                if let (Ok(abs), Some(doc)) = (self.st.vault.abs(&file), self.st.doc.as_ref()) {
+                    self.st.vault.ink.forget(&abs, &doc.page.id);
+                }
+                self.canvas.editor = None;
+                self.st.editing_id = None;
+                self.st.reload_page();
+            }
+        }
+        if tree {
+            self.st.refresh_tree();
         }
     }
 
@@ -692,6 +749,7 @@ impl ShellApp for App {
             }
         }
         self.ribbon.font_size = self.canvas.editor.as_ref().map(|e| e.current_size() as u32);
+        self.watch_vault();
         if std::mem::take(&mut self.env.toggle_recording) {
             if self.recorder.is_some() {
                 self.stop_recording();

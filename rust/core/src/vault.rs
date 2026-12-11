@@ -121,6 +121,11 @@ impl Vault {
             .collect();
     }
 
+    /// Kennung und Ordner jedes erreichbaren Speicherorts (für den Dateiwächter).
+    pub fn space_roots(&self) -> Vec<(String, PathBuf)> {
+        self.spaces.iter().filter(|s| s.available).map(|s| (s.id.clone(), s.path.clone())).collect()
+    }
+
     pub fn space_infos(&mut self) -> Vec<SpaceInfo> {
         for s in &mut self.spaces {
             s.available = s.path.is_dir();
