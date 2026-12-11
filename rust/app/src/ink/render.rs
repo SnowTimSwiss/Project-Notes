@@ -48,16 +48,21 @@ pub fn tessellate_outline(outline: &[[f64; 2]], rgba: [u8; 4]) -> StrokeMesh {
     b.end(true);
     let path = b.build();
     let mut buffers: VertexBuffers<Vertex, u32> = VertexBuffers::new();
-    let mut tess = FillTessellator::new();
+    // Ein Zerleger pro Thread: spart beim Öffnen tausender Striche die Speicheranforderungen.
+    thread_local! {
+        static TESS: std::cell::RefCell<FillTessellator> = std::cell::RefCell::new(FillTessellator::new());
+    }
     let opts = FillOptions::default().with_fill_rule(FillRule::NonZero).with_tolerance(0.05);
-    let _ = tess.tessellate_path(
-        &path,
-        &opts,
-        &mut BuffersBuilder::new(&mut buffers, |v: FillVertex| {
-            let p = v.position();
-            Vertex { x: p.x, y: p.y, rgba }
-        }),
-    );
+    TESS.with_borrow_mut(|tess| {
+        let _ = tess.tessellate_path(
+            &path,
+            &opts,
+            &mut BuffersBuilder::new(&mut buffers, |v: FillVertex| {
+                let p = v.position();
+                Vertex { x: p.x, y: p.y, rgba }
+            }),
+        );
+    });
     StrokeMesh { verts: buffers.vertices, indices: buffers.indices }
 }
 
@@ -107,6 +112,38 @@ struct Gpu {
     index_cap: usize,
     live_version: u64,
     live_count: i32,
+    /// Pro hochgeladenem Strich: erster Index, Anzahl Indizes, Rahmen in Seitenkoordinaten.
+    ranges: Vec<StrokeRange>,
+    /// Wiederverwendeter Puffer für die sichtbaren Bereiche eines Bilds.
+    visible: Vec<(u32, u32)>,
+}
+
+#[derive(Clone, Copy)]
+struct StrokeRange {
+    first: u32,
+    count: u32,
+    bbox: [f32; 4],
+}
+
+fn mesh_bbox(m: &StrokeMesh) -> [f32; 4] {
+    m.verts.iter().fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |b, v| [b[0].min(v.x), b[1].min(v.y), b[2].max(v.x), b[3].max(v.y)])
+}
+
+/// Zusammenhängende Index-Bereiche der Striche, die `view` (Seitenkoordinaten) berühren, in
+/// Zeichenreihenfolge. Kleine Lücken unsichtbarer Striche werden mitgezeichnet, damit es bei
+/// verstreuten Strichen nicht viele kleine Zeichenaufrufe werden.
+fn visible_ranges(ranges: &[StrokeRange], view: [f32; 4], out: &mut Vec<(u32, u32)>) {
+    const MERGE_GAP: u32 = 6000;
+    out.clear();
+    for r in ranges {
+        if r.count == 0 || r.bbox[2] < view[0] || r.bbox[0] > view[2] || r.bbox[3] < view[1] || r.bbox[1] > view[3] {
+            continue;
+        }
+        match out.last_mut() {
+            Some((first, count)) if r.first - (*first + *count) <= MERGE_GAP => *count = r.first + r.count - *first,
+            _ => out.push((r.first, r.count)),
+        }
+    }
 }
 
 pub struct InkRenderer {
@@ -150,6 +187,13 @@ void main() {
 impl InkRenderer {
     pub fn new() -> InkRenderer {
         InkRenderer { scene: Arc::new(Mutex::new(InkScene::default())), gpu: Arc::new(Mutex::new(None)) }
+    }
+
+    /// Der OpenGL-Kontext ist neu (GPU-Reset): Shader und Puffer im nächsten Bild neu anlegen und
+    /// alle Striche neu hochladen. Die alten Namen gehören zum verlorenen Kontext und werden nicht
+    /// mehr angefasst.
+    pub fn gpu_lost(&self) {
+        *self.gpu.lock().unwrap() = None;
     }
 
     /// Fügt den Zeichen-Rückruf für diese Fläche in egui ein.
@@ -229,6 +273,8 @@ impl Gpu {
                 index_cap: 0,
                 live_version: u64::MAX,
                 live_count: 0,
+                ranges: Vec::new(),
+                visible: Vec::new(),
             })
         }
     }
@@ -275,6 +321,15 @@ impl Gpu {
                 gl.buffer_sub_data_u8_slice(glow::ARRAY_BUFFER, 0, as_bytes(&all_v));
                 gl.buffer_data_size(glow::ELEMENT_ARRAY_BUFFER, (self.index_cap * 4) as i32, glow::DYNAMIC_DRAW);
                 gl.buffer_sub_data_u8_slice(glow::ELEMENT_ARRAY_BUFFER, 0, as_bytes(&all_i));
+            }
+            if !appended {
+                self.ranges.clear();
+            }
+            let mut first = self.ranges.last().map(|r| r.first + r.count).unwrap_or(0);
+            for (_, m) in &scene.strokes[self.ranges.len()..] {
+                let count = m.indices.len() as u32;
+                self.ranges.push(StrokeRange { first, count, bbox: mesh_bbox(m) });
+                first += count;
             }
             self.vert_count = total_v;
             self.index_count = total_i as i32;
@@ -338,7 +393,22 @@ impl Gpu {
                 gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.vbo));
                 gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(self.ibo));
                 self.bind_attribs(gl);
-                gl.draw_elements(glow::TRIANGLES, self.index_count, glow::UNSIGNED_INT, 0);
+                // Nur Striche zeichnen, die im Bild liegen (Rahmen der Fläche in Seitenkoordinaten,
+                // mit etwas Rand). Reihenfolge und Überblendung bleiben dieselben.
+                let z = scene.zoom.max(1e-6);
+                let margin = 2.0 / z;
+                let view = [
+                    -scene.tx / z - margin,
+                    -scene.ty / z - margin,
+                    (vp.width_px as f32 / ppp - scene.tx) / z + margin,
+                    (vp.height_px as f32 / ppp - scene.ty) / z + margin,
+                ];
+                let mut visible = std::mem::take(&mut self.visible);
+                visible_ranges(&self.ranges, view, &mut visible);
+                for &(first, count) in &visible {
+                    gl.draw_elements(glow::TRIANGLES, count as i32, glow::UNSIGNED_INT, first as i32 * 4);
+                }
+                self.visible = visible;
             }
             if self.live_count > 0 {
                 gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.live_vbo));
@@ -362,7 +432,8 @@ fn as_bytes<T: Copy>(v: &[T]) -> &[u8] {
 /// Cache: Strich-ID + Inhalt → Netz. Unveränderte Striche werden nie neu zerlegt.
 #[derive(Default)]
 pub struct MeshCache {
-    map: HashMap<String, (u64, Arc<StrokeMesh>)>,
+    /// Strich (derselbe `Arc` = sicher unverändert), Inhalts-Hash, Netz.
+    map: HashMap<String, (Arc<Stroke>, u64, Arc<StrokeMesh>)>,
 }
 
 fn stroke_hash(s: &Stroke) -> u64 {
@@ -379,21 +450,63 @@ fn stroke_hash(s: &Stroke) -> u64 {
 }
 
 impl MeshCache {
-    pub fn get(&mut self, s: &Stroke) -> Arc<StrokeMesh> {
-        let h = stroke_hash(s);
-        if let Some((hh, m)) = self.map.get(&s.id) {
-            if *hh == h {
-                return m.clone();
-            }
-        }
-        let m = Arc::new(mesh_for_stroke(s, true));
-        self.map.insert(s.id.clone(), (h, m.clone()));
-        m
+    fn cached(&self, s: &Arc<Stroke>) -> Option<Arc<StrokeMesh>> {
+        let (old, hh, m) = self.map.get(&s.id)?;
+        (Arc::ptr_eq(old, s) || *hh == stroke_hash(s)).then(|| m.clone())
     }
+
+    /// Netze aller Striche in Reihenfolge. Was fehlt, wird auf alle Kerne verteilt zerlegt
+    /// (beim Öffnen einer Seite mit viel Handschrift).
+    pub fn meshes(&mut self, strokes: &[Arc<Stroke>]) -> Vec<(String, Arc<StrokeMesh>)> {
+        let mut out: Vec<Option<Arc<StrokeMesh>>> = strokes.iter().map(|s| self.cached(s)).collect();
+        let missing: Vec<usize> = (0..strokes.len()).filter(|&i| out[i].is_none()).collect();
+        let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).min(16);
+        let made: Vec<(usize, StrokeMesh)> = if missing.len() < 64 || threads < 2 {
+            missing.iter().map(|&i| (i, mesh_for_stroke(&strokes[i], true))).collect()
+        } else {
+            let chunk = missing.len().div_ceil(threads);
+            std::thread::scope(|sc| {
+                let jobs: Vec<_> = missing
+                    .chunks(chunk)
+                    .map(|part| sc.spawn(move || part.iter().map(|&i| (i, mesh_for_stroke(&strokes[i], true))).collect::<Vec<_>>()))
+                    .collect();
+                jobs.into_iter().flat_map(|j| j.join().unwrap_or_default()).collect()
+            })
+        };
+        for (i, m) in made {
+            let m = Arc::new(m);
+            let s = &strokes[i];
+            self.map.insert(s.id.clone(), (s.clone(), stroke_hash(s), m.clone()));
+            out[i] = Some(m);
+        }
+        strokes.iter().zip(out).map(|(s, m)| (s.id.clone(), m.unwrap_or_default())).collect()
+    }
+
     pub fn retain(&mut self, ids: &std::collections::HashSet<&str>) {
         self.map.retain(|k, _| ids.contains(k.as_str()));
     }
     pub fn clear(&mut self) {
         self.map.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn visible_ranges_keep_order_and_skip_far_strokes() {
+        let r = |first, count, y: f32| StrokeRange { first, count, bbox: [0.0, y, 10.0, y + 10.0] };
+        // 0 und 1 sichtbar, 2 weit weg (grosse Lücke), 3 sichtbar
+        let ranges = [r(0, 30, 0.0), r(30, 30, 20.0), r(60, 9000, 5000.0), r(9060, 30, 40.0)];
+        let mut out = Vec::new();
+        visible_ranges(&ranges, [0.0, 0.0, 100.0, 100.0], &mut out);
+        assert_eq!(out, vec![(0, 60), (9060, 30)]);
+        // kleine Lücke wird mitgezeichnet statt einen weiteren Aufruf zu machen
+        let ranges = [r(0, 30, 0.0), r(30, 30, 5000.0), r(60, 30, 40.0)];
+        visible_ranges(&ranges, [0.0, 0.0, 100.0, 100.0], &mut out);
+        assert_eq!(out, vec![(0, 90)]);
+        visible_ranges(&ranges, [0.0, 9000.0, 100.0, 9100.0], &mut out);
+        assert!(out.is_empty());
     }
 }

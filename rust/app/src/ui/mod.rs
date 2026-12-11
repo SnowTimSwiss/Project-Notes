@@ -880,6 +880,15 @@ impl App {
 }
 
 impl ShellApp for App {
+    fn on_gpu_reset(&mut self) {
+        self.env.icons = icons::Icons::default();
+        self.canvas.gpu_lost();
+        self.ai.gpu_lost();
+        if let Some(e) = &mut self.export {
+            e.gpu_lost();
+        }
+    }
+
     fn update(&mut self, ui: &mut Ui, pen: &[PenEvent], out: &mut FrameOutput) {
         if self.styled_dark != Some(self.st.dark) {
             self.env.pal = if self.st.dark { Palette::dark() } else { Palette::light() };

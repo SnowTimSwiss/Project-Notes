@@ -30,6 +30,37 @@ beides fast nur Software-OpenGL (llvmpipe) dieses Testrechners; mit einer (i)GPU
 Die Electron-Paketgrössen stammen aus dem Release v26.8.3. Den Windows-Installer der Rust-Fassung
 gibt es erst nach dem ersten Release-Lauf; das Programm allein ist unter Linux 29 MB gross.
 
+## Viel Geschriebenes
+
+Stress-Seite aus `bench/mkheavy.py`: 12 000 Striche mit Druck (420 000 Punkte, etwa 28 A4-Seiten
+Handschrift, gespeichert wie von der App in 48 Häppchen unter `.strokes/`) und 120 Textblöcke.
+`bench/heavy.sh` misst mit `PROJECT_NOTES_TRACE_FRAMES=1` die Zeit, die die App pro Bild selbst
+braucht (Oberfläche aufbauen, zerlegen, GL-Befehle absetzen; ohne Puffertausch):
+
+| App-Zeit pro Bild (Median / 95 %) | vorher | jetzt |
+|---|---:|---:|
+| Scrollen | 29,0 / 35,2 ms | 4,9 / 6,2 ms |
+| Zoomen | 33,3 / 49,5 ms | 4,4 / 22,1 ms |
+| Schreiben mit der Maus | 27,7 / 38,1 ms | 1,9 / 2,9 ms |
+| Seite öffnen (Einlesen + Zerlegen + Hochladen) | ≈ 160 + 440 + 110 ms | ≈ 60 + 120 + 80 ms |
+
+Was sich geändert hat, ohne dass sich am Bild etwas ändert (alt und neu sind an mehreren
+Scrollpositionen pixelgleich):
+
+- **Nur sichtbare Striche zeichnen.** Vorher ging in jedem Bild der ganze Vertex-Puffer an die
+  GPU, auch alles ausserhalb des Fensters. Jetzt kennt der Renderer den Rahmen jedes Strichs und
+  zeichnet nur die Index-Bereiche, die ins Bild ragen, in derselben Reihenfolge.
+- **Tinten-Häppchen direkt einlesen** statt über `serde_json::Value` (etwa dreimal so schnell).
+  Ist ein Strich kaputt, liest die App das Häppchen wie bisher tolerant und lässt nur ihn weg.
+- **Striche beim Öffnen auf alle Kerne verteilt zerlegen**, mit einem Zerleger pro Thread.
+  Unveränderte Striche erkennt der Cache jetzt am selben `Arc`, ohne alle Punkte neu zu hashen.
+
+Zum Vergleich mit Electron auf derselben Seite (CPU-Sekunden, ganzer Prozessbaum, ohne GPU):
+Öffnen 0,9 / 0,6 s, Scrollen 35,9 / 2,1 s, Schreiben 11,4 / 3,9 s, Speicher 497 / 627 MB. Das
+ist dasselbe Bild wie im Abschnitt unten: Die Summe ist fast ganz Software-OpenGL für das ganze
+Fenster in jedem Bild (die Rust-Fassung zeichnet jetzt auch mehr Bilder pro Sekunde, weil jedes
+billiger ist). Mit einer GPU, auch einer iGPU, bleiben davon die 2–5 ms App-Zeit pro Bild.
+
 ## Scrollen ohne GPU
 
 Ohne Grafikkarte ist die Rust-Fassung beim Scrollen und Zoomen deutlich teurer. Die Zeit liegt zu
@@ -56,6 +87,7 @@ Xvfb :99 -screen 0 1400x900x24 &
 rust/progress/bench/start.sh rust      # ms bis Fenster, ms bis Oberfläche
 rust/progress/bench/run.sh rust        # Fenster, Seite öffnen, PSS MB, CPU % Leerlauf, Prozesse
 rust/progress/bench/scroll.sh rust     # CPU-Sekunden für 80 Mausrad-Schritte
+rust/progress/bench/heavy.sh           # Stress-Seite: App-Zeit pro Bild je Phase (legt sie selbst an)
 ```
 
 Für Electron dasselbe mit `electron` (vorher `npm ci && npx electron-vite build`). Die

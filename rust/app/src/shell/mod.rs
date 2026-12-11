@@ -14,11 +14,13 @@ mod pen_x11;
 
 use egui::{pos2, vec2, Pos2};
 use glutin::config::{ConfigTemplateBuilder, GlConfig};
-use glutin::context::{ContextApi, ContextAttributesBuilder, NotCurrentGlContext, PossiblyCurrentContext, Version};
+use egui_glow::glow::{self, HasContext};
+use glutin::context::{ContextApi, ContextAttributesBuilder, NotCurrentGlContext, PossiblyCurrentContext, Robustness, Version};
 use glutin::display::{Display, DisplayApiPreference, GetGlDisplay, GlDisplay};
 use glutin::surface::{GlSurface, Surface, SurfaceAttributesBuilder, SwapInterval, WindowSurface};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use std::num::NonZeroU32;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use winit::application::ApplicationHandler;
@@ -103,12 +105,56 @@ pub trait ShellApp {
     }
     /// Ergebnis eines `OffscreenReq` (None: konnte nicht gezeichnet werden).
     fn on_offscreen(&mut self, _id: u64, _image: Option<egui::ColorImage>) {}
+    /// OpenGL wurde neu aufgebaut: eigene Texturen und GL-Objekte sind weg und müssen beim
+    /// nächsten Zeichnen neu entstehen.
+    fn on_gpu_reset(&mut self) {}
 }
 
 struct Gl {
     context: PossiblyCurrentContext,
     surface: Surface<WindowSurface>,
     painter: egui_glow::Painter,
+    /// `glGetGraphicsResetStatus`, wenn der Kontext Resets meldet (Robustness).
+    reset_status: Option<unsafe extern "system" fn() -> u32>,
+}
+
+impl Gl {
+    /// true, wenn der Treiber den Kontext verloren hat (GPU-Reset, Treiber neu gestartet).
+    fn lost(&self) -> bool {
+        // SAFETY: Funktion aus dem aktuellen Kontext, ohne Argumente.
+        self.reset_status.map(|f| unsafe { f() } != glow::NO_ERROR).unwrap_or(false)
+    }
+}
+
+/// Erholung nach einem GPU-Reset (wie `src/main/display.ts` der Electron-Fassung).
+///
+/// Unter Linux setzt z. B. amdgpu die Karte beim Aufwachen aus dem Standby hart zurück. Danach
+/// zeigt ein Fenster eine leere Fläche oder ein eingefrorenes altes Bild, weil es in einen
+/// Kontext zeichnet, den es nicht mehr gibt. Drei Auslöser bauen OpenGL deshalb neu auf:
+/// der Treiber meldet den Reset (Kontext mit Robustness, Abfrage vor jedem Bild), das System
+/// wacht aus dem Standby auf (sofort und nach zwei Sekunden noch einmal, weil der Compositor
+/// die Fläche oft erst kurz danach wieder hergibt) und F5 von Hand.
+const RESUME_RETRIES_MS: [u64; 2] = [0, 2000];
+
+/// Merkt das Aufwachen aus dem Standby: Die monotone Uhr steht im Standby still, die Systemuhr
+/// läuft weiter. Läuft sie in einem Takt deutlich mehr als die monotone, lag ein Standby dazwischen.
+fn watch_resume(on_resume: impl Fn() + Send + 'static) {
+    let _ = std::thread::Builder::new().name("standby".into()).spawn(move || {
+        let tick = std::time::Duration::from_secs(2);
+        let mut mono = Instant::now();
+        let mut wall = std::time::SystemTime::now();
+        loop {
+            std::thread::sleep(tick);
+            let (m, w) = (Instant::now(), std::time::SystemTime::now());
+            let dm = m.duration_since(mono);
+            let dw = w.duration_since(wall).unwrap_or_default();
+            if dw > dm + std::time::Duration::from_secs(4) {
+                on_resume();
+            }
+            mono = m;
+            wall = w;
+        }
+    });
 }
 
 /// Die App entsteht in einem eigenen Thread, während hier Fenster und OpenGL angelegt werden;
@@ -156,6 +202,13 @@ struct Shell<A: ShellApp> {
     pen_down: bool,
     #[cfg(all(unix, not(target_os = "macos")))]
     x11_pen: Option<pen_x11::X11Pen>,
+    /// Geplante Neuaufbauten von OpenGL (Zeitpunkt, Grund).
+    restore_at: Vec<(Instant, &'static str)>,
+    /// Vom Standby-Wächter gesetzt.
+    resumed: Arc<AtomicBool>,
+    /// Wechselt bei jedem Neuaufbau: egui baut seinen Schriftatlas neu, wenn sich die maximale
+    /// Texturgrösse ändert, und schickt ihn dann vollständig an den neuen Kontext.
+    atlas_flip: bool,
 }
 
 /// Die Zwischenablage wird erst beim ersten Kopieren oder Einfügen geöffnet: unter X11 kostet das
@@ -193,6 +246,9 @@ pub fn run<A: ShellApp + Send + 'static>(title: &str, make_app: impl FnOnce() ->
         pen_down: false,
         #[cfg(all(unix, not(target_os = "macos")))]
         x11_pen: None,
+        restore_at: Vec::new(),
+        resumed: Arc::new(AtomicBool::new(false)),
+        atlas_flip: false,
     };
     event_loop.run_app(Box::new(shell))?;
     Ok(())
@@ -221,23 +277,23 @@ fn create_gl(window: &dyn Window) -> anyhow::Result<Gl> {
     };
     let config = pick(4).or_else(|| pick(0)).ok_or_else(|| anyhow::anyhow!("Keine passende OpenGL-Konfiguration gefunden"))?;
 
-    let attempts = [
-        ContextAttributesBuilder::new().build(Some(raw_window)),
-        ContextAttributesBuilder::new()
-            .with_context_api(ContextApi::Gles(Some(Version::new(3, 0))))
-            .build(Some(raw_window)),
-        ContextAttributesBuilder::new()
-            .with_context_api(ContextApi::Gles(Some(Version::new(2, 0))))
-            .build(Some(raw_window)),
-    ];
+    // Zuerst jeweils mit Robustness, damit der Treiber einen GPU-Reset meldet statt still
+    // weiterzumachen; ohne, wo es das nicht gibt.
+    let apis = [None, Some(ContextApi::Gles(Some(Version::new(3, 0)))), Some(ContextApi::Gles(Some(Version::new(2, 0))))];
     let mut not_current = None;
-    for a in &attempts {
-        if let Ok(c) = unsafe { display.create_context(&config, a) } {
-            not_current = Some(c);
-            break;
+    'outer: for api in apis {
+        for robust in [Robustness::RobustLoseContextOnReset, Robustness::NotRobust] {
+            let mut b = ContextAttributesBuilder::new().with_robustness(robust);
+            if let Some(api) = api {
+                b = b.with_context_api(api);
+            }
+            if let Ok(c) = unsafe { display.create_context(&config, &b.build(Some(raw_window))) } {
+                not_current = Some((c, robust == Robustness::RobustLoseContextOnReset));
+                break 'outer;
+            }
         }
     }
-    let not_current = not_current.ok_or_else(|| anyhow::anyhow!("OpenGL-Kontext konnte nicht angelegt werden"))?;
+    let (not_current, robust) = not_current.ok_or_else(|| anyhow::anyhow!("OpenGL-Kontext konnte nicht angelegt werden"))?;
 
     let size = window.surface_size();
     let attrs = SurfaceAttributesBuilder::<WindowSurface>::new().build(
@@ -252,9 +308,28 @@ fn create_gl(window: &dyn Window) -> anyhow::Result<Gl> {
     let gl = unsafe {
         egui_glow::glow::Context::from_loader_function_cstr(|s| config.display().get_proc_address(s) as *const _)
     };
+    let reset_status = if robust && has_reset_status(&gl) {
+        [c"glGetGraphicsResetStatus", c"glGetGraphicsResetStatusKHR", c"glGetGraphicsResetStatusARB", c"glGetGraphicsResetStatusEXT"]
+            .iter()
+            .map(|n| config.display().get_proc_address(n))
+            .find(|p| !p.is_null())
+            // SAFETY: Zeiger auf die GL-Funktion `GLenum glGetGraphicsResetStatus(void)`.
+            .map(|p| unsafe { std::mem::transmute::<*const std::ffi::c_void, unsafe extern "system" fn() -> u32>(p) })
+    } else {
+        None
+    };
     let painter = egui_glow::Painter::new(Arc::new(gl), "", None, false)
         .map_err(|e| anyhow::anyhow!("egui-Renderer: {e}"))?;
-    Ok(Gl { context, surface, painter })
+    crate::mark(if reset_status.is_some() { "Kontext meldet GPU-Resets" } else { "Kontext ohne Reset-Meldung" });
+    Ok(Gl { context, surface, painter, reset_status })
+}
+
+/// Kennt der Kontext `glGetGraphicsResetStatus` (GL 4.5, GLES 3.2 oder eine Robustness-Erweiterung)?
+fn has_reset_status(gl: &glow::Context) -> bool {
+    let v = gl.version();
+    let core = if v.is_embedded { (v.major, v.minor) >= (3, 2) } else { (v.major, v.minor) >= (4, 5) };
+    let ext = gl.supported_extensions();
+    core || ["GL_KHR_robustness", "GL_ARB_robustness", "GL_EXT_robustness"].iter().any(|e| ext.contains(*e))
 }
 
 impl<A: ShellApp> Shell<A> {
@@ -295,6 +370,13 @@ impl<A: ShellApp> Shell<A> {
         }
         let native_ppp = window.scale_factor() as f32;
 
+        if self.gl.as_ref().map(|g| g.lost()).unwrap_or(false) {
+            self.rebuild_gl("Treiber meldet GPU-Reset");
+        }
+        if self.window.is_none() {
+            return;
+        }
+
         #[cfg(all(unix, not(target_os = "macos")))]
         if let Some(x) = &mut self.x11_pen {
             let ppp = native_ppp * self.ctx.zoom_factor();
@@ -323,7 +405,7 @@ impl<A: ShellApp> Shell<A> {
             time: Some(self.now()),
             events: std::mem::take(&mut self.events),
             focused: self.focused,
-            max_texture_side: Some(self.gl.as_ref().map(|g| g.painter.max_texture_side()).unwrap_or(2048)),
+            max_texture_side: Some(self.gl.as_ref().map(|g| g.painter.max_texture_side()).unwrap_or(2048) - self.atlas_flip as usize),
             ..Default::default()
         };
         raw.viewports.insert(egui::ViewportId::ROOT, viewport);
@@ -331,7 +413,9 @@ impl<A: ShellApp> Shell<A> {
         let pen = std::mem::take(&mut self.pen);
         let mut out = FrameOutput::default();
         let app = self.app.get();
+        let t_build = Instant::now();
         let full = self.ctx.run_ui(raw, |ui| app.update(ui, &pen, &mut out));
+        let d_build = t_build.elapsed();
         self.frames += 1;
         if self.frames <= 3 {
             crate::mark(&format!("Bild {} gebaut", self.frames));
@@ -348,7 +432,11 @@ impl<A: ShellApp> Shell<A> {
         self.handle_platform_output(full.platform_output);
 
         let ppp = full.pixels_per_point;
+        let t_tess = Instant::now();
         let prims = self.ctx.tessellate(full.shapes, ppp);
+        let d_tess = t_tess.elapsed();
+        let t_paint = Instant::now();
+        let mut d_swap = std::time::Duration::ZERO;
         let mut pending_offscreen: Vec<(u64, Option<egui::ColorImage>)> = Vec::new();
         if self.gl.is_none() {
             pending_offscreen.extend(out.offscreen.drain(..).map(|r| (r.id, None)));
@@ -374,12 +462,24 @@ impl<A: ShellApp> Shell<A> {
             if let Some(w) = &self.window {
                 w.pre_present_notify();
             }
-            let _ = gl.surface.swap_buffers(&gl.context);
+            let t_swap = Instant::now();
+            let swapped = gl.surface.swap_buffers(&gl.context);
+            d_swap = t_swap.elapsed();
             if self.frames <= 3 {
                 crate::mark(&format!("Bild {} gezeigt", self.frames));
             }
+            if let Err(e) = swapped {
+                if e.error_kind() == glutin::error::ErrorKind::ContextLost || gl.lost() {
+                    self.schedule_restore(0, "Kontext beim Anzeigen verloren");
+                }
+            }
         }
 
+        if crate::trace_frames() {
+            let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0;
+            let d_paint = t_paint.elapsed() - d_swap;
+            eprintln!("[bild] {:.2} {:.2} {:.2} {:.2}", ms(d_build), ms(d_tess), ms(d_paint), ms(d_swap));
+        }
         for (id, image) in pending_offscreen {
             self.app.get().on_offscreen(id, image);
         }
@@ -406,6 +506,38 @@ impl<A: ShellApp> Shell<A> {
         if out.close {
             self.close_now();
         }
+    }
+
+    fn schedule_restore(&mut self, after_ms: u64, reason: &'static str) {
+        self.restore_at.push((Instant::now() + std::time::Duration::from_millis(after_ms), reason));
+    }
+
+    /// Legt Kontext, Zeichenfläche und Renderer neu an und lässt egui und die App alles
+    /// Grafische neu hochladen. Klappt es nicht (Grafik noch nicht wieder da), folgt ein neuer
+    /// Versuch.
+    fn rebuild_gl(&mut self, reason: &str) {
+        let Some(window) = self.window.as_ref() else { return };
+        eprintln!("[display] Fensterinhalt wird neu aufgebaut ({reason})");
+        if let Some(mut old) = self.gl.take() {
+            if !old.lost() {
+                old.painter.destroy();
+            }
+            // Erst die Zeichenfläche, dann der Kontext.
+            drop(old.surface);
+            drop(old.context);
+        }
+        match create_gl(window.as_ref()) {
+            Ok(gl) => {
+                self.gl = Some(gl);
+                self.atlas_flip = !self.atlas_flip;
+                self.app.get().on_gpu_reset();
+            }
+            Err(e) => {
+                eprintln!("[display] OpenGL noch nicht bereit: {e}");
+                self.schedule_restore(500, "neuer Versuch");
+            }
+        }
+        self.request_redraw();
     }
 
     fn handle_platform_output(&mut self, out: egui::PlatformOutput) {
@@ -559,6 +691,14 @@ impl<A: ShellApp> ApplicationHandler for Shell<A> {
             let proxy = event_loop.create_proxy();
             self.x11_pen = pen_x11::X11Pen::attach(window.as_ref(), self.start, Box::new(move || proxy.wake_up()));
         }
+        {
+            let proxy = event_loop.create_proxy();
+            let flag = self.resumed.clone();
+            watch_resume(move || {
+                flag.store(true, Ordering::SeqCst);
+                proxy.wake_up();
+            });
+        }
         window.request_redraw();
         self.window = Some(window);
     }
@@ -611,7 +751,10 @@ impl<A: ShellApp> ApplicationHandler for Shell<A> {
                 if pressed {
                     if let Some(k) = key.or(physical) {
                         let m = self.modifiers;
-                        if m.command && k == egui::Key::V && !m.shift {
+                        if k == egui::Key::F5 && !m.any() {
+                            // Notausgang von Hand, falls doch einmal etwas hängen bleibt.
+                            self.schedule_restore(0, "F5 gedrückt");
+                        } else if m.command && k == egui::Key::V && !m.shift {
                             self.paste();
                         } else if m.command && k == egui::Key::C && !m.alt {
                             self.events.push(egui::Event::Copy);
@@ -811,6 +954,11 @@ impl<A: ShellApp> ApplicationHandler for Shell<A> {
 
     /// Der X11-Stift-Thread weckt die Schleife, sobald Ereignisse da sind.
     fn proxy_wake_up(&mut self, _event_loop: &dyn ActiveEventLoop) {
+        if self.resumed.swap(false, Ordering::SeqCst) {
+            for ms in RESUME_RETRIES_MS {
+                self.schedule_restore(ms, "Standby beendet");
+            }
+        }
         if let Some(t) = self.repaint_at.lock().unwrap().take() {
             if t <= Instant::now() + std::time::Duration::from_millis(1) {
                 self.request_redraw();
@@ -826,6 +974,22 @@ impl<A: ShellApp> ApplicationHandler for Shell<A> {
 
     fn about_to_wait(&mut self, event_loop: &dyn ActiveEventLoop) {
         use winit::event_loop::ControlFlow;
+        let now = Instant::now();
+        if let Some(i) = self.restore_at.iter().position(|(t, _)| *t <= now) {
+            let (_, reason) = self.restore_at.remove(i);
+            // Mehrere fällige Anlässe zugleich: einmal neu aufbauen reicht.
+            self.restore_at.retain(|(t, _)| *t > now);
+            self.rebuild_gl(reason);
+        }
+        let next_restore = self.restore_at.iter().map(|(t, _)| *t).min();
+        let next = match (self.next_repaint, next_restore) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        if next_restore.is_some() && next == next_restore {
+            event_loop.set_control_flow(ControlFlow::WaitUntil(next.unwrap()));
+            return;
+        }
         match self.next_repaint {
             Some(t) if t <= Instant::now() => {
                 self.next_repaint = None;

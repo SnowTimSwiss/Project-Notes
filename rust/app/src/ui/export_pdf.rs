@@ -218,6 +218,10 @@ pub enum Step {
 }
 
 impl Export {
+    pub fn gpu_lost(&mut self) {
+        self.canvas.gpu_lost();
+    }
+
     pub fn new(scope: Scope, files: Vec<String>) -> Export {
         Export { scope, files, index: 0, canvas: Canvas::default(), page: None, waiting: None, next_id: 1, images: Vec::new(), error: None, retries: 0 }
     }

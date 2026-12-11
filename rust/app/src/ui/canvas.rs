@@ -259,6 +259,16 @@ impl Canvas {
         best.cloned()
     }
 
+    /// Nach einem GPU-Reset: alles, was auf der Grafikkarte lag, wird beim nächsten Zeichnen neu
+    /// erzeugt (Bilder, PDF-Seiten, Tinte).
+    pub fn gpu_lost(&mut self) {
+        self.images.clear();
+        self.pdf = None;
+        if let Some(r) = &self.renderer {
+            r.gpu_lost();
+        }
+    }
+
     fn sync_ink(&mut self, st: &State) {
         let Some(doc) = &st.doc else { return };
         let r = self.renderer.get_or_insert_with(InkRenderer::new);
@@ -267,7 +277,7 @@ impl Canvas {
         }
         self.ink_rev = doc.ink_rev;
         self.ink_page = doc.page.id.clone();
-        let strokes: Vec<(String, Arc<crate::ink::render::StrokeMesh>)> = doc.strokes.iter().map(|s| (s.id.clone(), self.meshes.get(s))).collect();
+        let strokes = self.meshes.meshes(&doc.strokes);
         let ids: HashSet<&str> = doc.strokes.iter().map(|s| s.id.as_str()).collect();
         self.meshes.retain(&ids);
         let mut scene = r.scene.lock().unwrap();

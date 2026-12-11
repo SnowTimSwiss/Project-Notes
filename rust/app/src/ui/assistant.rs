@@ -132,6 +132,10 @@ pub struct Assistant {
 }
 
 impl Assistant {
+    pub fn gpu_lost(&mut self) {
+        self.canvas.gpu_lost();
+    }
+
     pub fn new(st: &State) -> Assistant {
         let (bridge_tx, bridge_rx) = channel();
         Assistant {

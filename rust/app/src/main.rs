@@ -23,6 +23,12 @@ pub fn mark(what: &str) {
     }
 }
 
+/// `PROJECT_NOTES_TRACE_FRAMES=1`: pro Bild die Zeiten für Aufbau, Zerlegen, Zeichnen und Anzeigen.
+pub fn trace_frames() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("PROJECT_NOTES_TRACE_FRAMES").is_some())
+}
+
 fn main() -> anyhow::Result<()> {
     START.get_or_init(std::time::Instant::now);
     mark("main");

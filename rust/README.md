@@ -49,3 +49,4 @@ Flatpak: `flatpak-builder --user --install build packaging/flatpak/ch.tim.projec
 - `PROJECT_NOTES_UPDATE_FEED`: andere Update-Quelle als GitHub (Tests)
 - `PROJECT_NOTES_PACKAGE_TYPE`: Installationsart erzwingen (`deb`, `rpm`, `appimage`, `nsis`, `flatpak`)
 - `PROJECT_NOTES_TRACE_START`: Zeitpunkte der Startschritte auf stderr ausgeben
+- `PROJECT_NOTES_TRACE_FRAMES`: pro Bild die Zeiten für Aufbau, Zerlegen, Zeichnen und Anzeigen ausgeben
