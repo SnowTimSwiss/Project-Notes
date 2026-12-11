@@ -110,6 +110,7 @@ pub struct App {
     /// Laufender PDF-Export.
     export: Option<export_pdf::Export>,
     ai: assistant::Assistant,
+    updates: crate::updater::Updater,
     /// Die Zeichenfläche im letzten Bild (für den sichtbaren Ausschnitt).
     stage: Rect,
     /// Fehler beim Öffnen von Anlagen (das Öffnen läuft in einem eigenen Thread).
@@ -159,6 +160,10 @@ impl App {
             pending_external: Vec::new(),
             export: None,
             ai,
+            updates: {
+                let c = ctx.clone();
+                crate::updater::Updater::start(std::sync::Arc::new(move || c.request_repaint()))
+            },
             stage: Rect::NOTHING,
             open_errors: std::sync::mpsc::channel(),
             ctx: ctx.clone(),
@@ -343,6 +348,153 @@ impl App {
             }
         }
         h
+    }
+
+    /// Hinweis auf eine neue Version (UpdateBanner.tsx): unten links, schwebend.
+    fn update_banner(&mut self, ui: &mut Ui) {
+        use crate::updater::Status;
+        let Some(status) = self.updates.status() else { return };
+        let key = format!("{}:{}", status.kind(), status.version());
+        if self.st.settings.ui("updateDismissed").and_then(|v| v.as_str()) == Some(key.as_str()) {
+            return;
+        }
+        let p = self.env.pal.clone();
+        let screen = ui.ctx().content_rect();
+        let w = 460f32.min(screen.width() - 32.0);
+        let mb = |b: f64| if b < 10.0 * 1024.0 * 1024.0 { format!("{:.1}", b / 1024.0 / 1024.0) } else { format!("{:.0}", b / 1024.0 / 1024.0) };
+        let done = matches!(status, Status::Installed { .. });
+        enum Act {
+            Later,
+            Install,
+            Restart,
+            Open(String),
+        }
+        let mut act = None;
+        let small = |ui: &mut Ui, label: &str, ghost: bool| -> bool {
+            let g = ui.fonts_mut(|f| f.layout_no_wrap(label.to_string(), theme::body(12.5), p.text));
+            let (r, resp) = ui.allocate_exact_size(vec2(g.size().x + 20.0, 26.0), egui::Sense::click());
+            let hov = resp.hovered();
+            ui.painter().rect_filled(r, 0.0, if hov { p.hover_strong } else if ghost { Color32::TRANSPARENT } else { p.surface });
+            if !ghost {
+                rect_stroke_inside(ui.painter(), r, 1.0, p.divider);
+            }
+            let gs = g.size();
+            ui.painter().galley(r.center() - gs / 2.0, g, p.text);
+            resp.clicked()
+        };
+        let area = egui::Area::new(egui::Id::new("update-banner")).order(egui::Order::Foreground).pivot(Align2::LEFT_BOTTOM).fixed_pos(pos2(screen.left() + 16.0, screen.bottom() - 16.0));
+        let resp = area.show(ui.ctx(), |ui| {
+            let shadow = egui::Shadow { offset: [0, 3], blur: 10, spread: 0, color: Color32::from_black_alpha(if p.dark_mode() { 90 } else { 36 }) };
+            egui::Frame::new().fill(p.paper).stroke(egui::Stroke::new(1.0, p.divider)).shadow(shadow).inner_margin(egui::Margin { left: 16, right: 10, top: 8, bottom: 8 }).show(ui, |ui| {
+                ui.set_width(w - 26.0);
+                ui.spacing_mut().item_spacing = vec2(10.0, 6.0);
+                let row = |ui: &mut Ui, text_s: &str, check: bool, buttons: &mut dyn FnMut(&mut Ui)| {
+                    ui.horizontal(|ui| {
+                        if check {
+                            let (r, _) = ui.allocate_exact_size(vec2(20.0, 20.0), egui::Sense::hover());
+                            ui.painter().circle_filled(r.center(), 10.0, Color32::from_rgb(0x2e, 0x9d, 0x5b));
+                            widgets::text(ui, ui.painter(), r.center(), Align2::CENTER_CENTER, "✓", theme::bold(12.0), Color32::WHITE);
+                        }
+                        // Knöpfe rechts, Text nimmt den Rest (flex: 1).
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            buttons(ui);
+                            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                ui.add(egui::Label::new(egui::RichText::new(text_s).size(13.0).color(p.text)).wrap());
+                            });
+                        });
+                    });
+                };
+                match &status {
+                    Status::Downloading { version, percent, transferred, total, bytes_per_second } => {
+                        let pct = percent.clamp(0.0, 100.0);
+                        row(ui, &format!("Version {version} wird geladen … {} %", pct.round()), false, &mut |ui| {
+                            if small(ui, "Später", true) {
+                                act = Some(Act::Later);
+                            }
+                        });
+                        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 4.0), egui::Sense::hover());
+                        ui.painter().rect_filled(r, 2.0, p.divider_soft);
+                        ui.painter().rect_filled(Rect::from_min_size(r.min, vec2(r.width() * (pct as f32 / 100.0), 4.0)), 2.0, p.accent);
+                        ui.label(egui::RichText::new(format!("{} von {} MB · {} MB/s", mb(*transferred as f64), mb(*total as f64), mb(*bytes_per_second))).size(11.0).color(p.dim));
+                    }
+                    Status::Installing { version, auth } => {
+                        row(ui, &if *auth { "Warte auf dein Passwort …".to_string() } else { format!("Version {version} wird installiert …") }, false, &mut |_| {});
+                        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 4.0), egui::Sense::hover());
+                        ui.painter().rect_filled(r, 2.0, p.divider_soft);
+                        let t = ui.input(|i| i.time) as f32;
+                        let x = ((t * 0.7).fract() * 1.4 - 0.4) * r.width();
+                        let bar = Rect::from_min_max(pos2(r.left() + x.max(0.0), r.top()), pos2((r.left() + x + r.width() * 0.4).min(r.right()), r.bottom()));
+                        ui.painter().rect_filled(bar, 2.0, p.accent);
+                        ui.ctx().request_repaint();
+                        ui.label(egui::RichText::new(if *auth { "Das System fragt in einem eigenen Fenster nach dem Passwort." } else { "Du kannst währenddessen weiterarbeiten." }).size(11.0).color(p.dim));
+                    }
+                    Status::Installed { version } => {
+                        row(ui, &format!("Version {version} ist installiert. Nach einem Neustart läuft die neue Version."), true, &mut |ui| {
+                            if small(ui, "Später", true) {
+                                act = Some(Act::Later);
+                            }
+                            if small(ui, "Neu starten", false) {
+                                act = Some(Act::Restart);
+                            }
+                        });
+                    }
+                    Status::Ready { version, needs_password, error } => {
+                        let (t, b) = if *needs_password {
+                            (format!("Version {version} ist geladen. Zum Installieren fragt das System nach deinem Passwort."), if error.is_some() { "Nochmal versuchen" } else { "Installieren" })
+                        } else {
+                            (format!("Version {version} ist bereit und wird beim Beenden installiert."), "Jetzt neu starten")
+                        };
+                        row(ui, &t, false, &mut |ui| {
+                            if small(ui, "Später", true) {
+                                act = Some(Act::Later);
+                            }
+                            if small(ui, b, false) {
+                                act = Some(Act::Install);
+                            }
+                        });
+                        if let Some(e) = error {
+                            ui.label(egui::RichText::new(e).size(12.0).color(p.accent));
+                        }
+                    }
+                    Status::Available { version, url, flatpak } => {
+                        let (t, b) = if *flatpak {
+                            (format!("Version {version} ist erschienen und kommt mit der nächsten Software-Aktualisierung."), "Was ist neu?")
+                        } else {
+                            (format!("Version {version} ist verfügbar."), "Herunterladen")
+                        };
+                        row(ui, &t, false, &mut |ui| {
+                            if small(ui, "Später", true) {
+                                act = Some(Act::Later);
+                            }
+                            if small(ui, b, *flatpak) {
+                                act = Some(Act::Open(url.clone()));
+                            }
+                        });
+                    }
+                }
+            });
+        });
+        // Linker Farbstreifen (border-left: 3px)
+        let r = resp.response.rect;
+        ui.ctx().layer_painter(resp.response.layer_id).rect_filled(Rect::from_min_size(r.min, vec2(3.0, r.height())), 0.0, if done { Color32::from_rgb(0x2e, 0x9d, 0x5b) } else { p.accent });
+        match act {
+            Some(Act::Later) => self.st.settings.set_ui("updateDismissed", serde_json::json!(key)),
+            Some(Act::Install) => {
+                // Nichts Ungespeichertes verlieren, bevor die App neu startet.
+                self.st.save();
+                if self.updates.install_now() {
+                    self.st.close_now = true;
+                }
+            }
+            Some(Act::Restart) => {
+                self.st.save();
+                if self.updates.restart() {
+                    self.st.close_now = true;
+                }
+            }
+            Some(Act::Open(url)) => ui.ctx().open_url(egui::OpenUrl::new_tab(url)),
+            None => {}
+        }
     }
 
     fn confirm_dialog(&mut self, ui: &mut Ui) {
@@ -873,6 +1025,7 @@ impl ShellApp for App {
         if self.st.backstage.is_some() {
             self.backstage.show(ui, &mut self.st, &mut self.env, body);
         }
+        self.update_banner(ui);
         self.confirm_dialog(ui);
 
         if self.env.pick_space {
@@ -962,6 +1115,7 @@ impl ShellApp for App {
 
     fn on_exit(&mut self) {
         self.st.save();
+        self.updates.on_quit();
     }
 
     fn on_files_pasted(&mut self, files: Vec<PathBuf>) -> bool {

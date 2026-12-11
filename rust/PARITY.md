@@ -19,7 +19,7 @@ Legende: ✅ fertig · 🟡 teilweise · ⬜ offen
 - ✅ Datei-Ansicht (Informationen, Speicherorte, Assistent-Profile, Tastenkürzel)
 - ✅ Hinweiszeile, Willkommensbildschirm, Bestätigungsdialoge
 - ✅ Suche mit Ergebnisliste (Umlaut-/Tippfehler-tolerant, eigener Thread), Tag-Übersicht, Verknüpfungs-Auswahl (@ und Ctrl+K), PDF-Import-Dialog
-- ⬜ Update-Hinweis
+- ✅ Updates wie main/updater.ts: GitHub-Release, latest(-linux).yml, SHA-512, Download mit Fortschritt; AppImage/Windows beim Beenden oder „Jetzt neu starten“, deb/rpm per pkexec mit Prüfung durch root, Flatpak/sonst nur Hinweis. Hinweis unten links wie UpdateBanner.tsx. Getestet mit lokalem Release-Server (AppImage und deb)
 
 ## Seite
 - ✅ Hintergrund liniert/Raster/Punkte, Pan, Zoom (Strg+Rad, Pinch), Bildlaufleisten

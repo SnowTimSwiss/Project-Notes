@@ -2185,6 +2185,7 @@ dependencies = [
  "regex",
  "resvg",
  "serde_json",
+ "sha2",
  "ulid",
  "ureq",
  "winit",

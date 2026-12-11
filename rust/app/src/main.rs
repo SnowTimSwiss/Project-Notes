@@ -9,6 +9,7 @@ mod ink;
 mod instance;
 mod shell;
 mod ui;
+mod updater;
 mod watcher;
 
 fn main() -> anyhow::Result<()> {
