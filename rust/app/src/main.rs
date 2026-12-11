@@ -1,6 +1,7 @@
 //! Project Notes — Rust-Fassung.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod audio;
 mod assets;
 mod ink;
 mod shell;

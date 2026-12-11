@@ -29,6 +29,8 @@ pub const ICONS: &[(&str, &str)] = &[
     ("NumberList", r#"<path d="M6.5 4h7M6.5 8h7M6.5 12h7" /> <path d="M2.4 2.8h.8v2.6M2.2 7.2h1.4l-1.4 2h1.4M2.2 10.8h1.2v1.2H2.4v1.2h1.2" stroke-width="1.1" />"#),
     ("Paperclip", r#"<path d="M10.5 4.2 5.6 9.1a1.7 1.7 0 0 0 2.4 2.4l4.9-4.9a3 3 0 0 0-4.3-4.3L3.9 7.2a4.4 4.4 0 0 0 6.2 6.2l2.6-2.6" />"#),
     ("Mic", r#"<path d="M8 2.5a2 2 0 0 1 2 2v3.5a2 2 0 0 1-4 0V4.5a2 2 0 0 1 2-2z" /> <path d="M4.5 7.5a3.5 3.5 0 0 0 7 0" /> <path d="M8 11v2.5M6 13.5h4" />"#),
+    // Lautsprecher wie im Chromium-Player (nur Rust).
+    ("Volume2", r##"<path d="M2 6h2.5L8 3v10L4.5 10H2z" fill="#000" stroke-width="1"/> <path d="M10.5 5.6a3.3 3.3 0 0 1 0 4.8" /> <path d="M12.4 3.7a6 6 0 0 1 0 8.6" />"##),
     ("Spark", r#"<path d="M6.5 2.5 7.6 5.4 10.5 6.5 7.6 7.6 6.5 10.5 5.4 7.6 2.5 6.5 5.4 5.4z" /> <path d="M11.5 9 12.2 10.8 14 11.5 12.2 12.2 11.5 14 10.8 12.2 9 11.5 10.8 10.8z" />"#),
     ("ShapeRect", r#"<rect x="2.5" y="3.5" width="11" height="9" />"#),
     ("ShapeRounded", r#"<rect x="2.5" y="3.5" width="11" height="9" rx="2.5" />"#),

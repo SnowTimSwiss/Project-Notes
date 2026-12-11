@@ -81,6 +81,15 @@ pub struct Notice {
     pub key: Option<String>,
 }
 
+/// Wo eine laufende Aufnahme hingehört (store.ts `recording`).
+#[derive(Clone, Debug)]
+pub struct RecordingInfo {
+    pub file: String,
+    pub section: String,
+    pub page_title: String,
+    pub started: std::time::Instant,
+}
+
 pub struct State {
     pub settings: Settings,
     pub vault: Vault,
@@ -105,6 +114,10 @@ pub struct State {
     pub backstage: Option<Backstage>,
     pub ribbon_collapsed: bool,
     pub link_picker: Option<bool>,
+    /// Laufende Tonaufnahme (die Aufnahme selbst hält die App).
+    pub recording: Option<RecordingInfo>,
+    /// Fenster schliessen (nach Rückfrage, z. B. bei laufender Aufnahme).
+    pub close_now: bool,
     pub tags_open: bool,
     pub dark: bool,
 
@@ -199,6 +212,8 @@ impl State {
             backstage: None,
             ribbon_collapsed: uib(&settings, "ribbonCollapsed"),
             link_picker: None,
+            recording: None,
+            close_now: false,
             tags_open: false,
             dark,
             pen_color: s(prefs.get("penColor"), "#1b1d22"),

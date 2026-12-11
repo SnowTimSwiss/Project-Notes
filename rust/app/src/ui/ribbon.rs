@@ -377,7 +377,31 @@ impl Ribbon {
         if resp.clicked() {
             st.undo();
         }
-        let quick_start = qx;
+        let mut quick_start = qx;
+
+        // Aufnahme-Abzeichen links der Schnellknöpfe (.recording-badge), sichtbar in jedem Register.
+        if let Some(rec) = st.recording.clone() {
+            let secs = rec.started.elapsed().as_secs();
+            let label = format!("Aufnahme {}:{:02}", secs / 60, secs % 60);
+            let red = Color32::from_rgb(0xdc, 0x26, 0x26);
+            let g = super::widgets::galley(ui, &label, theme::semibold(11.5), red);
+            let w = 10.0 + 7.0 + 6.0 + g.size().x + 10.0;
+            let br = Rect::from_min_size(pos2(quick_start - 8.0 - w, tabs.top() + 4.0 + 4.0), vec2(w, tabs.height() - 16.0));
+            let resp = ui.interact(br, ui.id().with("recording-badge"), Sense::click()).on_hover_text(format!("Aufnahme läuft auf „{}“. Zum Stoppen klicken", rec.page_title));
+            let bg = theme::mix_t(red, if resp.hovered() { 0.18 } else { 0.10 });
+            ui.painter().rect_filled(br, 0.0, bg);
+            ui.painter().rect_stroke(br, 0.0, (1.0, theme::mix_t(red, 0.35)), egui::StrokeKind::Inside);
+            // Pulsierender Punkt (recording-pulse 1.4 s)
+            let t = ui.input(|i| i.time);
+            let a = 0.55 + 0.45 * ((t * std::f64::consts::TAU / 1.4).cos() as f32 * 0.5 + 0.5);
+            ui.painter().circle_filled(pos2(br.left() + 10.0 + 3.5, br.center().y), 3.5, red.gamma_multiply(a));
+            super::widgets::put(ui.painter(), g, pos2(br.left() + 10.0 + 7.0 + 6.0, br.center().y), Align2::LEFT_CENTER);
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+            if resp.clicked() {
+                env.toggle_recording = true;
+            }
+            quick_start = br.left();
+        }
 
         // Suchfeld in der Mitte des freien Raums
         let free_l = tabs_end + 8.0;
@@ -692,8 +716,13 @@ impl Ribbon {
         if wide_btn(ui, env, bar, "inslink", Some("Link"), "Verknüpfung", false, "Verknüpfung zu einer anderen Seite (Strg+K). Im Text reicht auch ein @").clicked() {
             st.link_picker = Some(false);
         }
-        if wide_btn(ui, env, bar, "insaudio", Some("Mic"), "Audio aufnehmen", false, "Nimmt Ton auf und hängt ihn beim Stoppen an diese Seite. Die Aufnahme läuft weiter, auch wenn du zwischendurch die Seite wechselst.").clicked() {
-            st.set_notice("Audioaufnahme folgt in einer der nächsten Fassungen der Rust-Umsetzung.", None);
+        let rec = st.recording.clone();
+        let (label, tip) = match &rec {
+            Some(r) => ("Aufnahme stoppen", format!("Aufnahme läuft auf „{}“. Hier stoppen", r.page_title)),
+            None => ("Audio aufnehmen", "Nimmt Ton auf und hängt ihn beim Stoppen an diese Seite. Die Aufnahme läuft weiter, auch wenn du zwischendurch die Seite wechselst.".to_string()),
+        };
+        if wide_btn(ui, env, bar, "insaudio", Some("Mic"), label, rec.is_some(), &tip).clicked() {
+            env.toggle_recording = true;
         }
         bar.x -= 4.0;
         bar.end(ui, &p, "Objekte");

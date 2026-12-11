@@ -62,6 +62,8 @@ pub struct Env {
     pub drag_page_release: bool,
     pub pick_space: bool,
     pub pick_insert: bool,
+    /// Aufnahme starten oder stoppen (Menüband, Abzeichen).
+    pub toggle_recording: bool,
     pub format: Option<FormatCmd>,
     pub search_rect: Option<Rect>,
     pub search_active: bool,
@@ -80,6 +82,7 @@ pub struct App {
     /// Fehler beim Öffnen von Anlagen (das Öffnen läuft in einem eigenen Thread).
     open_errors: (std::sync::mpsc::Sender<String>, std::sync::mpsc::Receiver<String>),
     ctx: egui::Context,
+    recorder: Option<crate::audio::Recorder>,
     tagspanel: tagspanel::TagsPanel,
     rail: rail::Rail,
     pages: pagelist::PageList,
@@ -103,6 +106,7 @@ impl App {
                 drag_page_release: false,
                 pick_space: false,
                 pick_insert: false,
+                toggle_recording: false,
                 format: None,
                 search_rect: None,
                 search_active: false,
@@ -114,6 +118,7 @@ impl App {
             file_pick: None,
             open_errors: std::sync::mpsc::channel(),
             ctx: ctx.clone(),
+            recorder: None,
             tagspanel: Default::default(),
             ribbon: ribbon::Ribbon { searcher: Some(search::Searcher::new(ctx)), ..Default::default() },
             rail: rail::Rail::default(),
@@ -349,6 +354,75 @@ impl App {
             if yes {
                 (c.action)(&mut self.st);
             }
+        }
+    }
+
+    fn start_recording(&mut self) {
+        let (Some(file), Some(section), Some(doc)) = (self.st.current_file.clone(), self.st.section_path(), self.st.doc.as_ref()) else {
+            self.st.set_notice("Öffne zuerst eine Seite, dann kannst du eine Aufnahme starten.", None);
+            return;
+        };
+        let title = doc.page.title.clone();
+        let tmp = std::env::temp_dir().join(format!("project-notes-aufnahme-{}-{}.ogg", std::process::id(), doc::new_id()));
+        match crate::audio::Recorder::start(tmp) {
+            Ok(r) => {
+                self.st.recording = Some(state::RecordingInfo { file, section, page_title: title, started: r.started });
+                self.recorder = Some(r);
+            }
+            Err(e) => self.st.set_notice(&e, None),
+        }
+    }
+
+    /// Stoppt die Aufnahme und hängt sie an die Seite, auf der sie gestartet wurde.
+    fn stop_recording(&mut self) {
+        let (Some(rec), Some(info)) = (self.recorder.take(), self.st.recording.take()) else { return };
+        let duration = info.started.elapsed().as_secs_f64().round();
+        let bytes = match rec.stop() {
+            Ok(b) => b,
+            Err(_) => {
+                self.st.set_notice("Die Aufnahme konnte nicht beendet werden. Der Ton ist leider verloren.", None);
+                return;
+            }
+        };
+        // Nur Kopfseiten, kein Ton?
+        if bytes.len() < 200 {
+            self.st.set_notice("Die Aufnahme ist leer, vom Mikrofon kam kein Ton.", None);
+            return;
+        }
+        let Ok(asset) = self.st.vault.import_asset(&info.section, &bytes, "ogg") else {
+            self.st.set_notice("Die Aufnahme konnte nicht gespeichert werden.", None);
+            return;
+        };
+        let mut el = pn_core::types::AudioElement {
+            id: doc::new_id(),
+            x: 40.0,
+            y: 40.0,
+            z: 1.0,
+            asset,
+            duration,
+            created: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            extra: Default::default(),
+        };
+        if self.st.current_file.as_deref() == Some(info.file.as_str()) && self.st.doc.is_some() {
+            let d = self.st.doc.as_ref().unwrap();
+            el.z = self.st.top_z();
+            el.y = doc::bottom_edge(&d.page.elements) + 28.0;
+            self.st.add_elements(vec![pn_core::types::PageElement::Audio(el)]);
+            return;
+        }
+        // Inzwischen ist eine andere Seite offen: direkt in der Datei ergänzen.
+        let res = (|| -> anyhow::Result<String> {
+            let mut loaded = self.st.vault.read_page(&info.file, true)?;
+            el.z = loaded.page.elements.iter().map(|e| e.z()).fold(0.0, f64::max) + 1.0;
+            el.y = doc::bottom_edge(&loaded.page.elements) + 28.0;
+            loaded.page.elements.push(pn_core::types::PageElement::Audio(el));
+            let mut written = Vec::new();
+            self.st.vault.write_page(&info.file, &loaded.page, Some(loaded.mtime_ms), &mut written)?;
+            Ok(loaded.page.title)
+        })();
+        match res {
+            Ok(title) => self.st.set_notice(&format!("Aufnahme zu „{title}“ hinzugefügt."), None),
+            Err(_) => self.st.set_notice("Die Aufnahme ist fertig, konnte aber nicht auf der Seite gespeichert werden.", None),
         }
     }
 
@@ -618,6 +692,22 @@ impl ShellApp for App {
             }
         }
         self.ribbon.font_size = self.canvas.editor.as_ref().map(|e| e.current_size() as u32);
+        if std::mem::take(&mut self.env.toggle_recording) {
+            if self.recorder.is_some() {
+                self.stop_recording();
+            } else {
+                self.start_recording();
+            }
+        }
+        if self.st.recording.is_some() {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
+        }
+        if self.st.close_now {
+            self.st.close_now = false;
+            self.recorder = None;
+            self.st.recording = None;
+            out.close = true;
+        }
         if let Some((asset, name)) = self.canvas.open_file.take() {
             self.open_attachment(asset, name);
         }
@@ -648,6 +738,15 @@ impl ShellApp for App {
 
     fn on_close_requested(&mut self) -> bool {
         self.st.save();
+        // Eine laufende Aufnahme (Mitschnitt einer Lektion) nicht stillschweigend verwerfen.
+        if self.recorder.is_some() {
+            self.env.confirm = Some(Confirm {
+                text: "Eine Aufnahme läuft noch.\n\nWenn du jetzt schliesst, geht die Aufnahme verloren.".into(),
+                ok: "Trotzdem schliessen".into(),
+                action: Box::new(|st| st.close_now = true),
+            });
+            return false;
+        }
         true
     }
 

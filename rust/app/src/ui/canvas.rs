@@ -146,6 +146,8 @@ pub struct Canvas {
     pub rect: Option<Rect>,
     /// Doppelt angeklickte Anlage (Asset, Name) — öffnet die App.
     pub open_file: Option<(String, String)>,
+    /// Die laufende oder zuletzt benutzte Wiedergabe.
+    pub audio: Option<crate::audio::Player>,
 }
 
 /// Schlüssel eines Editor-Ziels in `geos`.
@@ -947,21 +949,51 @@ impl Canvas {
             }
             PageElement::Audio(a) => {
                 let r = Rect::from_min_size(pos2(sx(a.x), sy(a.y)), vec2((320.0 * v.zoom) as f32, (88.0 * v.zoom) as f32));
-                painter.rect_filled(r.translate(vec2(0.0, 1.0)), 0.0, Color32::from_black_alpha(14));
+                if !r.intersects(rect) {
+                    return;
+                }
+                super::widgets::shadow_sm(painter, r, st.dark);
                 painter.rect_filled(r, 0.0, p.paper);
                 rect_stroke_inside(painter, r, 1.0, if selected { p.accent } else if hovered { p.text } else { p.divider });
-                env.icons.paint(painter, "Mic", pos2(r.left() + 12.0 * z + 7.0 * z, r.top() + 10.0 * z + 8.0 * z), 14.0 * z, p.accent);
-                let mins = (a.duration / 60.0).floor() as i64;
-                let secs = (a.duration % 60.0).floor() as i64;
+                env.icons.paint(painter, "Mic", pos2(r.left() + 21.0 * z, r.top() + 19.0 * z), 16.0 * z, p.accent);
                 let created = chrono::DateTime::parse_from_rfc3339(&a.created).map(|d| d.with_timezone(&chrono::Local).format("%d.%m.%Y, %H:%M").to_string()).unwrap_or_default();
-                text(ui, painter, pos2(r.left() + 32.0 * z, r.top() + 18.0 * z), Align2::LEFT_CENTER, &format!("Aufnahme · {mins}:{secs:02} · {created}"), theme::body(12.0 * z), p.dim);
-                let bar = Rect::from_min_max(pos2(r.left() + 12.0 * z, r.top() + 44.0 * z), pos2(r.right() - 12.0 * z, r.top() + 76.0 * z));
-                painter.rect_filled(bar, 16.0 * z, p.surface);
-                painter.add(egui::Shape::convex_polygon(
-                    vec![bar.left_center() + vec2(14.0 * z, -6.0 * z), bar.left_center() + vec2(14.0 * z, 6.0 * z), bar.left_center() + vec2(24.0 * z, 0.0)],
-                    p.text,
-                    EStroke::NONE,
-                ));
+                let head = format!("Aufnahme · {} · {created}", fmt_duration(a.duration));
+                let g = galley_elided(ui, &head, theme::body(12.0 * z), p.dim, r.width() - 47.0 * z);
+                put(painter, g, pos2(r.left() + 35.0 * z, r.top() + 19.0 * z), Align2::LEFT_CENTER);
+
+                // Der Player (nachgebaut nach Chromiums <audio controls>).
+                let l = audio_layout(r, z);
+                let (pill_bg, track_c, fg) = if st.dark { (theme::hex(0x363637), theme::hex(0x5e5e5f), Color32::from_gray(235)) } else { (theme::hex(0xf1f3f4), theme::hex(0xc0c2c3), Color32::from_gray(20)) };
+                painter.rect_filled(l.pill, l.pill.height() / 2.0, pill_bg);
+                let key = format!("{section}/{}", a.asset);
+                let (playing, pos, dur) = match &self.audio {
+                    Some(pl) if pl.key == key => (pl.is_playing(), pl.position(), pl.duration),
+                    _ => (false, 0.0, a.duration),
+                };
+                if playing {
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
+                    let w = 3.5 * z;
+                    for dx in [-3.5 * z, 3.5 * z] {
+                        painter.rect_filled(Rect::from_center_size(l.play + vec2(dx, 0.0), vec2(w, 12.0 * z)), 0.0, fg);
+                    }
+                } else {
+                    let c = l.play;
+                    painter.add(egui::Shape::convex_polygon(vec![c + vec2(-4.5 * z, -6.5 * z), c + vec2(-4.5 * z, 6.5 * z), c + vec2(6.0 * z, 0.0)], fg, EStroke::NONE));
+                }
+                // Dauer gerundet; die Position springt am Ende auf die Dauer.
+                let shown = if pos >= dur - 0.5 { dur.round() } else { pos.floor() };
+                text(ui, painter, l.time, Align2::LEFT_CENTER, &format!("{} / {}", clock(shown), clock(dur.round())), theme::body(13.0 * z), fg);
+                painter.rect_filled(l.track, 2.0 * z, track_c);
+                if dur > 0.0 && pos > 0.0 {
+                    let x = l.track.left() + l.track.width() * (pos / dur).clamp(0.0, 1.0) as f32;
+                    painter.rect_filled(Rect::from_min_max(l.track.min, pos2(x, l.track.bottom())), 2.0 * z, fg);
+                    painter.circle_filled(pos2(x, l.track.center().y), 5.0 * z, fg);
+                }
+                // Lautsprecher und Menü (Chromium); hier nur angedeutet.
+                env.icons.paint(painter, "Volume2", l.volume, 18.0 * z, fg);
+                for dy in [-5.0, 0.0, 5.0] {
+                    painter.circle_filled(l.menu + vec2(0.0, dy * z), 1.8 * z, fg);
+                }
             }
         }
     }
@@ -1367,6 +1399,53 @@ impl Canvas {
         false
     }
 
+    /// Klick in den Player eines Tonblocks: Abspielen/Pause oder Springen. true = erledigt.
+    fn audio_click(&mut self, st: &mut State, a: &pn_core::types::AudioElement, at: Pos2) -> bool {
+        let v = st.viewport;
+        let z = v.zoom as f32;
+        let Some(rect) = self.rect else { return false };
+        let r = Rect::from_min_size(pos2(rect.left() + (a.x * v.zoom + v.tx) as f32, rect.top() + (a.y * v.zoom + v.ty) as f32), vec2(320.0 * z, 88.0 * z));
+        let l = audio_layout(r, z);
+        if !l.pill.contains(at) {
+            return false;
+        }
+        let Some(section) = st.section_path() else { return true };
+        let key = format!("{section}/{}", a.asset);
+        if self.audio.as_ref().map(|p| p.key != key).unwrap_or(true) {
+            if let Some(old) = &mut self.audio {
+                old.pause();
+            }
+            let path = match st.vault.asset_file(&section, &a.asset) {
+                Ok(p) => p,
+                Err(_) => return true,
+            };
+            match crate::audio::Player::open(key, &path) {
+                Ok(p) => self.audio = Some(p),
+                Err(e) => {
+                    st.set_notice(&format!("Die Aufnahme lässt sich nicht abspielen: {e}"), None);
+                    return true;
+                }
+            }
+        }
+        let pl = self.audio.as_mut().unwrap();
+        let on_play = at.x < l.time.x;
+        let on_track = at.x >= l.track.left() - 6.0 * z && at.x <= l.track.right() + 6.0 * z;
+        if on_track {
+            let f = ((at.x - l.track.left()) / l.track.width()).clamp(0.0, 1.0) as f64;
+            pl.seek(f * pl.duration);
+            if !pl.is_playing() {
+                let _ = pl.play();
+            }
+        } else if on_play {
+            if pl.is_playing() {
+                pl.pause();
+            } else if let Err(e) = pl.play() {
+                st.set_notice(&format!("Die Aufnahme lässt sich nicht abspielen: {e}"), None);
+            }
+        }
+        true
+    }
+
     fn select_down(&mut self, ui: &Ui, st: &mut State, env: &mut Env, e: &PenEvent, px: f64, py: f64) {
         let _ = (ui, env);
         if let Some((_, id, action)) = self.table_ctl.iter().find(|c| c.0.contains(e.pos)).cloned() {
@@ -1375,6 +1454,14 @@ impl Canvas {
         }
         let Some(doc) = &st.doc else { return };
         if let Some(el) = self.hit_element(doc, px, py) {
+            // Der Player braucht seine eigenen Klicks (wählt den Block nicht aus).
+            if let PageElement::Audio(a) = &el {
+                if self.audio_click(st, a, e.pos) {
+                    return;
+                }
+            }
+            let Some(doc) = &st.doc else { return };
+            let _ = doc;
             let id = el.id().to_string();
             // Textblock: Klick in den Text = schreiben; nur der Griff oben verschiebt.
             let r = self.el_rect(&el);
@@ -1848,6 +1935,46 @@ fn dist_to_segment(px: f64, py: f64, ax: f64, ay: f64, bx: f64, by: f64) -> f64 
     let l2 = dx * dx + dy * dy;
     let t = if l2 == 0.0 { 0.0 } else { (((px - ax) * dx + (py - ay) * dy) / l2).clamp(0.0, 1.0) };
     ((px - ax - t * dx).powi(2) + (py - ay - t * dy).powi(2)).sqrt()
+}
+
+/// AudioBlock.tsx `formatDuration` (Sekunden gerundet).
+pub fn fmt_duration(secs: f64) -> String {
+    let m = (secs / 60.0).floor() as i64;
+    let s = (secs % 60.0).round() as i64;
+    format!("{m}:{s:02}")
+}
+
+/// Zeitanzeige des Players (m:ss, abgeschnitten wie in Chromium).
+fn clock(secs: f64) -> String {
+    let t = secs.max(0.0).floor() as i64;
+    if t >= 3600 {
+        format!("{}:{:02}:{:02}", t / 3600, (t / 60) % 60, t % 60)
+    } else {
+        format!("{}:{:02}", t / 60, t % 60)
+    }
+}
+
+/// Lage der Teile des Players in einem Tonblock (aus Chromium abgemessen).
+pub struct AudioLayout {
+    pub pill: Rect,
+    pub play: Pos2,
+    pub time: Pos2,
+    pub track: Rect,
+    pub volume: Pos2,
+    pub menu: Pos2,
+}
+
+pub fn audio_layout(r: Rect, z: f32) -> AudioLayout {
+    let pill = Rect::from_min_size(pos2(r.left() + 13.0 * z, r.top() + 37.0 * z), vec2(r.width() - 26.0 * z, 32.0 * z));
+    let cy = pill.center().y;
+    AudioLayout {
+        pill,
+        play: pos2(pill.left() + 27.0 * z, cy),
+        time: pos2(pill.left() + 47.0 * z, cy),
+        track: Rect::from_min_max(pos2(pill.left() + 129.0 * z, cy - 2.0 * z), pos2(pill.left() + 204.0 * z, cy + 2.0 * z)),
+        volume: pos2(pill.left() + 236.0 * z, cy),
+        menu: pos2(pill.left() + 268.0 * z, cy),
+    }
 }
 
 /// FileBlock.tsx `formatSize`.

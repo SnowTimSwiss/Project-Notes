@@ -8,12 +8,14 @@ license.workspace = true
 anyhow = "1.0.105"
 arboard = { version = "3.7.0", features = ["image-data", "wayland-data-control"] }
 chrono = "0.4.46"
+cpal = "0.18.2"
 egui = "0.38"
 egui_glow = "0.38"
 glutin = "0.32"
 hayro = "0.10"
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 lyon_tessellation = "1.0.23"
+opus-pure = "0.2.6"
 pn_core = { version = "27.0.0", path = "../core" }
 raw-window-handle = "0.6"
 regex = "1"

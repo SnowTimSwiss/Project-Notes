@@ -34,7 +34,8 @@ Legende: ✅ fertig · 🟡 teilweise · ⬜ offen
 - ✅ „@“-Verknüpfungsauswahl, Zeilen/Spalten der Tabelle per Knopf, Spaltenbreite ziehen
 - ✅ PDF-Seiten anzeigen (hayro, eigener Thread, √2-Schärfestufen, Speicher nur nahe am Sichtbaren, Dunkelmodus invertiert)
 - ✅ Anlagen per Doppelklick öffnen (Rückfrage bei ausführbaren Dateien), Dateien und Bilder aus der Zwischenablage auf die Seite
-- ⬜ Audio abspielen/aufnehmen
+- ✅ Audio: Aufnahmen der alten Version (WebM/Opus aus Chromium) abspielen, Player wie Chromiums <audio> (Play/Pause, Springen, Zeit), neue Aufnahmen als Ogg/Opus (spielt auch in der Electron-Fassung), Abzeichen mit Laufzeit, Aufnahme landet auf der Startseite, Rückfrage beim Schliessen
+- 🟡 Lautstärke-Regler und ⋮-Menü des Players sind nur angedeutet
 - ✅ Dateien einfügen per Knopf (Systemdialog, Mehrfachauswahl) und Drag & Drop an der Ablagestelle; PDF mit Nachfrage (Ausdruck / Ausdruck + Datei / Anhang), Bilder auf 860 px, Abstände wie insert.ts
 - 🟡 SVG-Bilder landen als Anhang (Electron zeigte sie als Bild)
 
