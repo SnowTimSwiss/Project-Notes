@@ -180,3 +180,18 @@ pub fn shadow_md(painter: &egui::Painter, r: Rect, dark: bool) {
     let shadow = egui::epaint::Shadow { offset: [0, 3], blur: 10, spread: 0, color: Color32::from_black_alpha(if dark { 153 } else { 41 }) };
     painter.add(shadow.as_shape(r, 0));
 }
+
+/// `--shadow-sm`: 0 1px 3px (hell rgba(32,30,29,.14), dunkel 55 % Schwarz).
+pub fn shadow_sm(painter: &egui::Painter, r: Rect, dark: bool) {
+    let color = if dark { Color32::from_black_alpha(140) } else { Color32::from_rgba_unmultiplied(32, 30, 29, 36) };
+    let shadow = egui::epaint::Shadow { offset: [0, 1], blur: 3, spread: 0, color };
+    painter.add(shadow.as_shape(r, 0));
+}
+
+/// Umbrochener Text bis zur Breite `max_w`, zentriert.
+pub fn galley_wrapped(ui: &Ui, text: &str, font: FontId, color: Color32, max_w: f32) -> Arc<Galley> {
+    let mut job = LayoutJob::single_section(text.to_string(), TextFormat { font_id: font, color, ..Default::default() });
+    job.wrap.max_width = max_w;
+    job.halign = egui::Align::Center;
+    ui.fonts_mut(|f| f.layout_job(job))
+}

@@ -9,6 +9,7 @@ mod icons_data;
 pub mod pagelist;
 pub mod rail;
 pub mod ribbon;
+pub mod pdf;
 pub mod richtext;
 pub mod search;
 pub mod linkpicker;

@@ -140,6 +140,8 @@ pub struct Canvas {
     pub follow_link: Option<String>,
     /// Knöpfe unter Tabellen (Bildschirm, Tabellen-ID, Aktion 0–3), vom letzten Bild.
     table_ctl: Vec<(Rect, String, u8)>,
+    /// Gerasterte PDF-Seiten (erst beim ersten PDF angelegt).
+    pdf: Option<super::pdf::PdfPages>,
 }
 
 /// Schlüssel eines Editor-Ziels in `geos`.
@@ -493,11 +495,17 @@ impl Canvas {
             self.hit_element(st.doc.as_ref().unwrap(), px, py).map(|e| e.id().to_string())
         });
         self.table_ctl.clear();
+        if let Some(pdf) = &mut self.pdf {
+            pdf.begin_frame(ui.ctx());
+        }
         for i in order {
             let el = st.doc.as_ref().unwrap().page.elements[i].clone();
             let selected = st.selection.iter().any(|s| s == el.id());
             let hovered = hovered_el.as_deref() == Some(el.id());
             self.paint_element(ui, &painter, st, env, rect, v, &el, selected, hovered, &section);
+        }
+        if let Some(pdf) = &mut self.pdf {
+            pdf.end_frame();
         }
 
         // Tinte über den Elementen
@@ -881,14 +889,43 @@ impl Canvas {
             }
             PageElement::Pdf(pd) => {
                 let r = Rect::from_min_size(pos2(sx(pd.x), sy(pd.y)), vec2((pd.w * v.zoom) as f32, (pd.h * v.zoom) as f32));
+                // Gerastert wird nur in der Nähe des Sichtbaren (rootMargin 900px).
+                if !r.intersects(rect.expand2(vec2(0.0, 900.0))) {
+                    return;
+                }
+                let pdf = self.pdf.get_or_insert_with(|| super::pdf::PdfPages::new(ui.ctx()));
+                let key = super::pdf::Key { asset: format!("{section}\u{0}{}", pd.asset), page: pd.page };
+                let (step, target) = super::pdf::target_px(pd.w, v.zoom, ui.ctx().pixels_per_point() as f64);
+                let tex = pdf.texture(&key, || st.vault.asset_file(section, &pd.asset).ok(), step, target, st.dark);
+                let failed = pdf.failed.contains(&key);
+                if pdf.is_pending(&key) {
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(30));
+                }
                 if !r.intersects(rect) {
                     return;
                 }
-                painter.rect_filled(r.translate(vec2(0.0, 1.0)), 0.0, Color32::from_black_alpha(14));
-                painter.rect_filled(r, 0.0, Color32::WHITE);
-                text(ui, painter, r.center(), Align2::CENTER_CENTER, &format!("PDF-Seite {} · {}", pd.page, pd.asset), theme::body(12.0), p.dim);
+                match (tex, failed) {
+                    (Some(t), _) => {
+                        painter.image(t.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                    }
+                    (None, true) => {
+                        super::widgets::shadow_sm(painter, r, st.dark);
+                        painter.rect_filled(r, 0.0, p.paper);
+                        let msg = format!("PDF-Seite {} konnte nicht geladen werden.", pd.page);
+                        let g = galley_wrapped(ui, &msg, theme::body(12.0 * z), p.dim, (r.width() - 16.0 * z).max(10.0));
+                        put(painter, g, r.center(), Align2::CENTER_CENTER);
+                    }
+                    (None, false) => {}
+                }
                 if selected {
                     rect_stroke_inside(painter, r.expand(1.0), 1.0, p.accent);
+                } else if hovered {
+                    rect_stroke_inside(painter, r.expand(1.0), 1.0, p.divider);
+                }
+                if hovered || selected {
+                    let hr = Rect::from_center_size(r.right_bottom(), vec2(14.0, 14.0));
+                    painter.rect_filled(hr.expand(2.0), 0.0, Color32::WHITE);
+                    painter.rect_filled(hr, 0.0, p.accent);
                 }
             }
             PageElement::File(f) => {
