@@ -23,6 +23,9 @@ const STROKE_PICK_RADIUS: f64 = 10.0;
 const BG_TILE: f64 = 28.0;
 const MIN_SHAPE: f64 = 12.0;
 const DEFAULT_COL: f64 = 120.0;
+const MIN_COL: f64 = 60.0;
+/// Platz der Tabellenknöpfe unter der Tabelle (margin-top 3 + Knopf 30).
+const TABLE_CTL_H: f64 = 33.0;
 
 pub fn new_table(x: f64, y: f64, z: f64) -> PageElement {
     PageElement::Table(TableElement {
@@ -91,6 +94,8 @@ enum Gesture {
     Resize { origin: Pos2, before: PageElement },
     /// Text markieren (im Editor).
     TextSelect { origin: Pos2, moved: bool },
+    /// Spaltenbreite einer Tabelle.
+    ColResize { origin: Pos2, before: PageElement, col: usize },
     /// Breite eines Textblocks.
     TextWidth { origin: Pos2, before: PageElement },
     ScrollThumb { vertical: bool, origin: Pos2, start: f64, total: f64, track: f32 },
@@ -133,6 +138,8 @@ pub struct Canvas {
     last_click: (f64, Pos2, u32),
     /// Angeklickter Link (öffnet die App).
     pub follow_link: Option<String>,
+    /// Knöpfe unter Tabellen (Bildschirm, Tabellen-ID, Aktion 0–3), vom letzten Bild.
+    table_ctl: Vec<(Rect, String, u8)>,
 }
 
 /// Schlüssel eines Editor-Ziels in `geos`.
@@ -187,7 +194,9 @@ impl Canvas {
                 PageElement::Text(_) | PageElement::Table(_) => r[1] - 10.0,
                 _ => r[1],
             };
-            let inside = x >= r[0] && x <= r[2] && y >= top && y <= r[3];
+            // Die Knöpfe unter einer Tabelle gehören dazu (auch unsichtbar, wie im DOM).
+            let bottom = if matches!(el, PageElement::Table(_)) { r[3] + TABLE_CTL_H } else { r[3] };
+            let inside = x >= r[0] && x <= r[2] && y >= top && y <= bottom;
             let inside = inside
                 && match el {
                     // Linien und Pfeile: nur nah an der Linie.
@@ -483,6 +492,7 @@ impl Canvas {
             let (px, py) = v.to_page((hp.x - rect.left()) as f64, (hp.y - rect.top()) as f64);
             self.hit_element(st.doc.as_ref().unwrap(), px, py).map(|e| e.id().to_string())
         });
+        self.table_ctl.clear();
         for i in order {
             let el = st.doc.as_ref().unwrap().page.elements[i].clone();
             let selected = st.selection.iter().any(|s| s == el.id());
@@ -820,6 +830,25 @@ impl Canvas {
                 self.cells.insert(t.id.clone(), cell_rects);
                 if selected {
                     rect_stroke_inside(painter, tr.expand(2.0), 1.0, p.accent);
+                }
+                if hovered || selected {
+                    // .table-block-controls: „+ Zeile“ „− Zeile“ „+ Spalte“ „− Spalte“
+                    let mut bx = x0;
+                    let by = tr.bottom() + 3.0 * z;
+                    let hp = ui.input(|i| i.pointer.hover_pos());
+                    for (i, (label, tip)) in [("+ Zeile", "Zeile hinzufügen"), ("− Zeile", "Letzte Zeile entfernen"), ("+ Spalte", "Spalte hinzufügen"), ("− Spalte", "Letzte Spalte entfernen")].into_iter().enumerate() {
+                        let tw = text_width(ui, label, theme::body(12.0 * z));
+                        let br = Rect::from_min_size(pos2(bx, by), vec2(tw + 18.0 * z, 30.0 * z));
+                        let hov = hp.map(|h| br.contains(h)).unwrap_or(false);
+                        painter.rect_filled(br, 0.0, if hov { theme::mix(p.paper, 0.94, p.text) } else { p.paper });
+                        rect_stroke_inside(painter, br, 1.0, if hov { p.text } else { p.divider });
+                        text(ui, painter, br.center(), Align2::CENTER_CENTER, label, theme::body(12.0 * z), p.text);
+                        if hov {
+                            ui.interact(br, egui::Id::new(("tblctl", &t.id, i)), Sense::hover()).on_hover_text(tip);
+                        }
+                        self.table_ctl.push((br, t.id.clone(), i as u8));
+                        bx = br.right() + 4.0 * z;
+                    }
                 }
             }
             PageElement::Image(im) => {
@@ -1255,6 +1284,25 @@ impl Canvas {
                 }
             }
         }
+        // Tabelle: Spaltengrenzen in der ersten Zeile
+        if e.kind == PenKind::Mouse && st.tool == Tool::Select {
+            for el in &doc.page.elements {
+                if let PageElement::Table(t) = el {
+                    let Some(cells) = self.cells.get(&t.id) else { continue };
+                    for &(r, c, b) in cells.iter().filter(|c| c.0 == 0) {
+                        let _ = r;
+                        let a = to_s(b[2], b[1]);
+                        let bb = to_s(b[2], b[3]);
+                        if Rect::from_min_max(pos2(a.x - 3.0, a.y), pos2(a.x + 3.0, bb.y)).contains(e.pos) {
+                            st.selection = vec![t.id.clone()];
+                            st.selected_strokes.clear();
+                            self.gesture = Some(Gesture::ColResize { origin: e.pos, before: el.clone(), col: c });
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
         // Textblock: rechter Rand ändert die Breite (bei Hover sichtbar)
         if e.kind == PenKind::Mouse && st.tool == Tool::Select {
             for el in &doc.page.elements {
@@ -1277,6 +1325,10 @@ impl Canvas {
 
     fn select_down(&mut self, ui: &Ui, st: &mut State, env: &mut Env, e: &PenEvent, px: f64, py: f64) {
         let _ = (ui, env);
+        if let Some((_, id, action)) = self.table_ctl.iter().find(|c| c.0.contains(e.pos)).cloned() {
+            self.table_action(st, &id, action);
+            return;
+        }
         let Some(doc) = &st.doc else { return };
         if let Some(el) = self.hit_element(doc, px, py) {
             let id = el.id().to_string();
@@ -1430,6 +1482,21 @@ impl Canvas {
                 let mut after = before.clone();
                 if let PageElement::Text(t) = &mut after {
                     t.w = (t.w + dx).round().max(80.0);
+                }
+                if let Some(doc) = st.doc.as_mut() {
+                    if let Some(x) = doc.page.elements.iter_mut().find(|x| x.id() == after.id()) {
+                        *x = after;
+                    }
+                }
+                st.touch();
+            }
+            Some(Gesture::ColResize { origin, before, col }) => {
+                let dx = ((e.pos.x - origin.x) as f64) / zoom;
+                let mut after = before.clone();
+                if let PageElement::Table(t) = &mut after {
+                    if let Some(w) = t.col_widths.get_mut(*col) {
+                        *w = (*w + dx).max(MIN_COL).round();
+                    }
                 }
                 if let Some(doc) = st.doc.as_mut() {
                     if let Some(x) = doc.page.elements.iter_mut().find(|x| x.id() == after.id()) {
@@ -1610,7 +1677,7 @@ impl Canvas {
                 }
                 st.push_undo(ops);
             }
-            Some(Gesture::Resize { before, .. }) | Some(Gesture::TextWidth { before, .. }) => {
+            Some(Gesture::Resize { before, .. }) | Some(Gesture::TextWidth { before, .. }) | Some(Gesture::ColResize { before, .. }) => {
                 let Some(doc) = &st.doc else { return };
                 if let Some(a) = doc.element(before.id()).cloned() {
                     if a != before {
@@ -1621,6 +1688,38 @@ impl Canvas {
             Some(Gesture::Pan { .. }) | Some(Gesture::Pinch { .. }) | Some(Gesture::ScrollThumb { .. }) | None => {}
         }
         let _ = e;
+    }
+
+    /// Knöpfe unter einer Tabelle: 0 + Zeile, 1 − Zeile, 2 + Spalte, 3 − Spalte.
+    fn table_action(&mut self, st: &mut State, id: &str, action: u8) {
+        // Eine offene Zelle erst abschliessen, sonst schriebe der Editor die alte Tabelle zurück.
+        if self.editor.as_ref().map(|e| e.target.el_id == id).unwrap_or(false) {
+            self.end_edit(st);
+        }
+        let Some(PageElement::Table(t)) = st.doc.as_ref().and_then(|d| d.element(id)).cloned() else { return };
+        let mut n = t.clone();
+        let cols = t.col_widths.len();
+        match action {
+            0 => n.rows.push(vec![String::new(); cols]),
+            1 if t.rows.len() > 1 => {
+                n.rows.pop();
+            }
+            2 => {
+                for r in &mut n.rows {
+                    r.push(String::new());
+                }
+                n.col_widths.push(DEFAULT_COL);
+            }
+            3 if cols > 1 => {
+                for r in &mut n.rows {
+                    r.pop();
+                }
+                n.col_widths.pop();
+            }
+            _ => return,
+        }
+        st.selection = vec![id.to_string()];
+        st.commit(vec![Op::UpdEl { before: PageElement::Table(t), after: PageElement::Table(n) }]);
     }
 
     fn context_menu(&mut self, resp: &egui::Response, ui: &Ui, st: &mut State, env: &mut Env, rect: Rect) {
