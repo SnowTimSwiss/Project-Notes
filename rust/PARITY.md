@@ -37,16 +37,17 @@ Legende: ✅ fertig · 🟡 teilweise · ⬜ offen
 - ✅ Audio: Aufnahmen der alten Version (WebM/Opus aus Chromium) abspielen, Player wie Chromiums <audio> (Play/Pause, Springen, Zeit), neue Aufnahmen als Ogg/Opus (spielt auch in der Electron-Fassung), Abzeichen mit Laufzeit, Aufnahme landet auf der Startseite, Rückfrage beim Schliessen
 - 🟡 Lautstärke-Regler und ⋮-Menü des Players sind nur angedeutet
 - ✅ Dateien einfügen per Knopf (Systemdialog, Mehrfachauswahl) und Drag & Drop an der Ablagestelle; PDF mit Nachfrage (Ausdruck / Ausdruck + Datei / Anhang), Bilder auf 860 px, Abstände wie insert.ts
-- 🟡 SVG-Bilder landen als Anhang (Electron zeigte sie als Bild)
+- ✅ SVG-Bilder werden als Bild eingefügt und angezeigt (resvg, scharf gerastert)
 
 ## Plattform
 - ✅ Stift unter Wayland und Windows (winit 0.31: Druck, Radierer)
 - ✅ Stift unter X11 über XInput2 (eigene Verbindung im Hintergrund): Druck aus „Abs Pressure“, Radierer-Ende, Seitentasten, doppelte Maus-Ereignisse werden unterdrückt. Getestet mit einem simulierten Gerät, noch nicht mit echtem Wacom/libinput-Tablett. Gerät mit ungewöhnlichem Namen: `PROJECT_NOTES_PEN_DEVICE=<Namensteil>`
 - ✅ Dateiwächter: Änderungen anderer Geräte laden die offene Seite neu (bei ungespeicherten Änderungen Hinweis + Konfliktkopie), Strich-Häppchen, Baum-Aktualisierung; eigene Schreibvorgänge werden ausgeblendet
 - ✅ Einzelinstanz: ein zweiter Start reicht Argumente weiter und holt das Fenster nach vorne; .projectnotes per Doppelklick wird importiert
-- ⬜ Dateizuordnung im Installer (gehört zu den Paketen)
+- ✅ Dateizuordnung: .projectnotes und die Notizdateien (MIME-Typen unter Linux, Registry unter Windows)
 - ✅ .projectnotes-Archiv exportieren/importieren (byte-kompatibel, Schutz gegen Pfade ausserhalb)
 - ✅ System-Dateidialoge (Öffnen, Speichern, Ordner) ohne das Fenster zu blockieren
 - ✅ PDF-Export (Seite, Abschnitt, Notizbuch): derselbe Zeichencode in ein unsichtbares GPU-Bild, A4-Blätter, JPEG 92, PDF-Aufbau wie main/pdf.ts
 - ✅ KI-Assistent: Panel (Verlauf, Werkzeugzeilen zum Aufklappen, Kurzbefehle, Modellwahl, „vorher fragen“, Rückfrage-Karte, „zurücknehmen“), alle 24 Werkzeuge, Ollama und OpenAI-kompatible Dienste, Rastern über die Offscreen-Fläche, Handschrift-Transkripte (.ink.json), Office-Bearbeitung, „Verbindung prüfen“ und „Assistent testen“. Mit nachgebautem Ollama-Server getestet, noch nicht mit einem echten Modell
-- ⬜ Updater-kompatible Pakete (deb/rpm/AppImage/NSIS/Flatpak)
+- ✅ Updater-kompatible Pakete (`rust/packaging/`): deb/rpm/AppImage mit `latest-linux.yml` (`linux/build.sh`), NSIS-Installer mit `latest.yml` (`windows/installer.nsi`, `build.ps1`), Flatpak im Freedesktop-SDK (`flatpak/`). Gleicher Paketname, Ort (`/opt/Project Notes`, `%LOCALAPPDATA%\Programs\project-notes`), gleiche Registry-GUID und Dateinamen wie electron-builder, damit die Electron-Fassung sich per Update hierher aktualisiert. Wechsel von einem Electron-deb (mit dessen echten Skripten) auf das neue deb getestet; NSIS nur mit makensis unter Linux gebaut, nicht unter Windows ausgeführt
+- ✅ Release-Workflow baut die Rust-Fassung; eigener Workflow für Build und Tests (Linux, Windows)

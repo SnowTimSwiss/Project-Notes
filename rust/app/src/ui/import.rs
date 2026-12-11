@@ -37,12 +37,11 @@ fn ext_of(f: &Path) -> String {
 
 fn is_image(f: &Path) -> bool {
     let e = ext_of(f).to_lowercase();
-    matches!(e.as_str(), "png" | "jpg" | "jpeg" | "jfif" | "gif" | "webp" | "bmp" | "ico" | "avif" | "tif" | "tiff")
+    matches!(e.as_str(), "png" | "jpg" | "jpeg" | "jfif" | "gif" | "webp" | "bmp" | "ico" | "avif" | "tif" | "tiff" | "svg")
 }
 
 fn image_element(vault: &Vault, section: &str, f: &Path, bytes: &[u8], x: f64, y: f64, z: f64) -> Option<PageElement> {
-    let img = image::load_from_memory(bytes).ok()?;
-    let (nw, nh) = (img.width() as f64, img.height() as f64);
+    let (nw, nh) = crate::assets::image_size(bytes)?;
     let asset = vault.import_asset(section, bytes, &ext_of(f)).ok()?;
     let scale = (TARGET_WIDTH / nw).min(1.0);
     Some(PageElement::Image(ImageElement {

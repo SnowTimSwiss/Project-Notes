@@ -1088,7 +1088,7 @@ impl Canvas {
             return t.clone();
         }
         let tex = st.vault.read_asset(section, asset).ok().and_then(|bytes| {
-            let img = image::load_from_memory(&bytes).ok()?;
+            let img = crate::assets::decode_image(&bytes, 2400)?;
             // Grosse Bilder für die Anzeige verkleinern: spart Grafikspeicher.
             let img = if img.width() > 2400 || img.height() > 2400 { img.thumbnail(2400, 2400) } else { img };
             let rgba = img.to_rgba8();

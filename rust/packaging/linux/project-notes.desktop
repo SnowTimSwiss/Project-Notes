@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Project Notes
+GenericName=Notizen
+Comment=OneNote-artige Notizapp mit freiem Canvas, Stift und PDF-Ausdrucken
+Exec="/opt/Project Notes/project-notes" %U
+Icon=project-notes
+StartupWMClass=ch.tim.projectnotes
+Categories=Office;
+MimeType=application/x-projectnotes;application/x-projectnotes-data;
+Terminal=false

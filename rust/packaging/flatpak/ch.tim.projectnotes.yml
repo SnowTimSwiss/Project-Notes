@@ -1,0 +1,64 @@
+app-id: ch.tim.projectnotes
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: project-notes
+
+# Wie das Manifest der Electron-Fassung (../../../flatpak), aber ohne Electron-BaseApp und zypak:
+# Die Rust-Fassung braucht nur die Freedesktop-Laufzeit (Mesa/EGL, Wayland, X11, ALSA).
+# - wayland/fallback-x11 + dri: Fenster und GPU-Zeichnen (OpenGL über glutin)
+# - ipc: X11 (MIT-SHM) und das XInput2-Stiftgerät unter X11
+# - pulseaudio: Aufnahmen abspielen und aufnehmen (cpal → ALSA → PulseAudio/PipeWire)
+# - filesystem=home, xdg-run/gvfs, share=network: siehe Electron-Manifest (Notizordner unter $HOME
+#   oder als GVfs-WebDAV-Mount, KI-Assistent und Updates übers Netz)
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --share=network
+  - --socket=pulseaudio
+  - --device=dri
+  - --filesystem=home
+  - --filesystem=xdg-run/gvfs
+
+modules:
+  - name: project-notes
+    buildsystem: simple
+    # Gebaut wird im SDK selbst (passende glibc). Die Crates kommen beim Bauen aus dem Netz; für
+    # Flathub müssten sie stattdessen mit flatpak-cargo-generator als Quellen hinterlegt werden.
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      build-args:
+        - --share=network
+      env:
+        CARGO_HOME: /run/build/project-notes/cargo
+    build-commands:
+      - cd rust && cargo build --release --locked -p project-notes
+      - install -Dm755 rust/target/release/project-notes /app/bin/project-notes
+      - install -Dm644 ch.tim.projectnotes.desktop /app/share/applications/ch.tim.projectnotes.desktop
+      - install -Dm644 ch.tim.projectnotes.metainfo.xml /app/share/metainfo/ch.tim.projectnotes.metainfo.xml
+      - install -Dm644 project-notes-mime.xml /app/share/mime/packages/ch.tim.projectnotes.xml
+      - install -Dm644 icon.svg /app/share/icons/hicolor/scalable/apps/ch.tim.projectnotes.svg
+      - install -Dm644 icon-128.png /app/share/icons/hicolor/128x128/apps/ch.tim.projectnotes.png
+      - install -Dm644 icon-256.png /app/share/icons/hicolor/256x256/apps/ch.tim.projectnotes.png
+    sources:
+      - type: dir
+        path: ../..
+        dest: rust
+        skip:
+          - target
+          - progress
+      - type: file
+        path: ../../../flatpak/ch.tim.projectnotes.desktop
+      - type: file
+        path: ../../../flatpak/ch.tim.projectnotes.metainfo.xml
+      - type: file
+        path: ../../../build/linux/project-notes-mime.xml
+      - type: file
+        path: ../../../build/icon.svg
+      - type: file
+        path: ../../../build/icon-128.png
+      - type: file
+        path: ../../../build/icon-256.png
