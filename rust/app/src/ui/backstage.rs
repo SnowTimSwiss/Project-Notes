@@ -1,0 +1,535 @@
+//! „Datei“-Ansicht (`Backstage.tsx`): Informationen, Speicherorte, Assistent, Tastenkürzel.
+
+use super::state::{Backstage, State};
+use super::widgets::*;
+use super::{theme, Env};
+use egui::{pos2, vec2, Align2, Color32, Rect, RichText, Ui};
+use pn_core::settings::{AiProfile, AiSettings};
+
+const SHORTCUTS: [(&str, &str); 17] = [
+    ("V", "Zeiger"),
+    ("P", "Stift (auch Strg+P)"),
+    ("M", "Marker"),
+    ("E", "Radierer"),
+    ("L", "Lasso"),
+    ("F", "Form aufziehen"),
+    ("Esc", "Zurück zum Zeiger, Auswahl aufheben"),
+    ("@", "Im Text: Verknüpfung auf eine andere Seite"),
+    ("Strg + K", "Verknüpfung einfügen"),
+    ("Strg + D", "Auswahl duplizieren"),
+    ("Strg + Shift + < / >", "Schrift kleiner / grösser"),
+    ("Entf", "Auswahl löschen"),
+    ("Strg + Z / Y", "Rückgängig / Wiederholen"),
+    ("Strg + S", "Speichern"),
+    ("Strg + F1", "Menüband ein-/ausklappen"),
+    ("Strg + 0", "Zoom auf 100 %"),
+    ("Leertaste + Ziehen", "Seite verschieben"),
+];
+
+struct Preset {
+    id: &'static str,
+    label: &'static str,
+    hint: &'static str,
+    profile: fn() -> AiProfile,
+}
+
+const PRESETS: [Preset; 4] = [
+    Preset {
+        id: "local",
+        label: "Ollama auf diesem Rechner",
+        hint: "Nichts verlässt deinen Rechner. Dafür muss `ollama serve` laufen, und du brauchst genug Arbeitsspeicher.",
+        profile: AiProfile::default_local,
+    },
+    Preset {
+        id: "ollama-cloud",
+        label: "Ollama Cloud",
+        hint: "Dieselben Modelle, aber sie laufen auf den Servern von Ollama. Den Schlüssel gibt es unter ollama.com/settings/keys.",
+        profile: || AiProfile { id: String::new(), label: "Ollama Cloud".into(), provider: "ollama".into(), base_url: "https://ollama.com".into(), model: String::new(), vision_model: None, api_key: None },
+    },
+    Preset {
+        id: "groq",
+        label: "Groq",
+        hint: "Kostenlos mit Tageslimit und sehr schnell. Den Schlüssel gibt es unter console.groq.com.",
+        profile: || AiProfile { id: String::new(), label: "Groq".into(), provider: "openai".into(), base_url: "https://api.groq.com/openai/v1".into(), model: String::new(), vision_model: None, api_key: None },
+    },
+    Preset {
+        id: "custom",
+        label: "Eigene Adresse",
+        hint: "Alles, was das Ollama- oder OpenAI-Format versteht, etwa LM Studio, OpenRouter oder Mistral.",
+        profile: || AiProfile { id: String::new(), label: "Eigenes Modell".into(), provider: "openai".into(), base_url: String::new(), model: String::new(), vision_model: None, api_key: None },
+    },
+];
+
+#[derive(Default)]
+pub struct BackstageView {
+    renaming: Option<(String, String)>,
+    ai: Option<AiSettings>,
+    ai_selected: Option<String>,
+    /// „Verbindung prüfen“: angebotene Modelle (Vorschläge für die Modellfelder) und Meldung.
+    ai_models: Vec<String>,
+    ai_status: Option<String>,
+    ai_models_rx: Option<std::sync::mpsc::Receiver<Vec<String>>>,
+    /// „Assistent testen“.
+    ai_steps: Option<Vec<crate::ai::agent::ProbeStep>>,
+    ai_probe_rx: Option<std::sync::mpsc::Receiver<Vec<crate::ai::agent::ProbeStep>>>,
+}
+
+fn card<R>(ui: &mut Ui, p: &theme::Palette, add: impl FnOnce(&mut Ui) -> R) -> R {
+    egui::Frame::new()
+        .fill(p.paper)
+        .stroke(egui::Stroke::new(1.0, p.divider_soft))
+        .inner_margin(egui::Margin { left: 18, right: 18, top: 16, bottom: 16 })
+        .show(ui, |ui| {
+            ui.set_width(640.0 - 36.0 - 2.0);
+            add(ui)
+        })
+        .inner
+}
+
+fn card_head(ui: &mut Ui, env: &mut Env, icon: &'static str, label: &str) {
+    let p = env.pal.clone();
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 18.0), egui::Sense::hover());
+    env.icons.paint(ui.painter(), icon, pos2(r.left() + 9.0, r.center().y), 18.0, p.text);
+    text(ui, ui.painter(), pos2(r.left() + 26.0, r.center().y), Align2::LEFT_CENTER, label, theme::bold(14.0), p.text);
+    ui.add_space(12.0);
+}
+
+fn facts(ui: &mut Ui, p: &theme::Palette, rows: &[(String, String)], dt_bold: bool) {
+    for (k, v) in rows {
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 12.0;
+            let (r, _) = ui.allocate_exact_size(vec2(150.0, 18.0), egui::Sense::hover());
+            let font = if dt_bold { theme::bold(13.0) } else { theme::body(13.0) };
+            let c = if dt_bold { p.text } else { p.dim };
+            text(ui, ui.painter(), r.left_top() + vec2(0.0, 1.0), Align2::LEFT_TOP, k, font, c);
+            ui.add(egui::Label::new(RichText::new(v).size(13.0).color(p.text)).wrap());
+        });
+        ui.add_space(6.0);
+    }
+}
+
+fn hint(ui: &mut Ui, p: &theme::Palette, s: &str) {
+    ui.add_space(14.0);
+    ui.scope(|ui| {
+        ui.set_max_width(560.0);
+        ui.add(egui::Label::new(RichText::new(s).size(12.5).color(p.dim)).wrap());
+    });
+}
+
+fn ghost(ui: &mut Ui, p: &theme::Palette, label: &str) -> bool {
+    ui.add(egui::Button::new(RichText::new(label).size(12.0).color(p.text)).fill(Color32::TRANSPARENT).stroke(egui::Stroke::new(1.0, p.divider)).min_size(vec2(0.0, 26.0))).clicked()
+}
+
+fn primary(ui: &mut Ui, p: &theme::Palette, label: &str) -> bool {
+    ui.add(egui::Button::new(RichText::new(label).size(13.0).color(Color32::WHITE).strong()).fill(p.accent).min_size(vec2(0.0, 32.0))).clicked()
+}
+
+impl BackstageView {
+    pub fn show(&mut self, ui: &mut Ui, st: &mut State, env: &mut Env, _body: Rect) {
+        let p = env.pal.clone();
+        let full = ui.ctx().content_rect();
+        let panel = st.backstage.unwrap_or(Backstage::Info);
+        egui::Area::new(egui::Id::new("backstage")).order(egui::Order::Middle).fixed_pos(full.min).show(ui.ctx(), |ui| {
+            let (rect, _) = ui.allocate_exact_size(full.size(), egui::Sense::click());
+            let painter = ui.painter().clone();
+            painter.rect_filled(rect, 0.0, p.bg);
+            let nav = Rect::from_min_size(rect.min, vec2(230.0, rect.height()));
+            painter.rect_filled(nav, 0.0, p.accent);
+            // Zurück
+            let back = Rect::from_min_size(pos2(nav.left() + 10.0, nav.top() + 12.0), vec2(40.0, 40.0));
+            let r = hit(ui, back, "bs-back").on_hover_text("Zurück (Esc)");
+            if r.hovered() {
+                painter.rect_filled(back, 0.0, Color32::from_white_alpha(46));
+            }
+            env.icons.paint(&painter, "ArrowLeft", back.center(), 18.0, Color32::WHITE);
+            if r.clicked() {
+                st.backstage = None;
+            }
+            let mut y = back.bottom() + 14.0;
+            for (b, icon, label) in [
+                (Backstage::Info, "Info", "Informationen"),
+                (Backstage::Spaces, "Folder", "Speicherorte"),
+                (Backstage::Assistant, "Spark", "Assistent"),
+                (Backstage::Shortcuts, "Pen", "Tastenkürzel"),
+            ] {
+                let row = Rect::from_min_size(pos2(nav.left(), y), vec2(nav.width(), 40.0));
+                let resp = hit(ui, row, ("bs-nav", label));
+                let active = panel == b;
+                let fg = if active { p.text } else { Color32::WHITE };
+                if active {
+                    painter.rect_filled(row, 0.0, p.bg);
+                } else if resp.hovered() {
+                    painter.rect_filled(row, 0.0, Color32::from_white_alpha(41));
+                }
+                env.icons.paint(&painter, icon, pos2(row.left() + 18.0 + 8.0, row.center().y), 16.0, fg);
+                let font = if active { theme::semibold(13.5) } else { theme::body(13.5) };
+                text(ui, &painter, pos2(row.left() + 44.0, row.center().y), Align2::LEFT_CENTER, label, font, fg);
+                if resp.clicked() {
+                    st.backstage = Some(b);
+                }
+                y = row.bottom() + 2.0;
+            }
+            // Unten: Version und Speichern
+            let save = Rect::from_min_max(pos2(nav.left(), nav.bottom() - 12.0 - 40.0), pos2(nav.right(), nav.bottom() - 12.0));
+            let sresp = hit(ui, save, "bs-save");
+            if st.dirty && sresp.hovered() {
+                painter.rect_filled(save, 0.0, Color32::from_white_alpha(41));
+            }
+            let sc = if st.dirty { Color32::WHITE } else { Color32::from_white_alpha(110) };
+            text(ui, &painter, pos2(save.left() + 44.0, save.center().y), Align2::LEFT_CENTER, if st.dirty { "Jetzt speichern" } else { "Gespeichert" }, theme::body(13.5), sc);
+            if sresp.clicked() && st.dirty {
+                st.save();
+            }
+            text_spaced(ui, &painter, pos2(nav.left() + 20.0, save.top() - 12.0 - 8.0), Align2::LEFT_CENTER, concat!("Project Notes v", env!("CARGO_PKG_VERSION")), theme::body(11.5), Color32::from_white_alpha(199), 0.02);
+
+            // Inhalt
+            let body = Rect::from_min_max(pos2(nav.right(), rect.top()), rect.max);
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body.shrink2(vec2(42.0, 34.0))));
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(&mut child, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                let title = match panel {
+                    Backstage::Info => "Informationen",
+                    Backstage::Spaces => "Speicherorte",
+                    Backstage::Assistant => "Assistent",
+                    Backstage::Shortcuts => "Tastenkürzel",
+                };
+                ui.label(RichText::new(title).font(egui::FontId::new(30.0, egui::FontFamily::Name(theme::BOLD.into()))).color(p.text));
+                ui.add_space(22.0);
+                match panel {
+                    Backstage::Info => self.info(ui, st, env),
+                    Backstage::Spaces => self.spaces(ui, st, env),
+                    Backstage::Assistant => self.assistant(ui, st, env),
+                    Backstage::Shortcuts => {
+                        card(ui, &p, |ui| {
+                            let rows: Vec<(String, String)> = SHORTCUTS.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+                            facts(ui, &p, &rows, true);
+                        });
+                    }
+                }
+            });
+        });
+    }
+
+    fn info(&mut self, ui: &mut Ui, st: &mut State, env: &mut Env) {
+        let p = env.pal.clone();
+        if let (Some(doc), Some(file)) = (&st.doc, &st.current_file) {
+            let name = file.rsplit('/').next().unwrap_or("").trim_end_matches(".page.json").to_string();
+            let saved = st
+                .mtime_ms
+                .and_then(|m| {
+                    use chrono::TimeZone;
+                    chrono::Local.timestamp_millis_opt(m as i64).single()
+                })
+                .map(|d| d.format("%d.%m.%Y, %H:%M").to_string())
+                .unwrap_or_else(|| "—".into());
+            let rows = vec![
+                ("Pfad".to_string(), file.clone()),
+                ("Zuletzt gespeichert".to_string(), saved),
+                ("Status".to_string(), if st.dirty { "Ungespeicherte Änderungen".into() } else { "Alle Änderungen gespeichert".into() }),
+                ("Inhalt".to_string(), format!("{} Objekte · {} Striche", doc.page.elements.len(), doc.strokes.len())),
+            ];
+            card(ui, &p, |ui| {
+                card_head(ui, env, "Page", &name);
+                facts(ui, &p, &rows, false);
+            });
+            ui.add_space(18.0);
+        } else {
+            ui.label(RichText::new("Keine Seite geöffnet.").size(12.5).color(p.dim));
+            ui.add_space(14.0);
+        }
+        let mut sections = 0;
+        let mut pages = 0;
+        st.tree.for_each_section(|_, s| {
+            sections += 1;
+            pages += s.pages.len();
+        });
+        let rows = vec![
+            ("Notizbücher".to_string(), st.tree.notebooks.len().to_string()),
+            ("Abschnitte".to_string(), sections.to_string()),
+            ("Seiten".to_string(), pages.to_string()),
+        ];
+        card(ui, &p, |ui| {
+            card_head(ui, env, "Notebook", "Alle Speicherorte");
+            facts(ui, &p, &rows, false);
+        });
+    }
+
+    fn spaces(&mut self, ui: &mut Ui, st: &mut State, env: &mut Env) {
+        let p = env.pal.clone();
+        let spaces = st.spaces.clone();
+        let mut action: Option<Box<dyn FnOnce(&mut State, &mut Env)>> = None;
+        card(ui, &p, |ui| {
+            card_head(ui, env, "Folder", "Eingerichtete Ordner");
+            if spaces.is_empty() {
+                ui.label(RichText::new("Noch kein Speicherort eingerichtet.").size(12.5).color(p.dim));
+            }
+            for sp in &spaces {
+                ui.add_space(10.0);
+                ui.horizontal_top(|ui| {
+                    ui.vertical(|ui| {
+                        ui.set_width(ui.available_width() - 190.0);
+                        if let Some((id, buf)) = self.renaming.as_mut().filter(|(id, _)| *id == sp.id) {
+                            let r = ui.add(egui::TextEdit::singleline(buf).font(theme::bold(14.0)));
+                            if !r.has_focus() && !r.lost_focus() {
+                                r.request_focus();
+                            }
+                            if r.lost_focus() {
+                                let name = buf.trim().to_string();
+                                let id = id.clone();
+                                if !name.is_empty() && !ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                                    action = Some(Box::new(move |st, _| st.rename_space(&id, &name)));
+                                }
+                                self.renaming = None;
+                            }
+                        } else {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(&sp.name).font(theme::bold(14.0)).color(p.text));
+                                if !sp.available {
+                                    ui.label(RichText::new("nicht erreichbar").italics().size(11.0).color(Color32::from_rgb(0xb4, 0x53, 0x09)));
+                                }
+                            });
+                        }
+                        ui.add_space(4.0);
+                        ui.add(egui::Label::new(RichText::new(&sp.path).size(12.0).color(p.text)).wrap());
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                        if ghost(ui, &p, "Entfernen") {
+                            let (id, name, path) = (sp.id.clone(), sp.name.clone(), sp.path.clone());
+                            action = Some(Box::new(move |_, env| {
+                                env.confirm = Some(super::Confirm {
+                                    text: format!("„{name}“ aus der Liste entfernen?\n\nDie Notizen bleiben im Ordner {path} liegen."),
+                                    ok: "Entfernen".into(),
+                                    action: Box::new(move |st: &mut State| st.remove_space(&id)),
+                                });
+                            }));
+                        }
+                        if ghost(ui, &p, "Umbenennen") {
+                            self.renaming = Some((sp.id.clone(), sp.name.clone()));
+                        }
+                    });
+                });
+                ui.add_space(10.0);
+                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), egui::Sense::hover());
+                ui.painter().rect_filled(r, 0.0, p.divider_soft);
+            }
+            ui.add_space(12.0);
+            if primary(ui, &p, "Ordner hinzufügen …") {
+                env.pick_space = true;
+            }
+            hint(
+                ui,
+                &p,
+                "Jeder Ordner ist ein Speicherort. Die Notizbücher aller Speicherorte stehen zusammen in einer Liste, jeweils unter dem Namen ihres Speicherorts. Am besten nimmst du Ordner in der Nextcloud oder auf dem Firmenserver, dann wird alles automatisch synchronisiert.",
+            );
+        });
+        if let Some(a) = action {
+            a(st, env);
+        }
+    }
+
+    fn assistant(&mut self, ui: &mut Ui, st: &mut State, env: &mut Env) {
+        let p = env.pal.clone();
+        let cfg = self.ai.get_or_insert_with(|| st.settings.ai()).clone();
+        let selected = self.ai_selected.clone().or_else(|| Some(cfg.active_id.clone()));
+        let mut next = cfg.clone();
+        let mut changed = false;
+        card(ui, &p, |ui| {
+            card_head(ui, env, "Spark", "Eingerichtete Modelle");
+            for prof in &cfg.profiles {
+                ui.horizontal(|ui| {
+                    let is_sel = selected.as_deref() == Some(prof.id.as_str());
+                    let w = ui.available_width() - 130.0;
+                    let (r, resp) = ui.allocate_exact_size(vec2(w, 40.0), egui::Sense::click());
+                    if is_sel {
+                        ui.painter().rect_filled(r, 0.0, p.accent_tint);
+                    } else if resp.hovered() {
+                        ui.painter().rect_filled(r, 0.0, p.hover);
+                    }
+                    text(ui, ui.painter(), r.left_top() + vec2(8.0, 4.0), Align2::LEFT_TOP, &prof.label, theme::semibold(13.0), p.text);
+                    let sub = format!(
+                        "{} · {}",
+                        if prof.model.is_empty() { "kein Modell" } else { &prof.model },
+                        if prof.base_url.is_empty() { "keine Adresse" } else { &prof.base_url }
+                    );
+                    text(ui, ui.painter(), r.left_top() + vec2(8.0, 22.0), Align2::LEFT_TOP, &sub, theme::body(11.5), p.dim);
+                    if resp.clicked() {
+                        self.ai_selected = Some(prof.id.clone());
+                    }
+                    let active = prof.id == cfg.active_id;
+                    if ghost(ui, &p, if active { "aktiv" } else { "aktivieren" }) {
+                        next.active_id = prof.id.clone();
+                        changed = true;
+                    }
+                    if ghost(ui, &p, "×") {
+                        next.profiles.retain(|x| x.id != prof.id);
+                        if next.active_id == prof.id {
+                            next.active_id = next.profiles.first().map(|x| x.id.clone()).unwrap_or_default();
+                        }
+                        changed = true;
+                    }
+                });
+                ui.add_space(4.0);
+            }
+            if cfg.profiles.is_empty() {
+                ui.label(RichText::new("Noch nichts eingerichtet. Füg unten ein Modell hinzu.").size(12.5).color(p.dim));
+            }
+            ui.add_space(10.0);
+            ui.horizontal_wrapped(|ui| {
+                for pr in &PRESETS {
+                    if ui.add(egui::Button::new(RichText::new(format!("+ {}", pr.label)).size(12.5)).stroke(egui::Stroke::new(1.0, p.divider)).fill(Color32::TRANSPARENT)).on_hover_text(pr.hint).clicked() {
+                        let mut prof = (pr.profile)();
+                        prof.id = format!("{}-{}", pr.id, radix36(chrono::Utc::now().timestamp_millis() as u64));
+                        if next.active_id.is_empty() {
+                            next.active_id = prof.id.clone();
+                        }
+                        self.ai_selected = Some(prof.id.clone());
+                        next.profiles.push(prof);
+                        changed = true;
+                    }
+                }
+            });
+        });
+        ui.add_space(18.0);
+        if let Some(cur_id) = selected {
+            if let Some(idx) = next.profiles.iter().position(|x| x.id == cur_id) {
+                card(ui, &p, |ui| {
+                    let label = next.profiles[idx].label.clone();
+                    card_head(ui, env, "Spark", &label);
+                    let prof = &mut next.profiles[idx];
+                    let field = |ui: &mut Ui, k: &str, v: &mut String, hint_text: &str, password: bool| -> bool {
+                        let mut ch = false;
+                        ui.horizontal(|ui| {
+                            let (r, _) = ui.allocate_exact_size(vec2(150.0, 26.0), egui::Sense::hover());
+                            text(ui, ui.painter(), pos2(r.left(), r.center().y), Align2::LEFT_CENTER, k, theme::body(13.0), p.dim);
+                            ch = ui.add(egui::TextEdit::singleline(v).hint_text(hint_text).password(password).desired_width(ui.available_width())).changed();
+                        });
+                        ui.add_space(6.0);
+                        ch
+                    };
+                    changed |= field(ui, "Name", &mut prof.label, "", false);
+                    changed |= field(ui, "Adresse", &mut prof.base_url, "http://localhost:11434", false);
+                    ui.horizontal(|ui| {
+                        let (r, _) = ui.allocate_exact_size(vec2(150.0, 26.0), egui::Sense::hover());
+                        text(ui, ui.painter(), pos2(r.left(), r.center().y), Align2::LEFT_CENTER, "Protokoll", theme::body(13.0), p.dim);
+                        egui::ComboBox::from_id_salt("ai-provider")
+                            .selected_text(if prof.provider == "ollama" { "Ollama (/api/chat)" } else { "OpenAI-kompatibel (/v1)" })
+                            .show_ui(ui, |ui| {
+                                changed |= ui.selectable_value(&mut prof.provider, "ollama".into(), "Ollama (/api/chat)").changed();
+                                changed |= ui.selectable_value(&mut prof.provider, "openai".into(), "OpenAI-kompatibel (/v1)").changed();
+                            });
+                    });
+                    ui.add_space(6.0);
+                    let mut key = prof.api_key.clone().unwrap_or_default();
+                    if field(ui, "Schlüssel", &mut key, "Nur für Cloud-Dienste nötig", true) {
+                        prof.api_key = if key.is_empty() { None } else { Some(key) };
+                        changed = true;
+                    }
+                    let models = self.ai_models.clone();
+                    let suggest = |ui: &mut Ui, v: &mut String, id: &str| -> bool {
+                        let mut ch = false;
+                        if !models.is_empty() {
+                            ui.horizontal(|ui| {
+                                ui.add_space(150.0 + ui.spacing().item_spacing.x);
+                                egui::ComboBox::from_id_salt(id).selected_text(RichText::new("Vorschläge").size(12.0).color(p.dim)).show_ui(ui, |ui| {
+                                    for m in &models {
+                                        if ui.selectable_label(v == m, m).clicked() {
+                                            *v = m.clone();
+                                            ch = true;
+                                        }
+                                    }
+                                });
+                            });
+                            ui.add_space(6.0);
+                        }
+                        ch
+                    };
+                    changed |= field(ui, "Zum Denken", &mut prof.model, "z. B. gemma4", false);
+                    changed |= suggest(ui, &mut prof.model, "ai-model-suggest");
+                    let mut vm = prof.vision_model.clone().unwrap_or_default();
+                    let vch = field(ui, "Zum Sehen", &mut vm, "Leer lassen für dasselbe Modell", false) | suggest(ui, &mut vm, "ai-vision-suggest");
+                    if vch {
+                        prof.vision_model = if vm.is_empty() { None } else { Some(vm) };
+                        changed = true;
+                    }
+                    let prof_now = prof.clone();
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        if primary(ui, &p, "Verbindung prüfen") && self.ai_models_rx.is_none() {
+                            self.ai_status = Some("Verbinde …".into());
+                            let (tx, rx) = std::sync::mpsc::channel();
+                            self.ai_models_rx = Some(rx);
+                            let ctx = ui.ctx().clone();
+                            let prof = prof_now.clone();
+                            std::thread::spawn(move || {
+                                let _ = tx.send(crate::ai::provider::Provider::for_profile(&prof).list_models());
+                                ctx.request_repaint();
+                            });
+                        }
+                        let probing = self.ai_probe_rx.is_some();
+                        if ui.add_enabled(!probing, egui::Button::new(RichText::new(if probing { "Teste …" } else { "Assistent testen" }).size(12.0).color(p.text)).fill(Color32::TRANSPARENT).stroke(egui::Stroke::new(1.0, p.divider)).min_size(vec2(0.0, 32.0))).clicked() {
+                            self.ai_steps = None;
+                            let (tx, rx) = std::sync::mpsc::channel();
+                            self.ai_probe_rx = Some(rx);
+                            let ctx = ui.ctx().clone();
+                            let prof = prof_now.clone();
+                            std::thread::spawn(move || {
+                                let _ = tx.send(crate::ai::agent::probe(&prof));
+                                ctx.request_repaint();
+                            });
+                        }
+                    });
+                    if let Some(rx) = &self.ai_models_rx {
+                        if let Ok(list) = rx.try_recv() {
+                            self.ai_status = Some(if list.is_empty() { "Keine Antwort. Läuft der Dienst, und stimmen Adresse und Schlüssel?".into() } else { format!("{} Modelle erreichbar.", list.len()) });
+                            self.ai_models = list;
+                            self.ai_models_rx = None;
+                        }
+                    }
+                    if let Some(rx) = &self.ai_probe_rx {
+                        if let Ok(steps) = rx.try_recv() {
+                            self.ai_steps = Some(steps);
+                            self.ai_probe_rx = None;
+                        }
+                    }
+                    if let Some(st_) = &self.ai_status {
+                        hint(ui, &p, st_);
+                    }
+                    if let Some(steps) = &self.ai_steps {
+                        ui.add_space(8.0);
+                        for s in steps {
+                            let mut job = egui::text::LayoutJob::default();
+                            let (mark, color) = if s.ok { ("✓", Color32::from_rgb(0x15, 0x80, 0x3d)) } else { ("✕", Color32::from_rgb(0xb4, 0x23, 0x18)) };
+                            job.append(mark, 0.0, egui::TextFormat { font_id: theme::bold(13.0), color, ..Default::default() });
+                            job.append("  ", 0.0, egui::TextFormat { font_id: theme::body(13.0), color: p.text, ..Default::default() });
+                            job.append(&format!("{}:", s.name), 0.0, egui::TextFormat { font_id: theme::bold(13.0), color: p.text, ..Default::default() });
+                            job.append(&format!(" {}", s.detail), 0.0, egui::TextFormat { font_id: theme::body(13.0), color: p.text, ..Default::default() });
+                            job.wrap.max_width = 560.0;
+                            ui.label(job);
+                            ui.add_space(4.0);
+                        }
+                    }
+                    hint(
+                        ui,
+                        &p,
+                        "Nach dem Prüfen schlagen die beiden Modellfelder die Namen vor, die der Dienst tatsächlich anbietet. Handschrift liest das Seh-Modell, es muss also Bilder verstehen können (z. B. gemma4). Das Ergebnis landet neben der Seite in einer .ink.json und wird nur neu berechnet, wenn sich die Striche geändert haben.",
+                    );
+                });
+            }
+        }
+        if changed {
+            st.settings.set_ai(&next);
+            self.ai = Some(next);
+        }
+    }
+}
+
+fn radix36(mut n: u64) -> String {
+    let digits = b"0123456789abcdefghijklmnopqrstuvwxyz";
+    let mut s = Vec::new();
+    while n > 0 {
+        s.push(digits[(n % 36) as usize]);
+        n /= 36;
+    }
+    s.reverse();
+    String::from_utf8(s).unwrap_or_default()
+}

@@ -7,61 +7,60 @@ on:
 permissions:
   contents: write
 
+# Ab 27.0 wird die Rust-Fassung (rust/) ausgeliefert. Dateinamen, latest(-linux).yml und der
+# Aufbau der Pakete entsprechen electron-builder, damit installierte Electron-Fassungen sich
+# über ihren eingebauten Updater auf die Rust-Fassung aktualisieren.
 jobs:
   linux-build:
-    name: Build Linux application
-    runs-on: ubuntu-latest
+    name: Build Linux packages
+    runs-on: ubuntu-22.04 # ältere glibc → läuft auch auf älteren Distributionen
     steps:
       - name: Check out release
         uses: actions/checkout@v4
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libxkbcommon-dev libwayland-dev pkg-config rpm
+
+      - name: Install appimagetool
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/appimagetool" https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x "$RUNNER_TEMP/appimagetool"
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
         with:
-          node-version: 22
-          cache: npm
+          workspaces: rust
 
-      - name: Install dependencies
-        run: npm ci
+      - name: Build deb/rpm/AppImage
+        env:
+          APPIMAGETOOL: ${{ runner.temp }}/appimagetool
+        run: rust/packaging/linux/build.sh rust/target/dist
 
-      - name: Build rpm/deb packages
-        run: npm run dist
-
-      # AppImage + latest-linux.yml: daraus aktualisiert sich das AppImage selbst (electron-updater).
       - name: Upload Linux packages to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ github.event.release.tag_name }}" release/*.rpm release/*.deb release/*.AppImage release/latest-linux.yml --clobber --repo "${{ github.repository }}"
+        run: gh release upload "${{ github.event.release.tag_name }}" rust/target/dist/*.rpm rust/target/dist/*.deb rust/target/dist/*.AppImage rust/target/dist/latest-linux.yml --clobber --repo "${{ github.repository }}"
 
   flatpak:
     name: Build Flatpak
     runs-on: ubuntu-24.04
     container:
-      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-48
+      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-24.08
       options: --privileged
     steps:
       - name: Check out release
         uses: actions/checkout@v4
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
-      # Baut release/linux-unpacked direkt hier, statt es als Artefakt aus einem anderen Job zu
-      # holen (Artefakt-Speicher des Kontos ist begrenzt).
-      - name: Build unpacked Linux application
-        run: npm run dist:linux-dir
-
       - name: Build Flatpak bundle
         uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
           bundle: project-notes.flatpak
-          manifest-path: flatpak/ch.tim.projectnotes.yml
+          manifest-path: rust/packaging/flatpak/ch.tim.projectnotes.yml
           upload-artifact: false
           cache-key: flatpak-builder-${{ github.sha }}
 
@@ -78,31 +77,30 @@ jobs:
       - name: Check out release
         uses: actions/checkout@v4
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
         with:
-          node-version: 22
-          cache: npm
+          workspaces: rust
 
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Build NSIS installer
-        run: npm run dist:win
-
-      - name: Give installer a stable name
+      - name: Install NSIS
         shell: pwsh
         run: |
-          $installer = Get-ChildItem release -Filter 'Project-Notes-Setup-*.exe' | Select-Object -First 1
-          if (-not $installer) {
-            throw 'No Windows installer was created.'
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) {
+            choco install nsis -y --no-progress
           }
-          Copy-Item $installer.FullName release/Project-Notes-Setup.exe
 
+      - name: Build NSIS installer
+        shell: pwsh
+        working-directory: rust
+        run: ./packaging/windows/build.ps1 -OutDir target\dist
+
+      # Der Installer mit Versionsnummer und latest.yml sind für das Selbst-Update;
+      # Project-Notes-Setup.exe bleibt als fester Download-Link.
       - name: Upload Windows installer to GitHub Release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        # Der Installer mit Versionsnummer, seine .blockmap und latest.yml sind für das Selbst-Update
-        # (electron-updater); Project-Notes-Setup.exe bleibt als fester Download-Link.
-        run: gh release upload "${{ github.event.release.tag_name }}" release/Project-Notes-Setup.exe (Get-ChildItem release -Filter 'Project-Notes-Setup-*.exe').FullName (Get-ChildItem release -Filter '*.blockmap').FullName release/latest.yml --clobber --repo "${{ github.repository }}"
+        run: gh release upload "${{ github.event.release.tag_name }}" rust/target/dist/Project-Notes-Setup.exe (Get-ChildItem rust/target/dist -Filter 'Project-Notes-Setup-*.exe').FullName rust/target/dist/latest.yml --clobber --repo "${{ github.repository }}"

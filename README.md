@@ -104,7 +104,7 @@ nothing else works. Handwriting is recognised once and remembered in `<page>.ink
 only recognised again when the strokes change. Everything the assistant does is listed in the
 chat history (click to expand), and every answer that changed something has an **"undo"** link.
 
-**Privacy:** API keys stay in the main process and are never handed to the window. The assistant
+**Privacy:** API keys are only ever sent to the provider they belong to. The assistant
 can't access anything outside your vault folder. If you use a cloud provider, the content it reads
 is sent to that provider. With local Ollama, nothing leaves your computer.
 
@@ -127,16 +127,35 @@ is sent to that provider. With local Ollama, nothing leaves your computer.
 Ready-made packages (rpm, deb, AppImage, Flatpak and a Windows installer) are attached to each
 [GitHub release](https://github.com/SnowTimSwiss/Project-Notes/releases).
 
+From version 27 on, Project Notes is written in Rust instead of Electron. Your notes, settings
+and the update path stay the same: an installed 26.x updates itself to 27 like any other update.
+The new version starts about three times faster, needs half the memory and its packages are
+around 15 times smaller (see [the measurements](rust/progress/BENCHMARK.md)).
+
 ## Development
+
+The app lives in [`rust/`](rust/README.md). You need a current Rust toolchain; on Linux also the
+development files for ALSA, xkbcommon and Wayland (Debian/Ubuntu: `libasound2-dev
+libxkbcommon-dev libwayland-dev pkg-config`).
+
+```bash
+cd rust
+cargo run --release
+```
+
+```bash
+cd rust
+cargo test
+```
 
 Where things live:
 
-- `src/main/`: Electron main process (vault, search, file watcher, assistant)
-- `src/main/ai/`: agent loop, tools, providers, Office formats
-- `src/preload/`: preload bridge (`window.notes`)
-- `src/renderer/`: user interface (React, zustand)
-- `src/shared/`: types and helpers used by both sides
-- `flatpak/`: Flatpak metadata
+- `rust/core/`: data model, vault, search, tags, archive, assistant providers, Office formats
+- `rust/app/`: window and pen input, user interface (egui), GPU ink, PDF, audio, updater
+- `rust/packaging/`: deb, rpm, AppImage, Windows installer and Flatpak
+- `rust/PARITY.md`: feature-by-feature comparison with the Electron version
+- `src/`: the Electron version (26.x), kept for reference until it is removed
+- `flatpak/`, `build/`: desktop file, metainfo, MIME types and icons used by the packages
 
 Please read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
 

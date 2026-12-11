@@ -1,0 +1,835 @@
+//! Speicherorte, Notizbücher, Abschnitte, Seiten — Port von `main/vault.ts`.
+//!
+//! Jeder Vault-Pfad beginnt mit der Kennung des Speicherorts: `01J8…/Mathe/Analysis/X.page.json`.
+//! Auf der Platte liegt dieselbe Struktur wie bei der Electron-Fassung.
+
+use crate::fsutil::*;
+use crate::inkstore::{peek_page_id, InkStore};
+use crate::placeholders::{ensure_local, hydrate, PLACEHOLDER_SUFFIX};
+use crate::types::*;
+use anyhow::{anyhow, bail, Context, Result};
+use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
+use std::path::{Component, Path, PathBuf};
+
+const TRASH_DIR: &str = ".trash";
+const MAX_SECTION_DEPTH: usize = 3;
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SpaceEntry {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+}
+
+#[derive(Clone, Debug)]
+struct Space {
+    id: String,
+    name: String,
+    path: PathBuf,
+    available: bool,
+}
+
+pub struct Vault {
+    spaces: Vec<Space>,
+    pub ink: std::sync::Arc<InkStore>,
+}
+
+#[derive(serde::Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct Meta {
+    page_order: Option<Vec<String>>,
+    section_order: Option<Vec<String>>,
+    notebook_order: Option<Vec<String>>,
+    color: Option<String>,
+}
+
+pub fn sanitize_name(name: &str) -> String {
+    let mut s: String = name
+        .chars()
+        .map(|c| if (c as u32) < 0x20 || c as u32 == 0x7f || c == '/' || c == '\\' { ' ' } else { c })
+        .collect();
+    s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let s = s.trim_start_matches(['.', ' ']).trim();
+    let s: String = s.chars().take(120).collect();
+    let s = s.trim().to_string();
+    if s.is_empty() { "Ohne Titel".into() } else { s }
+}
+
+fn order_by(mut names: Vec<String>, order: Option<&Vec<String>>) -> Vec<String> {
+    match order {
+        Some(order) if !order.is_empty() => {
+            let known: Vec<String> = order.iter().filter(|n| names.contains(n)).cloned().collect();
+            let mut rest: Vec<String> = names.into_iter().filter(|n| !known.contains(n)).collect();
+            rest.sort_by(|a, b| de_collate(a, b));
+            let mut out = known;
+            // Doppelte Einträge in der Reihenfolge nicht verdoppeln.
+            let mut seen = std::collections::HashSet::new();
+            out.retain(|n| seen.insert(n.clone()));
+            out.extend(rest);
+            out
+        }
+        _ => {
+            names.sort_by(|a, b| de_collate(a, b));
+            names
+        }
+    }
+}
+
+fn subdirs(dir: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for e in rd.flatten() {
+            let n = e.file_name().to_string_lossy().to_string();
+            if n.starts_with('.') || n == "assets" {
+                continue;
+            }
+            if e.path().is_dir() {
+                out.push(n);
+            }
+        }
+    }
+    out
+}
+
+fn file_title(path: &Path) -> String {
+    let n = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    n.strip_suffix(PAGE_SUFFIX).unwrap_or(&n).to_string()
+}
+
+fn basename(path: &Path) -> String {
+    path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
+}
+
+impl Vault {
+    pub fn new(device: &str) -> Vault {
+        Vault { spaces: Vec::new(), ink: std::sync::Arc::new(InkStore::new(device)) }
+    }
+
+    /// Zweite Instanz mit denselben Speicherorten, nur zum Lesen (Suche im Hintergrund).
+    pub fn reader(&self) -> Vault {
+        Vault { spaces: self.spaces.clone(), ink: std::sync::Arc::new(InkStore::new("reader")) }
+    }
+
+    /// Zweite Instanz mit denselben Speicherorten und demselben Tintenspeicher — zum Schreiben
+    /// aus einem anderen Thread (Assistent).
+    pub fn shared(&self) -> Vault {
+        Vault { spaces: self.spaces.clone(), ink: self.ink.clone() }
+    }
+
+    pub fn configure_spaces(&mut self, entries: &[SpaceEntry]) {
+        self.spaces = entries
+            .iter()
+            .map(|e| {
+                let path = absolutize(Path::new(&e.path));
+                Space { id: e.id.clone(), name: e.name.clone(), available: path.is_dir(), path }
+            })
+            .collect();
+    }
+
+    /// Kennung und Ordner jedes erreichbaren Speicherorts (für den Dateiwächter).
+    pub fn space_roots(&self) -> Vec<(String, PathBuf)> {
+        self.spaces.iter().filter(|s| s.available).map(|s| (s.id.clone(), s.path.clone())).collect()
+    }
+
+    pub fn space_infos(&mut self) -> Vec<SpaceInfo> {
+        for s in &mut self.spaces {
+            s.available = s.path.is_dir();
+        }
+        self.spaces
+            .iter()
+            .map(|s| SpaceInfo {
+                id: s.id.clone(),
+                name: s.name.clone(),
+                path: s.path.to_string_lossy().to_string(),
+                available: s.available,
+            })
+            .collect()
+    }
+
+    pub fn reachable_spaces(&self) -> Vec<(String, PathBuf)> {
+        self.spaces.iter().filter(|s| s.available).map(|s| (s.id.clone(), s.path.clone())).collect()
+    }
+
+    fn locate(&self, rel: &str) -> Result<(&Space, String)> {
+        let mut parts = rel.split('/');
+        let id = parts.next().unwrap_or("");
+        let space = self.spaces.iter().find(|s| s.id == id).ok_or_else(|| anyhow!("Unbekannter Speicherort: {rel}"))?;
+        if !space.path.is_dir() {
+            bail!("Der Speicherort „{}“ ist gerade nicht erreichbar.", space.name);
+        }
+        Ok((space, parts.collect::<Vec<_>>().join("/")))
+    }
+
+    /// Vault-Pfad → absoluter Pfad; verhindert Ausbrüche aus dem Speicherort.
+    pub fn abs(&self, rel: &str) -> Result<PathBuf> {
+        let (space, rest) = self.locate(rel)?;
+        let mut target = space.path.clone();
+        for c in Path::new(&rest).components() {
+            match c {
+                Component::Normal(p) => target.push(p),
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    if !target.pop() || !target.starts_with(&space.path) {
+                        bail!("Der Pfad liegt ausserhalb des Speicherorts: {rel}");
+                    }
+                }
+                _ => bail!("Der Pfad liegt ausserhalb des Speicherorts: {rel}"),
+            }
+        }
+        if !target.starts_with(&space.path) {
+            bail!("Der Pfad liegt ausserhalb des Speicherorts: {rel}");
+        }
+        Ok(target)
+    }
+
+    /// Absoluter Pfad → Vault-Pfad.
+    pub fn rel(&self, absolute: &Path) -> Result<String> {
+        let space = self
+            .spaces
+            .iter()
+            .filter(|s| absolute.starts_with(&s.path))
+            .max_by_key(|s| s.path.as_os_str().len())
+            .ok_or_else(|| anyhow!("Der Pfad liegt in keinem Speicherort: {}", absolute.display()))?;
+        let inside = absolute.strip_prefix(&space.path).unwrap();
+        let mut parts = vec![space.id.clone()];
+        for c in inside.components() {
+            if let Component::Normal(p) = c {
+                parts.push(p.to_string_lossy().to_string());
+            }
+        }
+        Ok(parts.join("/"))
+    }
+
+    pub fn init_space(path: &Path) -> Result<()> {
+        if !path.is_dir() {
+            return Ok(());
+        }
+        let meta = path.join("vault.json");
+        if !meta.exists() {
+            write_atomic(&meta, &pretty(&serde_json::json!({"v": SCHEMA_VERSION, "notebookOrder": []})))?;
+        }
+        Ok(())
+    }
+
+    fn read_section(&self, dir: &Path, depth: usize) -> SectionNode {
+        let _ = ensure_local(&dir.join(".section.json"), 5_000);
+        let meta: Meta = read_json(&dir.join(".section.json")).unwrap_or_default();
+        let mut names = Vec::new();
+        if let Ok(rd) = std::fs::read_dir(dir) {
+            for e in rd.flatten() {
+                names.push(e.file_name().to_string_lossy().to_string());
+            }
+        }
+        for f in &names {
+            if f.ends_with(&format!("{PAGE_SUFFIX}{PLACEHOLDER_SUFFIX}")) {
+                hydrate(&dir.join(f));
+            }
+        }
+        let files = order_by(
+            names.iter().filter(|f| f.ends_with(PAGE_SUFFIX)).cloned().collect(),
+            meta.page_order.as_ref(),
+        );
+        let pages = files
+            .iter()
+            .filter_map(|f| {
+                let p = dir.join(f);
+                Some(PageRef {
+                    title: f[..f.len() - PAGE_SUFFIX.len()].to_string(),
+                    file: self.rel(&p).ok()?,
+                    modified: mtime_ms(&p).unwrap_or(0.0),
+                })
+            })
+            .collect();
+        let sections = if depth < MAX_SECTION_DEPTH {
+            order_by(subdirs(dir), meta.section_order.as_ref())
+                .iter()
+                .map(|n| self.read_section(&dir.join(n), depth + 1))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        SectionNode {
+            name: basename(dir),
+            path: self.rel(dir).unwrap_or_default(),
+            color: meta.color,
+            pages,
+            sections,
+        }
+    }
+
+    fn read_space_notebooks(&self, space: &Space) -> Vec<NotebookNode> {
+        let _ = ensure_local(&space.path.join("vault.json"), 5_000);
+        let vmeta: Meta = read_json(&space.path.join("vault.json")).unwrap_or_default();
+        order_by(subdirs(&space.path), vmeta.notebook_order.as_ref())
+            .into_iter()
+            .map(|nb| {
+                let nb_dir = space.path.join(&nb);
+                let _ = ensure_local(&nb_dir.join(".notebook.json"), 5_000);
+                let meta: Meta = read_json(&nb_dir.join(".notebook.json")).unwrap_or_default();
+                let sections = order_by(subdirs(&nb_dir), meta.section_order.as_ref())
+                    .iter()
+                    .map(|s| self.read_section(&nb_dir.join(s), 1))
+                    .collect();
+                NotebookNode {
+                    name: nb.clone(),
+                    path: self.rel(&nb_dir).unwrap_or_default(),
+                    color: meta.color,
+                    space_id: space.id.clone(),
+                    space_name: space.name.clone(),
+                    sections,
+                }
+            })
+            .collect()
+    }
+
+    pub fn read_tree(&mut self) -> VaultTree {
+        let spaces = self.space_infos();
+        let notebooks = self
+            .spaces
+            .iter()
+            .filter(|s| s.available)
+            .flat_map(|s| self.read_space_notebooks(s))
+            .collect();
+        VaultTree { spaces, notebooks }
+    }
+
+    pub fn create_notebook(&self, name: &str, space_id: &str) -> Result<String> {
+        let (space, _) = self.locate(space_id)?;
+        let dir = unique_path(&space.path, &sanitize_name(name), "");
+        std::fs::create_dir_all(&dir)?;
+        write_atomic(&dir.join(".notebook.json"), &pretty(&serde_json::json!({"v": SCHEMA_VERSION, "sectionOrder": []})))?;
+        self.rel(&dir)
+    }
+
+    pub fn create_section(&self, parent: &str, name: &str) -> Result<String> {
+        let dir = unique_path(&self.abs(parent)?, &sanitize_name(name), "");
+        std::fs::create_dir_all(&dir)?;
+        write_atomic(&dir.join(".section.json"), &pretty(&serde_json::json!({"v": SCHEMA_VERSION, "pageOrder": []})))?;
+        self.rel(&dir)
+    }
+
+    pub fn create_page(&self, section: &str, title: &str) -> Result<String> {
+        let dir = self.abs(section)?;
+        let file = unique_path(&dir, &sanitize_name(title), PAGE_SUFFIX);
+        let mut page = Page::new(&file_title(&file));
+        page.id = ulid::Ulid::generate().to_string();
+        write_atomic(&file, &crate::fsutil::to_json(&page)?)?;
+        self.rel(&file)
+    }
+
+    /// Liest eine Seite; `with_strokes = false` spart das Lesen der Häppchen (Suche, Tags).
+    pub fn read_page(&self, rel: &str, with_strokes: bool) -> Result<LoadedPage> {
+        let path = self.abs(rel)?;
+        ensure_local(&path, 30_000)?;
+        let raw = std::fs::read_to_string(&path).with_context(|| format!("{}", path.display()))?;
+        let mtime = mtime_ms(&path).unwrap_or(0.0);
+        let mut page = parse_page(&raw)?;
+        page.title = file_title(&path);
+        if !page.id.is_empty() && with_strokes {
+            let inline = std::mem::take(&mut page.strokes);
+            page.strokes = self.ink.read_strokes(&path, &page.id, inline);
+        }
+        Ok(LoadedPage { page, file: rel.to_string(), mtime_ms: mtime })
+    }
+
+    fn save_conflict_copy(&self, path: &Path, expected: Option<f64>) -> Result<Option<String>> {
+        let Some(expected) = expected else { return Ok(None) };
+        let Some(actual) = mtime_ms(path) else { return Ok(None) };
+        if (actual - expected).abs() <= 1.0 {
+            return Ok(None);
+        }
+        let title = file_title(path);
+        let target = unique_path(path.parent().unwrap(), &format!("{title} (Konflikt {})", stamp()), PAGE_SUFFIX);
+        match std::fs::read_to_string(path).ok().and_then(|r| serde_json::from_str::<Value>(&r).ok()) {
+            Some(Value::Object(mut theirs)) => {
+                theirs.insert("id".into(), Value::String(ulid::Ulid::generate().to_string()));
+                write_atomic(&target, &crate::fsutil::to_json(&Value::Object(theirs))?)?;
+            }
+            _ => {
+                std::fs::copy(path, &target)?;
+            }
+        }
+        Ok(Some(self.rel(&target)?))
+    }
+
+    fn inline_strokes(path: &Path) -> Vec<Stroke> {
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|r| parse_page(&r).ok())
+            .map(|p| p.strokes)
+            .unwrap_or_default()
+    }
+
+    /// Speichert nur, was sich geändert hat: die Seitendatei und die betroffenen Häppchen.
+    pub fn write_page_delta(
+        &self,
+        rel: &str,
+        page: &Page,
+        upserts: Vec<Stroke>,
+        removes: Vec<String>,
+        expected: Option<f64>,
+        written: &mut Vec<PathBuf>,
+    ) -> Result<SaveResult> {
+        let path = self.abs(rel)?;
+        let conflict_file = self.save_conflict_copy(&path, expected)?;
+        let mut page = page.clone();
+        if page.id.is_empty() {
+            page.id = ulid::Ulid::generate().to_string();
+        }
+        let files = self.ink.write_strokes(&path, &page.id, upserts, removes, || Self::inline_strokes(&path))?;
+        written.extend(files);
+        written.push(path.clone());
+        write_atomic(&path, &page_json(&page, &file_title(&path))?)?;
+        Ok(SaveResult { mtime_ms: mtime_ms(&path).unwrap_or(0.0), conflict_file, id: Some(page.id) })
+    }
+
+    /// Speichert eine vollständige Seite: Unterschied zu den Häppchen wird hier ermittelt.
+    pub fn write_page(&self, rel: &str, page: &Page, expected: Option<f64>, written: &mut Vec<PathBuf>) -> Result<SaveResult> {
+        let path = self.abs(rel)?;
+        let mut page = page.clone();
+        if page.id.is_empty() {
+            page.id = ulid::Ulid::generate().to_string();
+        }
+        let (upserts, removes) = self.ink.diff_strokes(&path, &page.id, || Self::inline_strokes(&path), &page.strokes);
+        self.write_page_delta(rel, &page, upserts, removes, expected, written)
+    }
+
+    fn carry_strokes(&self, from_page: &Path, to_page: &Path) {
+        let Some(id) = peek_page_id(to_page) else { return };
+        let dir = from_page.parent().unwrap();
+        let mut share = false;
+        if let Ok(rd) = std::fs::read_dir(dir) {
+            for e in rd.flatten() {
+                let n = e.file_name().to_string_lossy().to_string();
+                if !n.ends_with(PAGE_SUFFIX) || e.path() == from_page {
+                    continue;
+                }
+                if peek_page_id(&e.path()).as_deref() == Some(id.as_str()) {
+                    share = true;
+                    break;
+                }
+            }
+        }
+        let _ = self.ink.move_strokes(from_page, to_page, &id, share);
+        self.ink.forget(from_page, &id);
+    }
+
+    fn ink_path(&self, rel: &str) -> Result<PathBuf> {
+        let p = self.abs(rel)?;
+        let s = p.to_string_lossy();
+        Ok(PathBuf::from(format!("{}{}", &s[..s.len() - PAGE_SUFFIX.len()], INK_SUFFIX)))
+    }
+
+    pub fn read_ink(&self, rel: &str) -> InkCache {
+        self.ink_path(rel)
+            .ok()
+            .and_then(|p| read_json(&p))
+            .unwrap_or(InkCache { v: SCHEMA_VERSION, blocks: vec![] })
+    }
+
+    pub fn write_ink(&self, rel: &str, cache: &InkCache) -> Result<()> {
+        let mut c = cache.clone();
+        c.v = SCHEMA_VERSION;
+        write_atomic(&self.ink_path(rel)?, &crate::fsutil::to_json(&c)?)?;
+        Ok(())
+    }
+
+    fn move_ink_beside(from_page: &Path, to_page: Option<&Path>) {
+        let side = |p: &Path| {
+            let s = p.to_string_lossy();
+            PathBuf::from(format!("{}{}", &s[..s.len() - PAGE_SUFFIX.len()], INK_SUFFIX))
+        };
+        let from = side(from_page);
+        if !from.exists() {
+            return;
+        }
+        match to_page {
+            None => {
+                let _ = std::fs::remove_file(from);
+            }
+            Some(t) => {
+                let _ = move_file(&from, &side(t));
+            }
+        }
+    }
+
+    pub fn rename_entry(&self, rel: &str, new_name: &str) -> Result<String> {
+        let from = self.abs(rel)?;
+        let is_page = rel.ends_with(PAGE_SUFFIX);
+        let target = unique_path(from.parent().unwrap(), &sanitize_name(new_name), if is_page { PAGE_SUFFIX } else { "" });
+        std::fs::rename(&from, &target)?;
+        if is_page {
+            Self::move_ink_beside(&from, Some(&target));
+            if let Ok(raw) = std::fs::read_to_string(&target) {
+                if let Ok(Value::Object(mut obj)) = serde_json::from_str::<Value>(&raw) {
+                    obj.insert("title".into(), Value::String(file_title(&target)));
+                    write_atomic(&target, &crate::fsutil::to_json(&Value::Object(obj))?)?;
+                }
+            }
+        }
+        self.rel(&target)
+    }
+
+    pub fn move_page(&self, rel: &str, target_section: &str) -> Result<String> {
+        let from = self.abs(rel)?;
+        let target_dir = self.abs(target_section)?;
+        let source_dir = from.parent().unwrap().to_path_buf();
+        if source_dir == target_dir {
+            return Ok(rel.to_string());
+        }
+        if let Ok(raw) = std::fs::read_to_string(&from) {
+            if let Ok(page) = parse_page(&raw) {
+                let assets: std::collections::BTreeSet<String> =
+                    page.elements.iter().filter_map(|e| e.asset().map(String::from)).collect();
+                if !assets.is_empty() {
+                    let ta = target_dir.join("assets");
+                    std::fs::create_dir_all(&ta)?;
+                    for a in assets {
+                        let a = basename(Path::new(&a));
+                        let src = source_dir.join("assets").join(&a);
+                        let dest = ta.join(&a);
+                        if !dest.exists() && src.exists() {
+                            std::fs::copy(src, dest)?;
+                        }
+                    }
+                }
+            }
+        }
+        let target = unique_path(&target_dir, &file_title(&from), PAGE_SUFFIX);
+        move_file(&from, &target)?;
+        Self::move_ink_beside(&from, Some(&target));
+        self.carry_strokes(&from, &target);
+        self.rel(&target)
+    }
+
+    pub fn assert_no_placeholders(dir: &Path) -> Result<()> {
+        for e in std::fs::read_dir(dir)?.flatten() {
+            let n = e.file_name().to_string_lossy().to_string();
+            if e.path().is_dir() {
+                if n != TRASH_DIR {
+                    Self::assert_no_placeholders(&e.path())?;
+                }
+            } else if n.ends_with(PLACEHOLDER_SUFFIX) {
+                bail!("Das Notizbuch enthält noch nicht heruntergeladene Nextcloud-Dateien. Bitte warten, bis alles synchronisiert ist, und es dann erneut versuchen.");
+            }
+        }
+        Ok(())
+    }
+
+    pub fn move_notebook(&self, rel: &str, target_space: &str) -> Result<String> {
+        if rel.split('/').count() != 2 {
+            bail!("Auf diese Weise lassen sich nur ganze Notizbücher verschieben.");
+        }
+        let from = self.abs(rel)?;
+        let (source, _) = self.locate(rel)?;
+        let (target, _) = self.locate(target_space)?;
+        if source.id == target.id {
+            return Ok(rel.to_string());
+        }
+        Self::assert_no_placeholders(&from)?;
+        let dest = unique_path(&target.path, &basename(&from), "");
+        if let Err(e) = std::fs::rename(&from, &dest) {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                return Err(e.into());
+            }
+            if let Err(ce) = copy_dir_all(&from, &dest) {
+                let _ = std::fs::remove_dir_all(&dest);
+                return Err(ce.into());
+            }
+            std::fs::remove_dir_all(&from)?;
+        }
+        self.rel(&dest)
+    }
+
+    /// Löschen heisst: in `<Speicherort>/.trash/<Zeit>/` verschieben. Liefert den Ort im Papierkorb.
+    pub fn trash_entry(&self, rel: &str) -> Result<String> {
+        let from = self.abs(rel)?;
+        let (space, _) = self.locate(rel)?;
+        let trash = space.path.join(TRASH_DIR).join(stamp());
+        std::fs::create_dir_all(&trash)?;
+        let target = trash.join(basename(&from));
+        std::fs::rename(&from, &target)?;
+        if rel.ends_with(PAGE_SUFFIX) {
+            Self::move_ink_beside(&from, Some(&target));
+            self.carry_strokes(&from, &target);
+        }
+        self.rel(&target)
+    }
+
+    pub fn restore_entry(&self, trash_rel: &str, original_rel: &str) -> Result<String> {
+        let from = self.abs(trash_rel)?;
+        let wanted = self.abs(original_rel)?;
+        let is_page = original_rel.ends_with(PAGE_SUFFIX);
+        let base = if is_page { file_title(&wanted) } else { basename(&wanted) };
+        std::fs::create_dir_all(wanted.parent().unwrap())?;
+        let target = unique_path(wanted.parent().unwrap(), &base, if is_page { PAGE_SUFFIX } else { "" });
+        std::fs::rename(&from, &target)?;
+        if is_page {
+            Self::move_ink_beside(&from, Some(&target));
+            self.carry_strokes(&from, &target);
+        }
+        self.rel(&target)
+    }
+
+    /// Inhaltsadressiert unter `<Abschnitt>/assets/` ablegen; liefert den Dateinamen.
+    pub fn import_asset(&self, section: &str, bytes: &[u8], ext: &str) -> Result<String> {
+        let dir = self.abs(section)?.join("assets");
+        std::fs::create_dir_all(&dir)?;
+        let mut safe: String = ext.chars().filter(|c| c.is_ascii_alphanumeric()).take(8).collect::<String>().to_lowercase();
+        if safe.is_empty() {
+            safe = "bin".into();
+        }
+        let hash = hex::encode(Sha256::digest(bytes));
+        let name = format!("{}.{}", &hash[..32], safe);
+        let target = dir.join(&name);
+        if !target.exists() {
+            std::fs::write(&target, bytes)?;
+        }
+        Ok(name)
+    }
+
+    pub fn asset_file(&self, section: &str, asset: &str) -> Result<PathBuf> {
+        Ok(self.abs(section)?.join("assets").join(basename(Path::new(asset))))
+    }
+
+    pub fn read_asset(&self, section: &str, asset: &str) -> Result<Vec<u8>> {
+        let f = self.asset_file(section, asset)?;
+        ensure_local(&f, 30_000)?;
+        Ok(std::fs::read(f)?)
+    }
+
+    pub fn set_color(&self, rel: &str, color: Option<&str>) -> Result<()> {
+        let dir = self.abs(rel)?;
+        let meta_file = if dir.join(".section.json").exists() { dir.join(".section.json") } else { dir.join(".notebook.json") };
+        let mut meta: Map<String, Value> = read_json(&meta_file).unwrap_or_else(|| {
+            let mut m = Map::new();
+            m.insert("v".into(), SCHEMA_VERSION.into());
+            m
+        });
+        match color {
+            Some(c) => {
+                meta.insert("color".into(), Value::String(c.into()));
+            }
+            None => {
+                meta.remove("color");
+            }
+        }
+        write_atomic(&meta_file, &pretty(&Value::Object(meta)))?;
+        Ok(())
+    }
+
+    pub fn set_order(&self, container: &str, order: &[String]) -> Result<()> {
+        let dir = self.abs(container)?;
+        let is_root = !container.contains('/');
+        let meta_file = if is_root {
+            dir.join("vault.json")
+        } else if dir.join(".section.json").exists() {
+            dir.join(".section.json")
+        } else {
+            dir.join(".notebook.json")
+        };
+        let key = if is_root {
+            "notebookOrder"
+        } else if order.iter().any(|n| n.ends_with(PAGE_SUFFIX)) {
+            "pageOrder"
+        } else {
+            "sectionOrder"
+        };
+        let mut meta: Map<String, Value> = read_json(&meta_file).unwrap_or_else(|| {
+            let mut m = Map::new();
+            m.insert("v".into(), SCHEMA_VERSION.into());
+            m
+        });
+        meta.insert(key.into(), Value::Array(order.iter().map(|s| Value::String(s.clone())).collect()));
+        write_atomic(&meta_file, &pretty(&Value::Object(meta)))?;
+        Ok(())
+    }
+
+    /// Alle Seiten-Dateien (Vault-Pfade) aller erreichbaren Speicherorte.
+    pub fn all_pages(&mut self) -> Vec<(String, NotebookNode, String)> {
+        let tree = self.read_tree();
+        let mut out = Vec::new();
+        tree.for_each_section(|nb, s| {
+            for p in &s.pages {
+                out.push((p.file.clone(), nb.clone(), s.name.clone()));
+            }
+        });
+        out
+    }
+}
+
+fn absolutize(p: &Path) -> PathBuf {
+    let p = if p.is_absolute() { p.to_path_buf() } else { std::env::current_dir().unwrap_or_default().join(p) };
+    // Wie path.resolve: . und .. auflösen, ohne Symlinks zu folgen.
+    let mut out = PathBuf::new();
+    for c in p.components() {
+        match c {
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::CurDir => {}
+            c => out.push(c.as_os_str()),
+        }
+    }
+    out
+}
+
+/// Wie `JSON.stringify(x, null, 2)`.
+pub fn pretty(v: &Value) -> String {
+    crate::fsutil::to_json_pretty(v).unwrap_or_default()
+}
+
+/// Liest eine Seite und behält Elemente unbekannter Art.
+pub fn parse_page(raw: &str) -> Result<Page> {
+    let value: Value = serde_json::from_str(raw)?;
+    let foreign: Vec<Value> = match value.get("elements") {
+        Some(Value::Array(items)) => items
+            .iter()
+            .filter(|v| serde_json::from_value::<PageElement>((*v).clone()).is_err())
+            .cloned()
+            .collect(),
+        _ => Vec::new(),
+    };
+    let mut page: Page = serde_json::from_value(value)?;
+    page.foreign = foreign;
+    Ok(page)
+}
+
+/// Die Seitendatei ohne Striche, in fester Schlüssel-Reihenfolge (ID vorne, siehe peek_page_id).
+pub fn page_json(page: &Page, title: &str) -> Result<String> {
+    let mut obj = Map::new();
+    obj.insert("v".into(), SCHEMA_VERSION.into());
+    obj.insert("id".into(), Value::String(page.id.clone()));
+    obj.insert("title".into(), Value::String(title.into()));
+    obj.insert("created".into(), Value::String(page.created.clone()));
+    obj.insert("modified".into(), Value::String(now_iso()));
+    obj.insert("background".into(), serde_json::to_value(page.background)?);
+    for (k, v) in &page.extra {
+        if !matches!(k.as_str(), "v" | "id" | "title" | "created" | "modified" | "background" | "elements" | "strokes") {
+            obj.insert(k.clone(), v.clone());
+        }
+    }
+    let mut elements: Vec<Value> = page.elements.iter().map(serde_json::to_value).collect::<Result<_, _>>()?;
+    elements.extend(page.foreign.iter().cloned());
+    obj.insert("elements".into(), Value::Array(elements));
+    obj.insert("strokes".into(), Value::Array(vec![]));
+    Ok(crate::fsutil::to_json(&Value::Object(obj))?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp() -> PathBuf {
+        let d = std::env::temp_dir().join(format!("pn-test-{}", ulid::Ulid::generate()));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn stroke(id: &str) -> Stroke {
+        Stroke {
+            id: id.into(),
+            tool: InkTool::Pen,
+            color: "#000".into(),
+            size: 2.0,
+            points: vec![0.0, 0.0, 0.5, 10.0, 10.0, 0.5],
+            bbox: [0.0, 0.0, 10.0, 10.0],
+            extra: Default::default(),
+        }
+    }
+
+    #[test]
+    fn create_write_read_roundtrip() {
+        let root = tmp();
+        let mut v = Vault::new("devA");
+        v.configure_spaces(&[SpaceEntry { id: "S1".into(), name: "Test".into(), path: root.to_string_lossy().into() }]);
+        Vault::init_space(&root).unwrap();
+        let nb = v.create_notebook("Mathe", "S1").unwrap();
+        let sec = v.create_section(&nb, "Analysis").unwrap();
+        let page = v.create_page(&sec, "Ableitungen").unwrap();
+        assert_eq!(page, "S1/Mathe/Analysis/Ableitungen.page.json");
+        let mut lp = v.read_page(&page, true).unwrap();
+        lp.page.strokes.push(stroke("a"));
+        lp.page.strokes.push(stroke("b"));
+        let mut w = vec![];
+        let res = v.write_page(&page, &lp.page, Some(lp.mtime_ms), &mut w).unwrap();
+        assert!(res.conflict_file.is_none());
+        // Seitendatei hat keine Striche, Häppchen schon.
+        let raw = std::fs::read_to_string(root.join("Mathe/Analysis/Ableitungen.page.json")).unwrap();
+        assert!(raw.contains("\"strokes\":[]"));
+        let v2 = Vault::new("devB");
+        let mut v2 = v2;
+        v2.configure_spaces(&[SpaceEntry { id: "S1".into(), name: "Test".into(), path: root.to_string_lossy().into() }]);
+        let back = v2.read_page(&page, true).unwrap();
+        assert_eq!(back.page.strokes.len(), 2);
+        // Radieren auf Gerät B ändert das Häppchen von A.
+        let mut p2 = back.page.clone();
+        p2.strokes.retain(|s| s.id != "a");
+        v2.write_page(&page, &p2, Some(back.mtime_ms), &mut w).unwrap();
+        let again = v.read_page(&page, true).unwrap();
+        assert_eq!(again.page.strokes.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), vec!["b"]);
+        let tree = v.read_tree();
+        assert_eq!(tree.notebooks[0].sections[0].pages[0].title, "Ableitungen");
+        // Umbenennen, Verschieben, Papierkorb.
+        let renamed = v.rename_entry(&page, "Integrale").unwrap();
+        assert!(renamed.ends_with("Integrale.page.json"));
+        let sec2 = v.create_section(&nb, "Algebra").unwrap();
+        let moved = v.move_page(&renamed, &sec2).unwrap();
+        assert_eq!(v.read_page(&moved, true).unwrap().page.strokes.len(), 1);
+        let trashed = v.trash_entry(&moved).unwrap();
+        let restored = v.restore_entry(&trashed, &moved).unwrap();
+        assert_eq!(v.read_page(&restored, true).unwrap().page.strokes.len(), 1);
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn legacy_inline_strokes_migrate() {
+        let root = tmp();
+        let mut v = Vault::new("dev");
+        v.configure_spaces(&[SpaceEntry { id: "S".into(), name: "x".into(), path: root.to_string_lossy().into() }]);
+        std::fs::create_dir_all(root.join("NB/Sec")).unwrap();
+        let mut p = Page::new("Alt");
+        p.id = "OLDID".into();
+        p.v = 1;
+        p.strokes = vec![stroke("x"), stroke("y")];
+        std::fs::write(root.join("NB/Sec/Alt.page.json"), serde_json::to_string(&p).unwrap()).unwrap();
+        let lp = v.read_page("S/NB/Sec/Alt.page.json", true).unwrap();
+        assert_eq!(lp.page.strokes.len(), 2);
+        let mut w = vec![];
+        v.write_page("S/NB/Sec/Alt.page.json", &lp.page, Some(lp.mtime_ms), &mut w).unwrap();
+        let raw = std::fs::read_to_string(root.join("NB/Sec/Alt.page.json")).unwrap();
+        assert!(raw.contains("\"strokes\":[]"));
+        let v2 = {
+            let mut v2 = Vault::new("other");
+            v2.configure_spaces(&[SpaceEntry { id: "S".into(), name: "x".into(), path: root.to_string_lossy().into() }]);
+            v2
+        };
+        assert_eq!(v2.read_page("S/NB/Sec/Alt.page.json", true).unwrap().page.strokes.len(), 2);
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn conflict_copy_on_foreign_change() {
+        let root = tmp();
+        let mut v = Vault::new("dev");
+        v.configure_spaces(&[SpaceEntry { id: "S".into(), name: "x".into(), path: root.to_string_lossy().into() }]);
+        let nb = v.create_notebook("N", "S").unwrap();
+        let sec = v.create_section(&nb, "A").unwrap();
+        let page = v.create_page(&sec, "P").unwrap();
+        let lp = v.read_page(&page, true).unwrap();
+        let mut w = vec![];
+        let r = v.write_page(&page, &lp.page, Some(lp.mtime_ms - 5000.0), &mut w).unwrap();
+        assert!(r.conflict_file.unwrap().contains("(Konflikt "));
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn path_escape_rejected() {
+        let root = tmp();
+        let mut v = Vault::new("dev");
+        v.configure_spaces(&[SpaceEntry { id: "S".into(), name: "x".into(), path: root.to_string_lossy().into() }]);
+        assert!(v.abs("S/../../etc/passwd").is_err());
+        std::fs::remove_dir_all(root).ok();
+    }
+}

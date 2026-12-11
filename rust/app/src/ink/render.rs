@@ -1,0 +1,512 @@
+//! Tinte direkt auf der Grafikkarte.
+//!
+//! Jeder Strich wird einmal in Dreiecke zerlegt (in Seitenkoordinaten) und liegt danach in einem
+//! Vertex-Puffer. Verschieben und Zoomen ändern nur eine Matrix im Shader — die Striche bleiben
+//! auf jeder Zoomstufe gestochen scharf, ohne dass irgendetwas neu berechnet wird. Das ersetzt den
+//! Kachel-Cache der Electron-Fassung (bis zu 160 MB Kacheln) durch ein paar Byte pro Punkt.
+
+use super::freehand;
+use egui_glow::glow::{self, HasContext};
+use lyon_tessellation::path::Path;
+use lyon_tessellation::{BuffersBuilder, FillOptions, FillRule, FillTessellator, FillVertex, VertexBuffers};
+use pn_core::types::{InkTool, Stroke};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Vertex {
+    pub x: f32,
+    pub y: f32,
+    pub rgba: [u8; 4],
+}
+
+/// Zerlegter Strich (CPU-Seite), wird beim Hochladen in den gemeinsamen Puffer kopiert.
+#[derive(Clone, Default)]
+pub struct StrokeMesh {
+    pub verts: Vec<Vertex>,
+    pub indices: Vec<u32>,
+}
+
+pub const HIGHLIGHT_ALPHA: f32 = 0.38;
+
+pub fn parse_color(c: &str) -> [u8; 3] {
+    crate::ui::theme::parse_css_color(c).map(|c| [c.r(), c.g(), c.b()]).unwrap_or([0, 0, 0])
+}
+
+pub fn tessellate_outline(outline: &[[f64; 2]], rgba: [u8; 4]) -> StrokeMesh {
+    if outline.len() < 3 {
+        return StrokeMesh::default();
+    }
+    let mut b = Path::builder();
+    b.begin(lyon_tessellation::math::point(outline[0][0] as f32, outline[0][1] as f32));
+    for p in &outline[1..] {
+        if p[0].is_finite() && p[1].is_finite() {
+            b.line_to(lyon_tessellation::math::point(p[0] as f32, p[1] as f32));
+        }
+    }
+    b.end(true);
+    let path = b.build();
+    let mut buffers: VertexBuffers<Vertex, u32> = VertexBuffers::new();
+    // Ein Zerleger pro Thread: spart beim Öffnen tausender Striche die Speicheranforderungen.
+    thread_local! {
+        static TESS: std::cell::RefCell<FillTessellator> = std::cell::RefCell::new(FillTessellator::new());
+    }
+    let opts = FillOptions::default().with_fill_rule(FillRule::NonZero).with_tolerance(0.05);
+    TESS.with_borrow_mut(|tess| {
+        let _ = tess.tessellate_path(
+            &path,
+            &opts,
+            &mut BuffersBuilder::new(&mut buffers, |v: FillVertex| {
+                let p = v.position();
+                Vertex { x: p.x, y: p.y, rgba }
+            }),
+        );
+    });
+    StrokeMesh { verts: buffers.vertices, indices: buffers.indices }
+}
+
+pub fn stroke_rgba(s: &Stroke) -> [u8; 4] {
+    let [r, g, b] = parse_color(&s.color);
+    let a = if s.tool == InkTool::Highlighter { (HIGHLIGHT_ALPHA * 255.0).round() as u8 } else { 255 };
+    [r, g, b, a]
+}
+
+pub fn mesh_for_stroke(s: &Stroke, last: bool) -> StrokeMesh {
+    let outline = freehand::stroke_outline(&s.points, s.size, s.tool == InkTool::Highlighter, last);
+    tessellate_outline(&outline, stroke_rgba(s))
+}
+
+/// Was der Renderer pro Bild braucht. Wird zwischen UI-Thread und Zeichen-Rückruf geteilt.
+#[derive(Default)]
+pub struct InkScene {
+    /// Striche in Zeichenreihenfolge mit ihren Netzen.
+    pub strokes: Vec<(String, Arc<StrokeMesh>)>,
+    /// Zähler: ändert sich, wenn `strokes` anders ist als beim letzten Hochladen.
+    pub version: u64,
+    /// Wie viele Striche beim letzten Mal schon da waren (nur hinten angehängt → nur das Neue laden).
+    pub live: Option<StrokeMesh>,
+    pub live_version: u64,
+    /// Ausgewählte Striche: werden mit einem Schein hervorgehoben.
+    pub tx: f32,
+    pub ty: f32,
+    pub zoom: f32,
+    /// Bildschirmrechteck der Fläche in physischen Pixeln (für Scissor und Projektion).
+    pub invert: bool,
+}
+
+struct Gpu {
+    program: glow::Program,
+    vao: Option<glow::VertexArray>,
+    vbo: glow::Buffer,
+    ibo: glow::Buffer,
+    live_vbo: glow::Buffer,
+    live_ibo: glow::Buffer,
+    u_xform: Option<glow::UniformLocation>,
+    u_invert: Option<glow::UniformLocation>,
+    uploaded_version: u64,
+    uploaded_ids: Vec<String>,
+    vert_count: usize,
+    index_count: i32,
+    vert_cap: usize,
+    index_cap: usize,
+    live_version: u64,
+    live_count: i32,
+    /// Pro hochgeladenem Strich: erster Index, Anzahl Indizes, Rahmen in Seitenkoordinaten.
+    ranges: Vec<StrokeRange>,
+    /// Wiederverwendeter Puffer für die sichtbaren Bereiche eines Bilds.
+    visible: Vec<(u32, u32)>,
+}
+
+#[derive(Clone, Copy)]
+struct StrokeRange {
+    first: u32,
+    count: u32,
+    bbox: [f32; 4],
+}
+
+fn mesh_bbox(m: &StrokeMesh) -> [f32; 4] {
+    m.verts.iter().fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |b, v| [b[0].min(v.x), b[1].min(v.y), b[2].max(v.x), b[3].max(v.y)])
+}
+
+/// Zusammenhängende Index-Bereiche der Striche, die `view` (Seitenkoordinaten) berühren, in
+/// Zeichenreihenfolge. Kleine Lücken unsichtbarer Striche werden mitgezeichnet, damit es bei
+/// verstreuten Strichen nicht viele kleine Zeichenaufrufe werden.
+fn visible_ranges(ranges: &[StrokeRange], view: [f32; 4], out: &mut Vec<(u32, u32)>) {
+    const MERGE_GAP: u32 = 6000;
+    out.clear();
+    for r in ranges {
+        if r.count == 0 || r.bbox[2] < view[0] || r.bbox[0] > view[2] || r.bbox[3] < view[1] || r.bbox[1] > view[3] {
+            continue;
+        }
+        match out.last_mut() {
+            Some((first, count)) if r.first - (*first + *count) <= MERGE_GAP => *count = r.first + r.count - *first,
+            _ => out.push((r.first, r.count)),
+        }
+    }
+}
+
+pub struct InkRenderer {
+    pub scene: Arc<Mutex<InkScene>>,
+    gpu: Arc<Mutex<Option<Gpu>>>,
+}
+
+const VS: &str = r#"
+IN vec2 a_pos;
+IN vec4 a_color;
+uniform vec4 u_xform; // tx, ty (Pixel), zoom, 0
+uniform vec2 u_screen_dummy;
+OUT vec4 v_color;
+uniform vec4 u_view;  // x0, y0, w, h des Zeichenbereichs in Pixeln
+void main() {
+    vec2 p = a_pos * u_xform.z + u_xform.xy;           // Pixel im Bereich
+    vec2 ndc = vec2(p.x / u_view.z * 2.0 - 1.0, 1.0 - p.y / u_view.w * 2.0);
+    gl_Position = vec4(ndc, 0.0, 1.0);
+    v_color = a_color;
+}
+"#;
+
+const FS: &str = r#"
+IN vec4 v_color;
+uniform float u_invert;
+void main() {
+    vec3 c = v_color.rgb;
+    if (u_invert > 0.5) {
+        // CSS: filter: invert(1) hue-rotate(180deg)
+        c = vec3(1.0) - c;
+        mat3 hr = mat3(
+            -0.574, 1.430, 0.144,
+             0.426, 0.430, 0.144,
+             0.426, 1.430, -0.856);
+        c = clamp(c * hr, 0.0, 1.0);
+    }
+    OUT_COLOR = vec4(c * v_color.a, v_color.a);
+}
+"#;
+
+impl InkRenderer {
+    pub fn new() -> InkRenderer {
+        InkRenderer { scene: Arc::new(Mutex::new(InkScene::default())), gpu: Arc::new(Mutex::new(None)) }
+    }
+
+    /// Der OpenGL-Kontext ist neu (GPU-Reset): Shader und Puffer im nächsten Bild neu anlegen und
+    /// alle Striche neu hochladen. Die alten Namen gehören zum verlorenen Kontext und werden nicht
+    /// mehr angefasst.
+    pub fn gpu_lost(&self) {
+        *self.gpu.lock().unwrap() = None;
+    }
+
+    /// Fügt den Zeichen-Rückruf für diese Fläche in egui ein.
+    pub fn paint(&self, painter: &egui::Painter, rect: egui::Rect) {
+        let scene = self.scene.clone();
+        let gpu = self.gpu.clone();
+        let cb = egui_glow::CallbackFn::new(move |info, p| {
+            let gl = p.gl();
+            let mut g = gpu.lock().unwrap();
+            if g.is_none() {
+                *g = unsafe { Gpu::new(gl) };
+            }
+            let Some(g) = g.as_mut() else { return };
+            let scene = scene.lock().unwrap();
+            unsafe { g.draw(gl, &scene, &info) };
+        });
+        painter.add(egui::PaintCallback { rect, callback: Arc::new(cb) });
+    }
+}
+
+fn compile(gl: &glow::Context, kind: u32, src: &str, version: &egui_glow::ShaderVersion) -> Option<glow::Shader> {
+    let new = version.is_new_shader_interface();
+    let header = if kind == glow::VERTEX_SHADER {
+        if new { "#define IN in\n#define OUT out\n" } else { "#define IN attribute\n#define OUT varying\n" }
+    } else if new {
+        "#define IN in\nout vec4 frag_color;\n#define OUT_COLOR frag_color\n"
+    } else {
+        "#define IN varying\n#define OUT_COLOR gl_FragColor\n"
+    };
+    let precision = "#ifdef GL_ES\nprecision highp float;\n#endif\n";
+    let full = format!("{}\n{}{}{}", version.version_declaration(), precision, header, src);
+    unsafe {
+        let s = gl.create_shader(kind).ok()?;
+        gl.shader_source(s, &full);
+        gl.compile_shader(s);
+        if !gl.get_shader_compile_status(s) {
+            eprintln!("Tinten-Shader: {}", gl.get_shader_info_log(s));
+            return None;
+        }
+        Some(s)
+    }
+}
+
+impl Gpu {
+    unsafe fn new(gl: &glow::Context) -> Option<Gpu> {
+        let version = egui_glow::ShaderVersion::get(gl);
+        let vs = compile(gl, glow::VERTEX_SHADER, VS, &version)?;
+        let fs = compile(gl, glow::FRAGMENT_SHADER, FS, &version)?;
+        unsafe {
+            let program = gl.create_program().ok()?;
+            gl.attach_shader(program, vs);
+            gl.attach_shader(program, fs);
+            gl.bind_attrib_location(program, 0, "a_pos");
+            gl.bind_attrib_location(program, 1, "a_color");
+            gl.link_program(program);
+            if !gl.get_program_link_status(program) {
+                eprintln!("Tinten-Shader: {}", gl.get_program_info_log(program));
+                return None;
+            }
+            gl.delete_shader(vs);
+            gl.delete_shader(fs);
+            let vao = if version.is_new_shader_interface() { gl.create_vertex_array().ok() } else { None };
+            Some(Gpu {
+                u_xform: gl.get_uniform_location(program, "u_xform"),
+                u_invert: gl.get_uniform_location(program, "u_invert"),
+                program,
+                vao,
+                vbo: gl.create_buffer().ok()?,
+                ibo: gl.create_buffer().ok()?,
+                live_vbo: gl.create_buffer().ok()?,
+                live_ibo: gl.create_buffer().ok()?,
+                uploaded_version: u64::MAX,
+                uploaded_ids: Vec::new(),
+                vert_count: 0,
+                index_count: 0,
+                vert_cap: 0,
+                index_cap: 0,
+                live_version: u64::MAX,
+                live_count: 0,
+                ranges: Vec::new(),
+                visible: Vec::new(),
+            })
+        }
+    }
+
+    unsafe fn upload(&mut self, gl: &glow::Context, scene: &InkScene) {
+        unsafe {
+            // Nur hinten angehängt (der übliche Fall beim Schreiben)? Dann nur das Neue laden.
+            let appended = scene.strokes.len() > self.uploaded_ids.len()
+                && self.uploaded_ids.iter().zip(&scene.strokes).all(|(a, (b, _))| a == b);
+            let (start, mut verts, mut idx) = if appended {
+                (self.uploaded_ids.len(), Vec::new(), Vec::new())
+            } else {
+                (0, Vec::new(), Vec::new())
+            };
+            let mut base = if appended { self.vert_count as u32 } else { 0 };
+            for (_, m) in &scene.strokes[start..] {
+                verts.extend_from_slice(&m.verts);
+                idx.extend(m.indices.iter().map(|i| i + base));
+                base += m.verts.len() as u32;
+            }
+            let vbytes = as_bytes(&verts);
+            let ibytes = as_bytes(&idx);
+            let total_v = if appended { self.vert_count + verts.len() } else { verts.len() };
+            let total_i = if appended { self.index_count as usize + idx.len() } else { idx.len() };
+            gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.vbo));
+            gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(self.ibo));
+            let fits = appended && total_v <= self.vert_cap && total_i <= self.index_cap;
+            if fits {
+                gl.buffer_sub_data_u8_slice(glow::ARRAY_BUFFER, (self.vert_count * 12) as i32, vbytes);
+                gl.buffer_sub_data_u8_slice(glow::ELEMENT_ARRAY_BUFFER, self.index_count * 4, ibytes);
+            } else {
+                // Neu aufbauen, mit Luft für weitere Striche.
+                let mut all_v = Vec::with_capacity(total_v);
+                let mut all_i = Vec::with_capacity(total_i);
+                let mut b = 0u32;
+                for (_, m) in &scene.strokes {
+                    all_v.extend_from_slice(&m.verts);
+                    all_i.extend(m.indices.iter().map(|i| i + b));
+                    b += m.verts.len() as u32;
+                }
+                self.vert_cap = (all_v.len() * 3 / 2).max(4096);
+                self.index_cap = (all_i.len() * 3 / 2).max(8192);
+                gl.buffer_data_size(glow::ARRAY_BUFFER, (self.vert_cap * 12) as i32, glow::DYNAMIC_DRAW);
+                gl.buffer_sub_data_u8_slice(glow::ARRAY_BUFFER, 0, as_bytes(&all_v));
+                gl.buffer_data_size(glow::ELEMENT_ARRAY_BUFFER, (self.index_cap * 4) as i32, glow::DYNAMIC_DRAW);
+                gl.buffer_sub_data_u8_slice(glow::ELEMENT_ARRAY_BUFFER, 0, as_bytes(&all_i));
+            }
+            if !appended {
+                self.ranges.clear();
+            }
+            let mut first = self.ranges.last().map(|r| r.first + r.count).unwrap_or(0);
+            for (_, m) in &scene.strokes[self.ranges.len()..] {
+                let count = m.indices.len() as u32;
+                self.ranges.push(StrokeRange { first, count, bbox: mesh_bbox(m) });
+                first += count;
+            }
+            self.vert_count = total_v;
+            self.index_count = total_i as i32;
+            self.uploaded_ids = scene.strokes.iter().map(|(id, _)| id.clone()).collect();
+            self.uploaded_version = scene.version;
+        }
+    }
+
+    unsafe fn bind_attribs(&self, gl: &glow::Context) {
+        unsafe {
+            gl.enable_vertex_attrib_array(0);
+            gl.vertex_attrib_pointer_f32(0, 2, glow::FLOAT, false, 12, 0);
+            gl.enable_vertex_attrib_array(1);
+            gl.vertex_attrib_pointer_f32(1, 4, glow::UNSIGNED_BYTE, true, 12, 8);
+        }
+    }
+
+    unsafe fn draw(&mut self, gl: &glow::Context, scene: &InkScene, info: &egui::PaintCallbackInfo) {
+        unsafe {
+            if let Some(vao) = self.vao {
+                gl.bind_vertex_array(Some(vao));
+            }
+            if self.uploaded_version != scene.version {
+                self.upload(gl, scene);
+            }
+            if self.live_version != scene.live_version {
+                self.live_version = scene.live_version;
+                gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.live_vbo));
+                gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(self.live_ibo));
+                match &scene.live {
+                    Some(m) => {
+                        gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, as_bytes(&m.verts), glow::STREAM_DRAW);
+                        gl.buffer_data_u8_slice(glow::ELEMENT_ARRAY_BUFFER, as_bytes(&m.indices), glow::STREAM_DRAW);
+                        self.live_count = m.indices.len() as i32;
+                    }
+                    None => self.live_count = 0,
+                }
+            }
+            let vp = info.viewport_in_pixels();
+            let clip = info.clip_rect_in_pixels();
+            gl.viewport(vp.left_px, vp.from_bottom_px, vp.width_px, vp.height_px);
+            gl.enable(glow::SCISSOR_TEST);
+            gl.scissor(clip.left_px, clip.from_bottom_px, clip.width_px, clip.height_px);
+            gl.use_program(Some(self.program));
+            let ppp = info.pixels_per_point;
+            if let Some(u) = &self.u_xform {
+                gl.uniform_4_f32(Some(u), scene.tx * ppp, scene.ty * ppp, scene.zoom * ppp, 0.0);
+            }
+            let u_view = gl.get_uniform_location(self.program, "u_view");
+            gl.uniform_4_f32(u_view.as_ref(), 0.0, 0.0, vp.width_px as f32, vp.height_px as f32);
+            if let Some(u) = &self.u_invert {
+                gl.uniform_1_f32(Some(u), if scene.invert { 1.0 } else { 0.0 });
+            }
+            gl.enable(glow::BLEND);
+            gl.blend_equation(glow::FUNC_ADD);
+            gl.blend_func_separate(glow::ONE, glow::ONE_MINUS_SRC_ALPHA, glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
+            gl.disable(glow::CULL_FACE);
+            gl.disable(glow::DEPTH_TEST);
+
+            if self.index_count > 0 {
+                gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.vbo));
+                gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(self.ibo));
+                self.bind_attribs(gl);
+                // Nur Striche zeichnen, die im Bild liegen (Rahmen der Fläche in Seitenkoordinaten,
+                // mit etwas Rand). Reihenfolge und Überblendung bleiben dieselben.
+                let z = scene.zoom.max(1e-6);
+                let margin = 2.0 / z;
+                let view = [
+                    -scene.tx / z - margin,
+                    -scene.ty / z - margin,
+                    (vp.width_px as f32 / ppp - scene.tx) / z + margin,
+                    (vp.height_px as f32 / ppp - scene.ty) / z + margin,
+                ];
+                let mut visible = std::mem::take(&mut self.visible);
+                visible_ranges(&self.ranges, view, &mut visible);
+                for &(first, count) in &visible {
+                    gl.draw_elements(glow::TRIANGLES, count as i32, glow::UNSIGNED_INT, first as i32 * 4);
+                }
+                self.visible = visible;
+            }
+            if self.live_count > 0 {
+                gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.live_vbo));
+                gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(self.live_ibo));
+                self.bind_attribs(gl);
+                gl.draw_elements(glow::TRIANGLES, self.live_count, glow::UNSIGNED_INT, 0);
+            }
+            gl.disable_vertex_attrib_array(0);
+            gl.disable_vertex_attrib_array(1);
+            if self.vao.is_some() {
+                gl.bind_vertex_array(None);
+            }
+        }
+    }
+}
+
+fn as_bytes<T: Copy>(v: &[T]) -> &[u8] {
+    unsafe { std::slice::from_raw_parts(v.as_ptr() as *const u8, std::mem::size_of_val(v)) }
+}
+
+/// Cache: Strich-ID + Inhalt → Netz. Unveränderte Striche werden nie neu zerlegt.
+#[derive(Default)]
+pub struct MeshCache {
+    /// Strich (derselbe `Arc` = sicher unverändert), Inhalts-Hash, Netz.
+    map: HashMap<String, (Arc<Stroke>, u64, Arc<StrokeMesh>)>,
+}
+
+fn stroke_hash(s: &Stroke) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    s.color.hash(&mut h);
+    s.size.to_bits().hash(&mut h);
+    (s.tool == InkTool::Highlighter).hash(&mut h);
+    s.points.len().hash(&mut h);
+    for p in &s.points {
+        p.to_bits().hash(&mut h);
+    }
+    h.finish()
+}
+
+impl MeshCache {
+    fn cached(&self, s: &Arc<Stroke>) -> Option<Arc<StrokeMesh>> {
+        let (old, hh, m) = self.map.get(&s.id)?;
+        (Arc::ptr_eq(old, s) || *hh == stroke_hash(s)).then(|| m.clone())
+    }
+
+    /// Netze aller Striche in Reihenfolge. Was fehlt, wird auf alle Kerne verteilt zerlegt
+    /// (beim Öffnen einer Seite mit viel Handschrift).
+    pub fn meshes(&mut self, strokes: &[Arc<Stroke>]) -> Vec<(String, Arc<StrokeMesh>)> {
+        let mut out: Vec<Option<Arc<StrokeMesh>>> = strokes.iter().map(|s| self.cached(s)).collect();
+        let missing: Vec<usize> = (0..strokes.len()).filter(|&i| out[i].is_none()).collect();
+        let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).min(16);
+        let made: Vec<(usize, StrokeMesh)> = if missing.len() < 64 || threads < 2 {
+            missing.iter().map(|&i| (i, mesh_for_stroke(&strokes[i], true))).collect()
+        } else {
+            let chunk = missing.len().div_ceil(threads);
+            std::thread::scope(|sc| {
+                let jobs: Vec<_> = missing
+                    .chunks(chunk)
+                    .map(|part| sc.spawn(move || part.iter().map(|&i| (i, mesh_for_stroke(&strokes[i], true))).collect::<Vec<_>>()))
+                    .collect();
+                jobs.into_iter().flat_map(|j| j.join().unwrap_or_default()).collect()
+            })
+        };
+        for (i, m) in made {
+            let m = Arc::new(m);
+            let s = &strokes[i];
+            self.map.insert(s.id.clone(), (s.clone(), stroke_hash(s), m.clone()));
+            out[i] = Some(m);
+        }
+        strokes.iter().zip(out).map(|(s, m)| (s.id.clone(), m.unwrap_or_default())).collect()
+    }
+
+    pub fn retain(&mut self, ids: &std::collections::HashSet<&str>) {
+        self.map.retain(|k, _| ids.contains(k.as_str()));
+    }
+    pub fn clear(&mut self) {
+        self.map.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn visible_ranges_keep_order_and_skip_far_strokes() {
+        let r = |first, count, y: f32| StrokeRange { first, count, bbox: [0.0, y, 10.0, y + 10.0] };
+        // 0 und 1 sichtbar, 2 weit weg (grosse Lücke), 3 sichtbar
+        let ranges = [r(0, 30, 0.0), r(30, 30, 20.0), r(60, 9000, 5000.0), r(9060, 30, 40.0)];
+        let mut out = Vec::new();
+        visible_ranges(&ranges, [0.0, 0.0, 100.0, 100.0], &mut out);
+        assert_eq!(out, vec![(0, 60), (9060, 30)]);
+        // kleine Lücke wird mitgezeichnet statt einen weiteren Aufruf zu machen
+        let ranges = [r(0, 30, 0.0), r(30, 30, 5000.0), r(60, 30, 40.0)];
+        visible_ranges(&ranges, [0.0, 0.0, 100.0, 100.0], &mut out);
+        assert_eq!(out, vec![(0, 90)]);
+        visible_ranges(&ranges, [0.0, 9000.0, 100.0, 9100.0], &mut out);
+        assert!(out.is_empty());
+    }
+}

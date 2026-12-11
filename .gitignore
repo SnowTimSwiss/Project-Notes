@@ -60,3 +60,4 @@ temp/
 *.temp
 .tmp-*
 .opencode
+rust/target/

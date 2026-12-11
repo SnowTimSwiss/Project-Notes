@@ -1,0 +1,408 @@
+//! Striche einer Seite in Häppchen-Dateien statt in der Seitendatei — Port von `main/inkstore.ts`.
+//!
+//! ```text
+//! Abschnitt/Seite.page.json                              Text, Bilder, Formen … (klein)
+//! Abschnitt/.strokes/<Seiten-ID>/<ULID>-<Gerät>.json     je bis zu CHUNK_LIMIT Striche
+//! ```
+//!
+//! Jedes Gerät schreibt neue Striche nur in eigene Häppchen. Radieren/Verschieben ändert auch
+//! fremde Häppchen; hat sich eines seit dem Laden auf der Platte geändert, wird es neu gelesen und
+//! nur die eigenen Änderungen darauf angewendet.
+
+use crate::fsutil::{mtime_ms, write_atomic};
+use crate::types::Stroke;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+pub const STROKES_DIR: &str = ".strokes";
+const CHUNK_LIMIT: usize = 250;
+const CHUNK_VERSION: u32 = 1;
+const MAX_STATES: usize = 24;
+
+#[derive(Serialize, Deserialize)]
+struct ChunkFile {
+    v: u32,
+    #[serde(deserialize_with = "crate::types::lenient_strokes")]
+    strokes: Vec<Stroke>,
+}
+
+#[derive(Clone)]
+struct Chunk {
+    strokes: Vec<Stroke>,
+    mtime_ms: Option<f64>,
+}
+
+struct InkState {
+    page: PathBuf,
+    /// Nach Name sortiert — die Namen (ULIDs) bestimmen die Reihenfolge der Striche.
+    chunks: BTreeMap<String, Chunk>,
+    owner: HashMap<String, String>,
+    open: Option<String>,
+    legacy: Vec<Stroke>,
+}
+
+pub struct InkStore {
+    device: String,
+    inner: Mutex<Inner>,
+}
+
+struct Inner {
+    states: HashMap<PathBuf, InkState>,
+    lru: Vec<PathBuf>,
+    page_of_dir: HashMap<PathBuf, PathBuf>,
+    gen: ulid::Generator,
+}
+
+fn safe_id(id: &str) -> String {
+    let s: String = id
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
+        .take(64)
+        .collect();
+    if s.is_empty() { "page".into() } else { s }
+}
+
+pub fn strokes_dir(page_abs: &Path, page_id: &str) -> PathBuf {
+    page_abs.parent().unwrap_or(Path::new(".")).join(STROKES_DIR).join(safe_id(page_id))
+}
+
+/// Dasselbe wie [`ChunkFile`], aber ohne Umweg über `serde_json::Value`: etwa dreimal so schnell.
+/// Klappt es nicht (ein kaputter Strich), liest `ChunkFile` tolerant und lässt nur diesen weg.
+#[derive(Deserialize)]
+struct StrictChunkFile {
+    #[allow(dead_code)]
+    v: u32,
+    strokes: Vec<Stroke>,
+}
+
+fn read_chunk(path: &Path) -> Option<Chunk> {
+    crate::placeholders::ensure_local(path, 10_000).ok();
+    let raw = std::fs::read_to_string(path).ok()?;
+    let strokes = match serde_json::from_str::<StrictChunkFile>(&raw) {
+        Ok(data) => data.strokes,
+        Err(_) => serde_json::from_str::<ChunkFile>(&raw).ok()?.strokes,
+    };
+    Some(Chunk { strokes, mtime_ms: mtime_ms(path) })
+}
+
+fn is_chunk_name(n: &str) -> bool {
+    n.ends_with(".json") && !n.contains(".tmp-")
+}
+
+fn same_stroke(a: &Stroke, b: &Stroke) -> bool {
+    a.tool == b.tool && a.color == b.color && a.size == b.size && a.points == b.points
+}
+
+#[derive(Default)]
+struct ChunkOps {
+    remove: HashSet<String>,
+    replace: Vec<Stroke>,
+    append: Vec<Stroke>,
+}
+
+fn apply_ops(base: &[Stroke], ops: &ChunkOps) -> Vec<Stroke> {
+    let replace: HashMap<&str, &Stroke> = ops.replace.iter().map(|s| (s.id.as_str(), s)).collect();
+    let mut present = HashSet::new();
+    let mut out = Vec::with_capacity(base.len() + ops.append.len());
+    for s in base {
+        if ops.remove.contains(&s.id) {
+            continue;
+        }
+        out.push(replace.get(s.id.as_str()).map(|r| (*r).clone()).unwrap_or_else(|| s.clone()));
+        present.insert(s.id.clone());
+    }
+    for s in ops.replace.iter().chain(ops.append.iter()) {
+        if present.contains(&s.id) || ops.remove.contains(&s.id) {
+            continue;
+        }
+        present.insert(s.id.clone());
+        out.push(s.clone());
+    }
+    out
+}
+
+impl InkStore {
+    pub fn new(device: &str) -> InkStore {
+        let mut d: String = device.chars().filter(|c| c.is_ascii_alphanumeric()).take(12).collect();
+        if d.is_empty() {
+            d = "dev".into();
+        }
+        InkStore {
+            device: d,
+            inner: Mutex::new(Inner {
+                states: HashMap::new(),
+                lru: Vec::new(),
+                page_of_dir: HashMap::new(),
+                gen: ulid::Generator::new(),
+            }),
+        }
+    }
+
+    pub fn device(&self) -> &str {
+        &self.device
+    }
+
+    fn load(&self, inner: &mut Inner, dir: &Path, page: &Path, inline: Vec<Stroke>) {
+        let mut wanted: Vec<String> = Vec::new();
+        if let Ok(rd) = std::fs::read_dir(dir) {
+            for e in rd.flatten() {
+                let n = e.file_name().to_string_lossy().to_string();
+                if is_chunk_name(&n) {
+                    wanted.push(n);
+                } else if let Some(stem) = n.strip_suffix(".nextcloud") {
+                    if stem.ends_with(".json") {
+                        wanted.push(stem.to_string());
+                    }
+                }
+            }
+        }
+        wanted.sort();
+        wanted.dedup();
+        let mut state = InkState {
+            page: page.to_path_buf(),
+            chunks: BTreeMap::new(),
+            owner: HashMap::new(),
+            open: None,
+            legacy: Vec::new(),
+        };
+        for n in wanted {
+            if let Some(c) = read_chunk(&dir.join(&n)) {
+                for s in &c.strokes {
+                    state.owner.insert(s.id.clone(), n.clone());
+                }
+                state.chunks.insert(n, c);
+            }
+        }
+        let suffix = format!("-{}.json", self.device);
+        for (name, c) in &state.chunks {
+            if name.ends_with(&suffix) && c.strokes.len() < CHUNK_LIMIT {
+                state.open = Some(name.clone());
+            }
+        }
+        state.legacy = inline.into_iter().filter(|s| !state.owner.contains_key(&s.id)).collect();
+        self.remember(inner, dir.to_path_buf(), state);
+    }
+
+    fn remember(&self, inner: &mut Inner, dir: PathBuf, state: InkState) {
+        inner.page_of_dir.insert(dir.clone(), state.page.clone());
+        inner.states.insert(dir.clone(), state);
+        inner.lru.retain(|d| d != &dir);
+        inner.lru.push(dir);
+        while inner.lru.len() > MAX_STATES {
+            let old = inner.lru.remove(0);
+            inner.states.remove(&old);
+        }
+    }
+
+    fn all(state: &InkState) -> Vec<Stroke> {
+        let mut out = state.legacy.clone();
+        for c in state.chunks.values() {
+            out.extend(c.strokes.iter().cloned());
+        }
+        out
+    }
+
+    /// Alle Striche einer Seite: die alten aus der Seitendatei und die aus den Häppchen.
+    pub fn read_strokes(&self, page_abs: &Path, page_id: &str, inline: Vec<Stroke>) -> Vec<Stroke> {
+        let dir = strokes_dir(page_abs, page_id);
+        let mut inner = self.inner.lock().unwrap();
+        self.load(&mut inner, &dir, page_abs, inline);
+        Self::all(&inner.states[&dir])
+    }
+
+    /// Unterschied zwischen dem bekannten Stand und einer vollständigen Strichliste.
+    pub fn diff_strokes(
+        &self,
+        page_abs: &Path,
+        page_id: &str,
+        inline: impl FnOnce() -> Vec<Stroke>,
+        next: &[Stroke],
+    ) -> (Vec<Stroke>, Vec<String>) {
+        let dir = strokes_dir(page_abs, page_id);
+        let mut inner = self.inner.lock().unwrap();
+        if !inner.states.contains_key(&dir) {
+            self.load(&mut inner, &dir, page_abs, inline());
+        }
+        let known: HashMap<String, Stroke> =
+            Self::all(&inner.states[&dir]).into_iter().map(|s| (s.id.clone(), s)).collect();
+        let upserts = next
+            .iter()
+            .filter(|s| known.get(&s.id).map(|p| !same_stroke(p, s)).unwrap_or(true))
+            .cloned()
+            .collect();
+        let ids: HashSet<&str> = next.iter().map(|s| s.id.as_str()).collect();
+        let removes = known.keys().filter(|id| !ids.contains(id.as_str())).cloned().collect();
+        (upserts, removes)
+    }
+
+    /// Schreibt neue/geänderte und gelöschte Striche. Liefert die geschriebenen Dateien.
+    pub fn write_strokes(
+        &self,
+        page_abs: &Path,
+        page_id: &str,
+        upserts: Vec<Stroke>,
+        removes: Vec<String>,
+        inline: impl FnOnce() -> Vec<Stroke>,
+    ) -> anyhow::Result<Vec<PathBuf>> {
+        let dir = strokes_dir(page_abs, page_id);
+        let mut inner = self.inner.lock().unwrap();
+        if !inner.states.contains_key(&dir) {
+            self.load(&mut inner, &dir, page_abs, inline());
+        }
+        inner.page_of_dir.insert(dir.clone(), page_abs.to_path_buf());
+        let Inner { states, gen, .. } = &mut *inner;
+        let state = states.get_mut(&dir).unwrap();
+        state.page = page_abs.to_path_buf();
+
+        let mut ops: BTreeMap<String, ChunkOps> = BTreeMap::new();
+        let device = self.device.clone();
+        let mut append = |state: &mut InkState, ops: &mut BTreeMap<String, ChunkOps>, s: Stroke| {
+            let size_of = |state: &InkState, ops: &BTreeMap<String, ChunkOps>, name: &str| {
+                state.chunks.get(name).map(|c| c.strokes.len()).unwrap_or(0)
+                    + ops.get(name).map(|o| o.append.len()).unwrap_or(0)
+            };
+            let need_new = match &state.open {
+                None => true,
+                Some(o) => size_of(state, ops, o) >= CHUNK_LIMIT,
+            };
+            if need_new {
+                let id = gen.generate().map(|u| u.to_string()).unwrap_or_else(|_| ulid::Ulid::generate().to_string());
+                let name = format!("{id}-{device}.json");
+                state.chunks.insert(name.clone(), Chunk { strokes: Vec::new(), mtime_ms: None });
+                state.open = Some(name);
+            }
+            let open = state.open.clone().unwrap();
+            state.owner.insert(s.id.clone(), open.clone());
+            ops.entry(open).or_default().append.push(s);
+        };
+
+        let removed: HashSet<String> = removes.into_iter().collect();
+        let mut upserted: Vec<Stroke> = upserts;
+        let legacy = std::mem::take(&mut state.legacy);
+        for s in legacy {
+            if removed.contains(&s.id) {
+                continue;
+            }
+            let s = if let Some(pos) = upserted.iter().position(|u| u.id == s.id) {
+                upserted.remove(pos)
+            } else {
+                s
+            };
+            append(state, &mut ops, s);
+        }
+        for id in &removed {
+            if let Some(name) = state.owner.get(id).cloned() {
+                ops.entry(name).or_default().remove.insert(id.clone());
+            }
+        }
+        for s in upserted {
+            if removed.contains(&s.id) {
+                continue;
+            }
+            match state.owner.get(&s.id).cloned() {
+                Some(name) => ops.entry(name).or_default().replace.push(s),
+                None => append(state, &mut ops, s),
+            }
+        }
+        if ops.is_empty() {
+            return Ok(Vec::new());
+        }
+        std::fs::create_dir_all(&dir)?;
+        let mut written = Vec::new();
+        for (name, o) in ops {
+            let path = dir.join(&name);
+            let chunk = state.chunks.get(&name).cloned().unwrap_or(Chunk { strokes: vec![], mtime_ms: None });
+            let mut base = chunk.strokes;
+            let on_disk = mtime_ms(&path);
+            if on_disk.is_some() && on_disk != chunk.mtime_ms {
+                if let Some(fresh) = read_chunk(&path) {
+                    base = fresh.strokes;
+                }
+            }
+            let strokes = apply_ops(&base, &o);
+            let json = crate::fsutil::to_json(&ChunkFile { v: CHUNK_VERSION, strokes })?;
+            write_atomic(&path, &json)?;
+            let strokes = serde_json::from_str::<ChunkFile>(&json)?.strokes;
+            for s in &strokes {
+                state.owner.insert(s.id.clone(), name.clone());
+            }
+            for id in &o.remove {
+                if state.owner.get(id) == Some(&name) {
+                    state.owner.remove(id);
+                }
+            }
+            state.chunks.insert(name, Chunk { strokes, mtime_ms: mtime_ms(&path) });
+            written.push(path);
+        }
+        Ok(written)
+    }
+
+    pub fn page_for_chunk(&self, abs: &Path) -> Option<PathBuf> {
+        let dir = abs.parent()?;
+        self.inner.lock().unwrap().page_of_dir.get(dir).cloned()
+    }
+
+    pub fn forget(&self, page_abs: &Path, page_id: &str) {
+        let dir = strokes_dir(page_abs, page_id);
+        let mut inner = self.inner.lock().unwrap();
+        inner.states.remove(&dir);
+        inner.lru.retain(|d| d != &dir);
+    }
+
+    /// Häppchen mitnehmen, wenn die Seite in einen anderen Ordner zieht.
+    pub fn move_strokes(&self, from_page: &Path, to_page: &Path, page_id: &str, share: bool) -> anyhow::Result<()> {
+        let from = strokes_dir(from_page, page_id);
+        let to = strokes_dir(to_page, page_id);
+        if from == to || !from.exists() {
+            return Ok(());
+        }
+        crate::fsutil::move_dir(&from, &to, share)?;
+        let mut inner = self.inner.lock().unwrap();
+        inner.states.remove(&from);
+        inner.states.remove(&to);
+        inner.page_of_dir.remove(&from);
+        Ok(())
+    }
+}
+
+pub fn is_in_strokes_dir(p: &Path) -> bool {
+    p.components().any(|c| c.as_os_str() == STROKES_DIR)
+}
+
+/// Die Seiten-ID aus dem Anfang einer Seitendatei.
+pub fn peek_page_id(page_abs: &Path) -> Option<String> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(page_abs).ok()?;
+    let mut buf = vec![0u8; 1024];
+    let n = f.read(&mut buf).ok()?;
+    let s = String::from_utf8_lossy(&buf[..n]);
+    let re = regex::Regex::new(r#""id"\s*:\s*"([^"]+)""#).unwrap();
+    re.captures(&s).map(|c| c[1].to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_chunk_fast_and_tolerant() {
+        let dir = std::env::temp_dir().join(format!("pn-chunk-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ok = r##"{"id":"a","tool":"pen","color":"#000","size":2,"points":[1,2,0.5,3,4,0.5],"bbox":[1,2,3,4],"device":"x"}"##;
+        let bad = r##"{"id":"b","tool":"pen","color":"#000","size":2,"points":"kaputt","bbox":[0,0,0,0]}"##;
+        let p = dir.join("1.json");
+        std::fs::write(&p, format!(r#"{{"v":1,"strokes":[{ok},{ok}]}}"#)).unwrap();
+        let c = read_chunk(&p).unwrap();
+        assert_eq!(c.strokes.len(), 2);
+        assert_eq!(c.strokes[0].points, vec![1.0, 2.0, 0.5, 3.0, 4.0, 0.5]);
+        assert_eq!(c.strokes[0].extra.get("device").and_then(|v| v.as_str()), Some("x"));
+        std::fs::write(&p, format!(r#"{{"v":1,"strokes":[{ok},{bad}]}}"#)).unwrap();
+        let c = read_chunk(&p).unwrap();
+        assert_eq!(c.strokes.len(), 1);
+        std::fs::write(&p, r#"{"strokes":[]}"#).unwrap();
+        assert!(read_chunk(&p).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
