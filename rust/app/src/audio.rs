@@ -162,6 +162,11 @@ struct PlayShared {
     /// Der Dekoder hat das letzte Paket geliefert.
     drained: bool,
     stop_thread: bool,
+    /// Lautstärke 0–1 und stumm (der Lautsprecher-Knopf), wie bei <audio>.
+    volume: f32,
+    muted: bool,
+    /// Wiedergabegeschwindigkeit (playbackRate); die Tonhöhe bleibt wie bei Chromium gleich.
+    speed: f64,
 }
 
 /// Eine laufende (oder pausierte) Wiedergabe.
@@ -176,7 +181,7 @@ impl Player {
     pub fn open(key: String, path: &Path) -> Result<Player, String> {
         let clip = Arc::new(load_clip(path)?);
         let duration = clip.duration();
-        let shared = Arc::new(Mutex::new(PlayShared { clip: clip.clone(), buf: VecDeque::new(), pos: 0.0, playing: false, seek: Some(0), ended: false, drained: false, stop_thread: false }));
+        let shared = Arc::new(Mutex::new(PlayShared { clip: clip.clone(), buf: VecDeque::new(), pos: 0.0, playing: false, seek: Some(0), ended: false, drained: false, stop_thread: false, volume: 1.0, muted: false, speed: 1.0 }));
         spawn_decoder(shared.clone());
         Ok(Player { key, shared, stream: None, duration })
     }
@@ -217,6 +222,37 @@ impl Player {
         }
     }
 
+    pub fn volume(&self) -> (f32, bool) {
+        self.shared.lock().map(|s| (s.volume, s.muted)).unwrap_or((1.0, false))
+    }
+
+    pub fn set_volume(&mut self, volume: f32, muted: bool) {
+        if let Ok(mut s) = self.shared.lock() {
+            s.volume = volume.clamp(0.0, 1.0);
+            s.muted = muted;
+        }
+    }
+
+    pub fn speed(&self) -> f64 {
+        self.shared.lock().map(|s| s.speed).unwrap_or(1.0)
+    }
+
+    /// Neue Geschwindigkeit: ab der aktuellen Stelle neu dekodieren (der Puffer ist mit der alten
+    /// Geschwindigkeit gedehnt).
+    pub fn set_speed(&mut self, speed: f64) {
+        if let Ok(mut s) = self.shared.lock() {
+            if (s.speed - speed).abs() < 1e-9 {
+                return;
+            }
+            s.speed = speed.clamp(0.25, 4.0);
+            if !s.ended {
+                let t = s.pos as u64;
+                s.seek = Some(t);
+                s.buf.clear();
+            }
+        }
+    }
+
     pub fn seek(&mut self, secs: f64) {
         if let Ok(mut s) = self.shared.lock() {
             let t = (secs.clamp(0.0, self.duration) * RATE as f64) as u64;
@@ -247,6 +283,9 @@ fn spawn_decoder(shared: Arc<Mutex<PlayShared>>) {
         let mut out = vec![0f32; 5760 * ch];
         let mut next = 0usize; // nächstes Paket
         let mut discard = 0u64; // so viele Samples am Anfang verwerfen
+        let mut stretch: Option<Stretch> = None;
+        let mut flushed = false;
+        let mut stretched: Vec<f32> = Vec::new();
         loop {
             let (seek, room, stop) = {
                 let mut s = shared.lock().unwrap();
@@ -263,14 +302,27 @@ fn spawn_decoder(shared: Arc<Mutex<PlayShared>>) {
                 let _ = dec.reset_state();
                 next = start;
                 discard = raw - clip.packets[start].0;
+                flushed = false;
                 {
                     let mut s = shared.lock().unwrap();
                     s.buf.clear();
                     s.drained = false;
+                    stretch = if (s.speed - 1.0).abs() > 1e-9 { Some(Stretch::new(ch, s.speed)) } else { None };
                 }
                 continue;
             }
             if next >= clip.packets.len() {
+                // Den Rest aus der Zeitdehnung holen (Stille hinterher schiebt ihn hinaus).
+                if let (Some(st), false) = (stretch.as_mut(), flushed) {
+                    flushed = true;
+                    st.push(&vec![0.0; (2 * STRETCH_HOP + STRETCH_SEEK) * ch]);
+                    stretched.clear();
+                    st.process(&mut stretched);
+                    let mut s = shared.lock().unwrap();
+                    if s.seek.is_none() {
+                        s.buf.extend(stretched.iter().copied());
+                    }
+                }
                 shared.lock().unwrap().drained = true;
             }
             if !room || next >= clip.packets.len() {
@@ -284,6 +336,12 @@ fn spawn_decoder(shared: Arc<Mutex<PlayShared>>) {
                 let d = (discard as usize).min(n);
                 discard -= d as u64;
                 frames = &frames[d * ch..];
+            }
+            if let Some(st) = stretch.as_mut() {
+                st.push(frames);
+                stretched.clear();
+                st.process(&mut stretched);
+                frames = &stretched;
             }
             let mut s = shared.lock().unwrap();
             if s.seek.is_none() {
@@ -330,6 +388,8 @@ fn build_output<T: SizedSample + FromSample<f32>>(device: &cpal::Device, cfg: &c
                 };
                 let ch = s.clip.channels;
                 let total = s.clip.total as f64;
+                let gain = if s.muted { 0.0 } else { s.volume as f64 };
+                let speed = s.speed;
                 for frame in data.chunks_mut(out_ch) {
                     let avail = s.buf.len() / ch;
                     if !s.playing || avail < 2 {
@@ -344,7 +404,7 @@ fn build_output<T: SizedSample + FromSample<f32>>(device: &cpal::Device, cfg: &c
                     let a = |c: usize| s.buf[c.min(ch - 1)];
                     let bsm = |c: usize| s.buf[ch + c.min(ch - 1)];
                     for (c, x) in frame.iter_mut().enumerate() {
-                        let v = if c < 2 { a(c) as f64 * (1.0 - frac) + bsm(c) as f64 * frac } else { 0.0 };
+                        let v = if c < 2 { (a(c) as f64 * (1.0 - frac) + bsm(c) as f64 * frac) * gain } else { 0.0 };
                         *x = T::from_sample((v as f32).clamp(-1.0, 1.0));
                     }
                     frac += step;
@@ -353,7 +413,8 @@ fn build_output<T: SizedSample + FromSample<f32>>(device: &cpal::Device, cfg: &c
                         for _ in 0..ch {
                             s.buf.pop_front();
                         }
-                        s.pos += 1.0;
+                        // Im Puffer liegt gedehnter Ton: ein Sample davon ist `speed` Samples der Aufnahme.
+                        s.pos = (s.pos + speed).min(total);
                     }
                 }
             },
@@ -362,6 +423,114 @@ fn build_output<T: SizedSample + FromSample<f32>>(device: &cpal::Device, cfg: &c
         )
         .map_err(|e| e.to_string())?;
     Ok(stream)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Zeitdehnung
+
+/// Schritt der Ausgabe (Samples pro Kanal; 20 ms) und Suchbereich für die beste Fortsetzung.
+const STRETCH_HOP: usize = 960;
+const STRETCH_SEEK: usize = 240;
+const STRETCH_CMP: usize = 480;
+
+/// WSOLA: Ton schneller oder langsamer abspielen, ohne dass er höher oder tiefer klingt (so macht
+/// es Chromium bei `playbackRate`). Fenster von 40 ms werden mit 20 ms Abstand überblendet; jedes
+/// Fenster wird in der Nähe seiner Sollstelle dort genommen, wo es am besten an das vorige passt.
+struct Stretch {
+    ch: usize,
+    speed: f64,
+    /// Eingang (verschachtelt), ab dem ersten noch gebrauchten Sample.
+    src: Vec<f32>,
+    /// Sollstelle des nächsten Fensters im Eingang (Samples pro Kanal).
+    nominal: f64,
+    /// Start des zuletzt genommenen Fensters.
+    prev: Option<usize>,
+    /// Zweite Hälfte des letzten Fensters (schon gewichtet).
+    carry: Vec<f32>,
+    window: Vec<f32>,
+}
+
+impl Stretch {
+    fn new(ch: usize, speed: f64) -> Stretch {
+        let n = 2 * STRETCH_HOP;
+        let window = (0..n).map(|i| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / n as f32).cos()).collect();
+        Stretch { ch, speed, src: Vec::new(), nominal: 0.0, prev: None, carry: vec![0.0; STRETCH_HOP * ch], window }
+    }
+
+    fn push(&mut self, frames: &[f32]) {
+        self.src.extend_from_slice(frames);
+    }
+
+    fn len(&self) -> usize {
+        self.src.len() / self.ch
+    }
+
+    /// Einkanalig gemischtes Sample `i` (für den Vergleich).
+    fn mono(&self, i: usize) -> f32 {
+        let b = i * self.ch;
+        self.src[b..b + self.ch].iter().sum()
+    }
+
+    fn best_start(&self, prev: usize) -> usize {
+        let nominal = self.nominal.round() as usize;
+        let lo = nominal.saturating_sub(STRETCH_SEEK);
+        let hi = nominal + STRETCH_SEEK;
+        let tpl: Vec<f32> = (0..STRETCH_CMP).map(|i| self.mono(prev + STRETCH_HOP + i)).collect();
+        let mut best = (nominal, f32::NEG_INFINITY);
+        let mut s = lo;
+        while s <= hi {
+            let mut dot = 0f32;
+            let mut energy = 1e-9f32;
+            for (i, t) in tpl.iter().enumerate() {
+                let x = self.mono(s + i);
+                dot += t * x;
+                energy += x * x;
+            }
+            let score = dot / energy.sqrt();
+            if score > best.1 {
+                best = (s, score);
+            }
+            s += 1;
+        }
+        best.0
+    }
+
+    /// So viele Fenster bilden, wie der Eingang hergibt; die Ausgabe kommt an `out`.
+    fn process(&mut self, out: &mut Vec<f32>) {
+        let ch = self.ch;
+        loop {
+            let nominal = self.nominal.round() as usize;
+            let need = (nominal + STRETCH_SEEK + 2 * STRETCH_HOP).max(self.prev.map(|p| p + STRETCH_HOP + STRETCH_CMP).unwrap_or(0));
+            if self.len() < need.max(STRETCH_CMP + STRETCH_SEEK * 2 + 2 * STRETCH_HOP) {
+                break;
+            }
+            let start = match self.prev {
+                None => nominal,
+                Some(p) => self.best_start(p),
+            };
+            for i in 0..STRETCH_HOP {
+                let w = self.window[i];
+                for c in 0..ch {
+                    out.push(self.carry[i * ch + c] + self.src[(start + i) * ch + c] * w);
+                }
+            }
+            for i in 0..STRETCH_HOP {
+                let w = self.window[STRETCH_HOP + i];
+                for c in 0..ch {
+                    self.carry[i * ch + c] = self.src[(start + STRETCH_HOP + i) * ch + c] * w;
+                }
+            }
+            self.prev = Some(start);
+            self.nominal += STRETCH_HOP as f64 * self.speed;
+            // Nicht mehr Gebrauchtes vorne abschneiden.
+            let keep = start.min((self.nominal as usize).saturating_sub(STRETCH_SEEK));
+            if keep > 8 * STRETCH_HOP {
+                self.src.drain(..keep * ch);
+                self.prev = Some(start - keep);
+                self.nominal -= keep as f64;
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -539,6 +708,29 @@ mod tests {
             energy += out[..n * clip.channels].iter().map(|x| (*x as f64).powi(2)).sum::<f64>();
         }
         assert!(energy > 1.0, "{energy}");
+    }
+
+    #[test]
+    fn stretch_keeps_pitch_and_changes_length() {
+        // 1 s Sinus mit 440 Hz, doppelt so schnell → ~0.5 s, Tonhöhe gleich (Nulldurchgänge zählen).
+        for speed in [2.0, 0.5, 1.5] {
+            let input = sine(1.0, 48_000);
+            let mut st = Stretch::new(1, speed);
+            let mut out = Vec::new();
+            for c in input.chunks(960) {
+                st.push(c);
+                st.process(&mut out);
+            }
+            st.push(&vec![0.0; 2 * STRETCH_HOP + STRETCH_SEEK]);
+            st.process(&mut out);
+            let want = 48_000.0 / speed;
+            assert!((out.len() as f64 - want).abs() < 0.1 * want, "speed {speed}: {} statt {want}", out.len());
+            // Mitte des Ausgangs: Frequenz aus Nulldurchgängen
+            let mid = &out[out.len() / 4..out.len() / 2];
+            let crossings = mid.windows(2).filter(|w| w[0] <= 0.0 && w[1] > 0.0).count();
+            let hz = crossings as f64 / (mid.len() as f64 / 48_000.0);
+            assert!((hz - 440.0).abs() < 15.0, "speed {speed}: {hz} Hz");
+        }
     }
 
     #[test]

@@ -150,7 +150,38 @@ pub struct Canvas {
     pub open_file: Option<(String, String)>,
     /// Die laufende oder zuletzt benutzte Wiedergabe.
     pub audio: Option<crate::audio::Player>,
+    /// Lautstärke, stumm und Geschwindigkeit des Players (gilt für jede Aufnahme, bis zum Beenden).
+    audio_prefs: AudioPrefs,
+    /// Lautstärkeregler über dem Lautsprecher (Mitte des Symbols, Zoom, sichtbar bis).
+    audio_volume_popup: Option<(Pos2, f32, f64)>,
+    /// Offenes ⋮-Menü eines Players.
+    audio_menu: Option<AudioMenu>,
 }
+
+pub struct AudioPrefs {
+    pub volume: f32,
+    pub muted: bool,
+    pub speed: f64,
+}
+
+impl Default for AudioPrefs {
+    fn default() -> Self {
+        AudioPrefs { volume: 1.0, muted: false, speed: 1.0 }
+    }
+}
+
+struct AudioMenu {
+    anchor: Pos2,
+    section: String,
+    asset: String,
+    created: String,
+    /// Die Liste der Geschwindigkeiten ist aufgeklappt.
+    speeds: bool,
+    opened_at: f64,
+}
+
+/// Die Geschwindigkeiten aus Chromiums Player-Menü.
+const AUDIO_SPEEDS: [(f64, &str); 8] = [(0.25, "0,25"), (0.5, "0,5"), (0.75, "0,75"), (1.0, "Normal"), (1.25, "1,25"), (1.5, "1,5"), (1.75, "1,75"), (2.0, "2")];
 
 /// Schlüssel eines Editor-Ziels in `geos`.
 fn geo_key(t: &Target) -> String {
@@ -550,6 +581,7 @@ impl Canvas {
         self.paint_overlays(ui, &painter, st, env, rect, v);
         self.paint_scrollbars(ui, &painter, st, rect, v, &p);
         self.context_menu(&resp, ui, st, env, rect);
+        self.audio_popups(ui, st, env);
 
         // Mauszeiger je nach Werkzeug
         if hover_pos.is_some() && ui.ctx().layer_id_at(hover_pos.unwrap()) == Some(ui.layer_id()) {
@@ -1074,8 +1106,14 @@ impl Canvas {
                     painter.rect_filled(Rect::from_min_max(l.track.min, pos2(x, l.track.bottom())), 2.0 * z, fg);
                     painter.circle_filled(pos2(x, l.track.center().y), 5.0 * z, fg);
                 }
-                // Lautsprecher und Menü (Chromium); hier nur angedeutet.
-                env.icons.paint(painter, "Volume2", l.volume, 18.0 * z, fg);
+                // Lautsprecher (Klick: stumm; darüber fahren: Regler) und Menü wie bei Chromium.
+                let silent = self.audio_prefs.muted || self.audio_prefs.volume <= 0.0;
+                env.icons.paint(painter, if silent { "VolumeX" } else { "Volume2" }, l.volume, 18.0 * z, fg);
+                if let Some(h) = ui.input(|i| i.pointer.hover_pos()) {
+                    if Rect::from_center_size(l.volume, vec2(28.0 * z, 28.0 * z)).contains(h) && ui.ctx().layer_id_at(h) == Some(ui.layer_id()) {
+                        self.audio_volume_popup = Some((l.volume, z, ui.input(|i| i.time) + 0.5));
+                    }
+                }
                 for dy in [-5.0, 0.0, 5.0] {
                     painter.circle_filled(l.menu + vec2(0.0, dy * z), 1.8 * z, fg);
                 }
@@ -1495,6 +1533,23 @@ impl Canvas {
             return false;
         }
         let Some(section) = st.section_path() else { return true };
+        if Rect::from_center_size(l.volume, vec2(28.0 * z, 28.0 * z)).contains(at) {
+            self.audio_prefs.muted = !self.audio_prefs.muted;
+            if !self.audio_prefs.muted && self.audio_prefs.volume <= 0.0 {
+                self.audio_prefs.volume = 1.0;
+            }
+            self.apply_audio_prefs();
+            return true;
+        }
+        if Rect::from_center_size(l.menu, vec2(28.0 * z, 28.0 * z)).contains(at) {
+            let now = self.audio_menu.as_ref().map(|m| m.asset == a.asset).unwrap_or(false);
+            self.audio_menu = if now {
+                None
+            } else {
+                Some(AudioMenu { anchor: l.menu + vec2(14.0 * z, 16.0 * z), section: section.clone(), asset: a.asset.clone(), created: a.created.clone(), speeds: false, opened_at: f64::NAN })
+            };
+            return true;
+        }
         let key = format!("{section}/{}", a.asset);
         if self.audio.as_ref().map(|p| p.key != key).unwrap_or(true) {
             if let Some(old) = &mut self.audio {
@@ -1505,7 +1560,10 @@ impl Canvas {
                 Err(_) => return true,
             };
             match crate::audio::Player::open(key, &path) {
-                Ok(p) => self.audio = Some(p),
+                Ok(p) => {
+                    self.audio = Some(p);
+                    self.apply_audio_prefs();
+                }
                 Err(e) => {
                     st.set_notice(&format!("Die Aufnahme lässt sich nicht abspielen: {e}"), None);
                     return true;
@@ -1514,6 +1572,9 @@ impl Canvas {
         }
         let pl = self.audio.as_mut().unwrap();
         let on_play = at.x < l.time.x;
+        if at.x > l.track.right() + 6.0 * z {
+            return true;
+        }
         let on_track = at.x >= l.track.left() - 6.0 * z && at.x <= l.track.right() + 6.0 * z;
         if on_track {
             let f = ((at.x - l.track.left()) / l.track.width()).clamp(0.0, 1.0) as f64;
@@ -1946,6 +2007,124 @@ impl Canvas {
         }
         st.selection = vec![id.to_string()];
         st.commit(vec![Op::UpdEl { before: PageElement::Table(t), after: PageElement::Table(n) }]);
+    }
+
+    fn apply_audio_prefs(&mut self) {
+        let p = &self.audio_prefs;
+        if let Some(pl) = &mut self.audio {
+            pl.set_volume(p.volume, p.muted);
+            pl.set_speed(p.speed);
+        }
+    }
+
+    /// Lautstärkeregler und ⋮-Menü des Players (über der Seite).
+    fn audio_popups(&mut self, ui: &Ui, st: &mut State, env: &mut Env) {
+        let ctx = ui.ctx().clone();
+        let now = ui.input(|i| i.time);
+        let p = env.pal.clone();
+        let (bg, fg, track) = if st.dark { (theme::hex(0x363637), Color32::from_gray(235), theme::hex(0x5e5e5f)) } else { (Color32::WHITE, Color32::from_gray(20), theme::hex(0xc0c2c3)) };
+
+        if let Some((icon, z, until)) = self.audio_volume_popup {
+            // Senkrechter Regler über dem Lautsprecher, solange die Maus auf Symbol oder Regler ist
+            // (oder ihn gerade zieht). Die Fläche reicht bis zum Symbol, damit es keine Lücke gibt.
+            let r = Rect::from_min_size(pos2(icon.x - 15.0 * z, icon.y - 118.0 * z), vec2(30.0 * z, 104.0 * z));
+            let hit = r.with_max_y(icon.y);
+            let (over, dragging) = ui.input(|i| (i.pointer.hover_pos().is_some_and(|h| hit.contains(h)), i.pointer.primary_down() && i.pointer.press_origin().is_some_and(|o| hit.contains(o))));
+            let until = if over || dragging { until.max(now + 0.3) } else { until };
+            if now >= until {
+                self.audio_volume_popup = None;
+                ctx.request_repaint();
+            } else {
+                self.audio_volume_popup = Some((icon, z, until));
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+                let mut set = None;
+                egui::Area::new(egui::Id::new("audio-volume")).order(egui::Order::Foreground).fixed_pos(r.min).show(&ctx, |ui| {
+                    let (_, resp) = ui.allocate_exact_size(hit.size(), Sense::click_and_drag());
+                    let painter = ui.painter();
+                    super::widgets::shadow_sm(painter, r, st.dark);
+                    painter.rect_filled(r, 15.0 * z, bg);
+                    let t = Rect::from_center_size(r.center(), vec2(4.0 * z, r.height() - 24.0 * z));
+                    painter.rect_filled(t, 2.0 * z, track);
+                    let vol = if self.audio_prefs.muted { 0.0 } else { self.audio_prefs.volume };
+                    let y = t.bottom() - t.height() * vol;
+                    painter.rect_filled(Rect::from_min_max(pos2(t.left(), y), t.right_bottom()), 2.0 * z, fg);
+                    painter.circle_filled(pos2(t.center().x, y), 6.0 * z, fg);
+                    if let Some(pp) = resp.interact_pointer_pos().filter(|_| resp.is_pointer_button_down_on() || resp.clicked()) {
+                        set = Some(((t.bottom() - pp.y) / t.height()).clamp(0.0, 1.0));
+                    }
+                });
+                if let Some(v) = set {
+                    self.audio_prefs.volume = v;
+                    self.audio_prefs.muted = v <= 0.0;
+                    self.apply_audio_prefs();
+                }
+            }
+        }
+
+        let Some(menu) = &mut self.audio_menu else { return };
+        if menu.opened_at.is_nan() {
+            menu.opened_at = now;
+        }
+        let mut close = false;
+        let mut download = false;
+        let mut speed = None;
+        let area = egui::Area::new(egui::Id::new("audio-menu")).order(egui::Order::Foreground).pivot(Align2::RIGHT_TOP).fixed_pos(menu.anchor).show(&ctx, |ui| {
+            egui::Frame::popup(ui.style()).fill(p.paper).show(ui, |ui| {
+                ui.set_min_width(190.0);
+                use super::rail::menu_item;
+                if menu.speeds {
+                    if menu_item(ui, "‹  Wiedergabegeschwindigkeit", false, &p) {
+                        menu.speeds = false;
+                    }
+                    ui.separator();
+                    for (v, label) in AUDIO_SPEEDS {
+                        let on = (self.audio_prefs.speed - v).abs() < 1e-9;
+                        if menu_item(ui, &format!("{}  {label}", if on { "✓" } else { "    " }), false, &p) {
+                            speed = Some(v);
+                        }
+                    }
+                } else {
+                    if menu_item(ui, "Herunterladen", false, &p) {
+                        download = true;
+                    }
+                    let cur = AUDIO_SPEEDS.iter().find(|(v, _)| (self.audio_prefs.speed - v).abs() < 1e-9).map(|(_, l)| *l).unwrap_or("Normal");
+                    if menu_item(ui, &format!("Wiedergabegeschwindigkeit  ({cur})  ›"), false, &p) {
+                        menu.speeds = true;
+                    }
+                }
+            });
+        });
+        let clicked_outside = ui.input(|i| i.pointer.any_pressed()) && now > menu.opened_at && ui.input(|i| i.pointer.interact_pos()).map(|pp| !area.response.rect.contains(pp)).unwrap_or(false);
+        if ui.input(|i| i.key_pressed(egui::Key::Escape)) || clicked_outside {
+            close = true;
+        }
+        if let Some(v) = speed {
+            self.audio_prefs.speed = v;
+            close = true;
+        }
+        if download {
+            let src = st.vault.asset_file(&menu.section, &menu.asset).ok();
+            let ext = std::path::Path::new(&menu.asset).extension().map(|e| e.to_string_lossy().to_string()).unwrap_or_else(|| "webm".into());
+            let when = chrono::DateTime::parse_from_rfc3339(&menu.created).map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d %H-%M").to_string()).unwrap_or_default();
+            let name = format!("Aufnahme {when}.{ext}").replace("  ", " ");
+            if let Some(src) = src {
+                std::thread::spawn(move || {
+                    if let Some(dest) = crate::dialogs::save_file("Aufnahme speichern", &name, Some(("Audio", if ext.eq_ignore_ascii_case("ogg") { "ogg" } else { "webm" }))) {
+                        if let Err(e) = std::fs::copy(&src, &dest) {
+                            eprintln!("Aufnahme speichern: {e}");
+                        }
+                    }
+                });
+            }
+            close = true;
+        }
+        if close {
+            self.audio_menu = None;
+            env.popup_closed_this_frame = true;
+        }
+        if speed.is_some() {
+            self.apply_audio_prefs();
+        }
     }
 
     fn context_menu(&mut self, resp: &egui::Response, ui: &Ui, st: &mut State, env: &mut Env, rect: Rect) {

@@ -35,7 +35,8 @@ Legende: ✅ fertig · 🟡 teilweise · ⬜ offen
 - ✅ PDF-Seiten anzeigen (hayro, eigener Thread, √2-Schärfestufen, Speicher nur nahe am Sichtbaren, Dunkelmodus invertiert)
 - ✅ Anlagen per Doppelklick öffnen (Rückfrage bei ausführbaren Dateien), Dateien und Bilder aus der Zwischenablage auf die Seite
 - ✅ Audio: Aufnahmen der alten Version (WebM/Opus aus Chromium) abspielen, Player wie Chromiums <audio> (Play/Pause, Springen, Zeit), neue Aufnahmen als Ogg/Opus (spielt auch in der Electron-Fassung), Abzeichen mit Laufzeit, Aufnahme landet auf der Startseite, Rückfrage beim Schliessen
-- 🟡 Lautstärke-Regler und ⋮-Menü des Players sind nur angedeutet
+- ✅ Lautsprecher wie bei Chromium: Klick schaltet stumm, darüberfahren zeigt den Regler; ⋮-Menü mit „Herunterladen“ (Systemdialog) und Wiedergabegeschwindigkeit 0,25–2 mit gleicher Tonhöhe (WSOLA, wie `playbackRate`). Ohne Soundkarte im Container nur die Bedienung und die Zeitdehnung (Test) geprüft, nicht das Hören
+- ✅ Paket-Abhängigkeit `libxkbcommon-x11` ergänzt (ohne sie startet winit unter X11 nicht)
 - ✅ Dateien einfügen per Knopf (Systemdialog, Mehrfachauswahl) und Drag & Drop an der Ablagestelle; PDF mit Nachfrage (Ausdruck / Ausdruck + Datei / Anhang), Bilder auf 860 px, Abstände wie insert.ts
 - ✅ SVG-Bilder werden als Bild eingefügt und angezeigt (resvg, scharf gerastert)
 

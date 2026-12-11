@@ -68,7 +68,7 @@ Section: editors
 Priority: optional
 Architecture: amd64
 Installed-Size: $SIZE_KB
-Depends: libasound2 | libasound2t64, libxkbcommon0, libegl1 | libgl1, libc6 (>= 2.31)
+Depends: libasound2 | libasound2t64, libxkbcommon0, libxkbcommon-x11-0, libegl1 | libgl1, libc6 (>= 2.31)
 Recommends: libwayland-client0, libwayland-egl1, libx11-xcb1, libxcursor1, libxi6, xdg-utils, pkexec | policykit-1
 Maintainer: $MAINTAINER
 Homepage: $HOMEPAGE
@@ -94,7 +94,7 @@ mkdir -p "$RPM_TOP"/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
   echo "URL: $HOMEPAGE"
   echo "BuildArch: x86_64"
   echo "AutoReqProv: no"
-  echo "Requires: alsa-lib, libxkbcommon, libglvnd-egl"
+  echo "Requires: alsa-lib, libxkbcommon, libxkbcommon-x11, libglvnd-egl"
   echo "Recommends: xdg-utils, polkit"
   echo "%description"
   echo "Project Notes ist eine Notizapp mit freiem Canvas, Stift und PDF-Ausdrucken."
