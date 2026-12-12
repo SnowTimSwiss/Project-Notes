@@ -1416,7 +1416,7 @@ mod seq_tests {
         let keys = [egui::Key::ArrowLeft, egui::Key::ArrowRight, egui::Key::ArrowUp, egui::Key::ArrowDown, egui::Key::Home, egui::Key::End];
         let seeds: u64 = std::env::var("PN_FUZZ_SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(300);
         for seed in 1..=seeds {
-            let mut r = Rng(seed * 0x9E37_79B9_7F4A_7C15);
+            let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
             let mut e = Editor::new(Target { el_id: "x".into(), cell: None }, starts[r.pick(starts.len())], 16.0);
             let mut clip: Option<RichDoc> = None;
             for step in 0..400 {

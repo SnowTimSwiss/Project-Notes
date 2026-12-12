@@ -1270,7 +1270,8 @@ mod momentum_tests {
                 events,
                 ..Default::default()
             };
-            let _ = ctx.run_ui(raw, |ui| total += ui.input(|i| i.smooth_scroll_delta));
+            let mut out = ctx.run_ui(raw, |ui| total += ui.input(|i| i.smooth_scroll_delta));
+            out.textures_delta.clear();
         }
         assert!(total.y > 40.0, "{total:?}");
     }
