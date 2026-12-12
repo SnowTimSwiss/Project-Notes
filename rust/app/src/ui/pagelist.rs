@@ -1,6 +1,6 @@
 //! Zweite Spalte: Seiten des aktiven Abschnitts (`PageList.tsx`).
 
-use super::rail::{inline_rename, menu_item, reorder};
+use super::rail::{inline_rename, menu_item, menu_sep, reorder, PnMenu};
 use super::state::State;
 use super::widgets::*;
 use super::{theme, Env};
@@ -50,7 +50,7 @@ impl PageList {
         let g = galley_elided(ui, title, egui::FontId::new(15.0, egui::FontFamily::Name(theme::BOLD.into())), p.text, head.width() - 60.0);
         put(&painter, g, pos2(head.left() + 12.0, head.top() + 37.0), Align2::LEFT_CENTER);
         let cb = Rect::from_center_size(pos2(head.right() - 24.0, head.center().y), egui::vec2(24.0, 24.0));
-        let cresp = hit(ui, cb, "pages-collapse").on_hover_text("Seiten einklappen");
+        let cresp = hit(ui, cb, "pages-collapse").tip("Seiten einklappen");
         if cresp.hovered() {
             painter.rect_filled(cb, 0.0, p.hover_strong);
         }
@@ -71,7 +71,7 @@ impl PageList {
         let lp = ui.painter_at(list);
         let mut actions = Vec::new();
         let bg = ui.interact(list, ui.id().with("page-list-bg"), Sense::click());
-        bg.context_menu(|ui| {
+        bg.pn_menu(&p, None, |ui| {
             if menu_item(ui, "Neue Seite", false, &p) {
                 actions.push(Action::Add);
                 ui.close();
@@ -149,8 +149,8 @@ impl PageList {
             if resp.double_clicked() {
                 self.renaming = Some((pg.file.clone(), pg.title.clone()));
             }
-            let resp = resp.on_hover_text(format!("„{}“. Rechtsklick für Umbenennen und Papierkorb", pg.title));
-            resp.context_menu(|ui| {
+            let resp = resp.tip(format!("„{}“. Rechtsklick für Umbenennen und Papierkorb", pg.title));
+            resp.pn_menu(&p, Some(&pg.title), |ui| {
                 if menu_item(ui, "Umbenennen", false, &p) {
                     self.renaming = Some((pg.file.clone(), pg.title.clone()));
                     ui.close();
@@ -159,7 +159,7 @@ impl PageList {
                     actions.push(Action::ExportPdf(pg.file.clone(), pg.title.clone()));
                     ui.close();
                 }
-                ui.separator();
+                menu_sep(ui, &p);
                 if menu_item(ui, "In den Papierkorb", true, &p) {
                     actions.push(Action::Trash(pg.file.clone(), pg.title.clone()));
                     ui.close();

@@ -11,8 +11,11 @@ license = "GPL-3.0-or-later"
 opt-level = 3
 lto = "thin"
 codegen-units = 4
-strip = true
-panic = "abort"
+# Nur Debuginfo entfernen: die Symbolnamen bleiben, damit Backtraces in crash.log lesbar sind.
+strip = "debuginfo"
+# unwind statt abort: ein Panic in einem Hintergrund-Thread (PDF, Bilder, Suche) beendet nur diesen
+# Thread; im Haupt-Thread bleibt Zeit fürs Notspeichern (shell::Shell::redraw).
+panic = "unwind"
 
 [profile.dev.package."*"]
 opt-level = 2

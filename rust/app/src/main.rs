@@ -29,8 +29,43 @@ pub fn trace_frames() -> bool {
     *ON.get_or_init(|| std::env::var_os("PROJECT_NOTES_TRACE_FRAMES").is_some())
 }
 
+/// Schreibt jeden Panic (auch aus Hintergrund-Threads) nach `crash.log` im Datenordner, damit ein
+/// Absturz eine Spur hinterlässt. Die Datei wird auf die letzten ~64 KB gekürzt.
+fn install_crash_log() {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let path = pn_core::platform::user_data_dir().join("crash.log");
+        let thread = std::thread::current().name().unwrap_or("?").to_string();
+        let msg = info
+            .payload()
+            .downcast_ref::<&str>()
+            .map(|s| s.to_string())
+            .or_else(|| info.payload().downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "(keine Meldung)".into());
+        let at = info.location().map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column())).unwrap_or_default();
+        let when = pn_core::types::now_iso();
+        let entry = format!(
+            "--- {when}  Project Notes {}  {} {}\nThread „{thread}“: {msg}\n  bei {at}\n{}\n",
+            env!("CARGO_PKG_VERSION"),
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            std::backtrace::Backtrace::force_capture()
+        );
+        let mut old = std::fs::read_to_string(&path).unwrap_or_default();
+        if old.len() > 64 * 1024 {
+            let cut = old.len() - 48 * 1024;
+            let cut = (cut..old.len()).find(|&i| old.is_char_boundary(i)).unwrap_or(old.len());
+            old = old[cut..].to_string();
+        }
+        let _ = std::fs::create_dir_all(path.parent().unwrap_or(std::path::Path::new(".")));
+        let _ = std::fs::write(&path, old + &entry);
+        default(info);
+    }));
+}
+
 fn main() -> anyhow::Result<()> {
     START.get_or_init(std::time::Instant::now);
+    install_crash_log();
     mark("main");
     let ctx = egui::Context::default();
     let args: Vec<String> = std::env::args().skip(1).collect();

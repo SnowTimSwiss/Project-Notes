@@ -193,7 +193,7 @@ impl InkRenderer {
     /// alle Striche neu hochladen. Die alten Namen gehören zum verlorenen Kontext und werden nicht
     /// mehr angefasst.
     pub fn gpu_lost(&self) {
-        *self.gpu.lock().unwrap() = None;
+        *self.gpu.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     }
 
     /// Fügt den Zeichen-Rückruf für diese Fläche in egui ein.
@@ -202,12 +202,12 @@ impl InkRenderer {
         let gpu = self.gpu.clone();
         let cb = egui_glow::CallbackFn::new(move |info, p| {
             let gl = p.gl();
-            let mut g = gpu.lock().unwrap();
+            let mut g = gpu.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if g.is_none() {
                 *g = unsafe { Gpu::new(gl) };
             }
             let Some(g) = g.as_mut() else { return };
-            let scene = scene.lock().unwrap();
+            let scene = scene.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             unsafe { g.draw(gl, &scene, &info) };
         });
         painter.add(egui::PaintCallback { rect, callback: Arc::new(cb) });

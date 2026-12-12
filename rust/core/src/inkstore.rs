@@ -207,7 +207,7 @@ impl InkStore {
     /// Alle Striche einer Seite: die alten aus der Seitendatei und die aus den Häppchen.
     pub fn read_strokes(&self, page_abs: &Path, page_id: &str, inline: Vec<Stroke>) -> Vec<Stroke> {
         let dir = strokes_dir(page_abs, page_id);
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         self.load(&mut inner, &dir, page_abs, inline);
         Self::all(&inner.states[&dir])
     }
@@ -221,7 +221,7 @@ impl InkStore {
         next: &[Stroke],
     ) -> (Vec<Stroke>, Vec<String>) {
         let dir = strokes_dir(page_abs, page_id);
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if !inner.states.contains_key(&dir) {
             self.load(&mut inner, &dir, page_abs, inline());
         }
@@ -247,7 +247,7 @@ impl InkStore {
         inline: impl FnOnce() -> Vec<Stroke>,
     ) -> anyhow::Result<Vec<PathBuf>> {
         let dir = strokes_dir(page_abs, page_id);
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if !inner.states.contains_key(&dir) {
             self.load(&mut inner, &dir, page_abs, inline());
         }
@@ -341,12 +341,12 @@ impl InkStore {
 
     pub fn page_for_chunk(&self, abs: &Path) -> Option<PathBuf> {
         let dir = abs.parent()?;
-        self.inner.lock().unwrap().page_of_dir.get(dir).cloned()
+        self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner).page_of_dir.get(dir).cloned()
     }
 
     pub fn forget(&self, page_abs: &Path, page_id: &str) {
         let dir = strokes_dir(page_abs, page_id);
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         inner.states.remove(&dir);
         inner.lru.retain(|d| d != &dir);
     }
@@ -359,7 +359,7 @@ impl InkStore {
             return Ok(());
         }
         crate::fsutil::move_dir(&from, &to, share)?;
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         inner.states.remove(&from);
         inner.states.remove(&to);
         inner.page_of_dir.remove(&from);

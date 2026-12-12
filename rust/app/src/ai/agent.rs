@@ -283,7 +283,7 @@ pub fn ask(job: AskJob) {
         let _ = emit.send(ev);
         wake();
     };
-    let mut guard = conv.lock().unwrap();
+    let mut guard = conv.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let conv = &mut *guard;
     conv.journal.begin();
     let journal = Mutex::new(std::mem::take(&mut conv.journal));

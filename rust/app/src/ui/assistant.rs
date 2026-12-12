@@ -259,7 +259,7 @@ impl Assistant {
         let vault = st.vault.shared();
         let bridge = self.bridge(ctx);
         std::thread::spawn(move || {
-            let turn = conv.lock().unwrap().journal.take_last();
+            let turn = conv.lock().unwrap_or_else(std::sync::PoisonError::into_inner).journal.take_last();
             let notes = turn.map(|t| undo_turn(&vault, &bridge, t)).unwrap_or_default();
             let _ = tx.send(notes);
             (bridge.wake)();
@@ -509,7 +509,7 @@ impl Assistant {
         let g = galley_elided(ui, page_title.as_deref().unwrap_or("Notizen"), FontId::new(15.0, FontFamily::Name(theme::BOLD.into())), p.text, head.width() - 60.0);
         put(&painter, g, pos2(head.left() + 12.0, head.top() + 37.0), Align2::LEFT_CENTER);
         let cb = Rect::from_center_size(pos2(head.right() - 24.0, head.center().y), vec2(24.0, 24.0));
-        let cresp = hit(ui, cb, "ai-collapse").on_hover_text("Assistent einklappen");
+        let cresp = hit(ui, cb, "ai-collapse").tip("Assistent einklappen");
         if cresp.hovered() {
             painter.rect_filled(cb, 0.0, p.hover_strong);
         }
@@ -568,7 +568,7 @@ impl Assistant {
             cui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
                 for (label, prompt) in quick_actions(has_sel, has_ink) {
-                    if chip(ui, &p, label).on_hover_text(&prompt).clicked() {
+                    if chip(ui, &p, label).tip(&prompt).clicked() {
                         actions.push(Action::Quick(prompt));
                     }
                 }
@@ -608,7 +608,7 @@ impl Assistant {
             }
             let (nr, nresp) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
             let enabled = !self.messages.is_empty();
-            let nresp = nresp.on_hover_text("Neuer Chat (der bisherige Verlauf wird gelöscht)");
+            let nresp = nresp.tip("Neuer Chat (der bisherige Verlauf wird gelöscht)");
             ui.painter().rect_filled(nr, 0.0, p.paper);
             rect_stroke_inside(ui.painter(), nr, 1.0, if enabled && nresp.hovered() { p.accent } else { p.divider });
             let pc = if !enabled { p.dim.gamma_multiply(0.4) } else if nresp.hovered() { p.text } else { p.dim };
@@ -628,10 +628,25 @@ impl Assistant {
             let mut chosen = None;
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 ui.add_enabled_ui(!ai.profiles.is_empty(), |ui| {
+                    // `.ai-model-pick:hover`: nur Rand und dunklere Schrift, keine Fläche.
+                    let rect_id = egui::Id::new("ai-model-pick-rect");
+                    let hovered = ui.data(|d| d.get_temp::<egui::Rect>(rect_id)).is_some_and(|r| ui.rect_contains_pointer(r));
+                    {
+                        let v = ui.visuals_mut();
+                        for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
+                            w.bg_fill = Color32::TRANSPARENT;
+                            w.weak_bg_fill = Color32::TRANSPARENT;
+                            w.expansion = 0.0;
+                        }
+                        v.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, Color32::TRANSPARENT);
+                        v.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, p.divider);
+                        v.widgets.active.bg_stroke = egui::Stroke::new(1.0, p.divider);
+                        v.widgets.open.bg_stroke = egui::Stroke::new(1.0, p.divider);
+                    }
                     let resp = egui::ComboBox::from_id_salt("ai-model-pick")
                         .width(pick_w)
                         .truncate()
-                        .selected_text(egui::RichText::new(&shown).size(11.5).color(p.dim))
+                        .selected_text(egui::RichText::new(&shown).size(11.5).color(if hovered { p.text } else { p.dim }))
                         .show_ui(ui, |ui| {
                             for prof in &ai.profiles {
                                 if ui.selectable_label(prof.id == ai.active_id, format!("{} · {}", prof.label, prof.model)).clicked() {
@@ -639,8 +654,9 @@ impl Assistant {
                                 }
                             }
                         });
+                    ui.data_mut(|d| d.insert_temp(rect_id, resp.response.rect));
                     if let Some(a) = active {
-                        resp.response.on_hover_text(format!("{} · {}", a.model, a.base_url));
+                        resp.response.tip(format!("{} · {}", a.model, a.base_url));
                     }
                 });
             });
@@ -650,7 +666,7 @@ impl Assistant {
         }
         let mut on = self.confirm_edits;
         let cresp = cui.checkbox(&mut on, egui::RichText::new("vorher fragen").size(11.5).color(p.dim));
-        let cresp = cresp.on_hover_text("Bevor der Assistent etwas überschreibt oder löscht, zeigt er dir die Änderung und wartet auf dein OK.");
+        let cresp = cresp.tip("Bevor der Assistent etwas überschreibt oder löscht, zeigt er dir die Änderung und wartet auf dein OK.");
         if cresp.changed() {
             actions.push(Action::ConfirmEdits(on));
         }

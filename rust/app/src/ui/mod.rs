@@ -131,8 +131,13 @@ impl App {
     pub fn new(ctx: &egui::Context) -> App {
         theme::install_fonts(ctx);
         crate::mark("Schriften");
-        let st = State::new();
+        let mut st = State::new();
         crate::mark("State::new");
+        // Ist die App beim letzten Mal abgestürzt (Marke aus on_crash), einmal darauf hinweisen.
+        let marker = pn_core::platform::user_data_dir().join("crashed");
+        if std::fs::remove_file(&marker).is_ok() {
+            st.set_notice("Project Notes wurde beim letzten Mal unerwartet beendet. Offene Änderungen wurden gesichert; Details stehen in crash.log im Datenordner.", None);
+        }
         let pal = if st.dark { Palette::dark() } else { Palette::light() };
         let ai = assistant::Assistant::new(&st);
         App {
@@ -890,6 +895,12 @@ impl ShellApp for App {
     }
 
     fn update(&mut self, ui: &mut Ui, pen: &[PenEvent], out: &mut FrameOutput) {
+        // Nur Debug-Builds: F12 mit PN_DEBUG_PANIC=1 löst einen Absturz aus, um
+        // crash.log und das Notspeichern zu prüfen.
+        #[cfg(debug_assertions)]
+        if std::env::var_os("PN_DEBUG_PANIC").is_some() && ui.input(|i| i.key_pressed(egui::Key::F12)) {
+            panic!("absichtlicher Testabsturz (PN_DEBUG_PANIC)");
+        }
         if self.styled_dark != Some(self.st.dark) {
             self.env.pal = if self.st.dark { Palette::dark() } else { Palette::light() };
             theme::apply_style(ui.ctx(), &self.env.pal);
@@ -1127,6 +1138,11 @@ impl ShellApp for App {
     fn on_exit(&mut self) {
         self.st.save();
         self.updates.on_quit();
+    }
+
+    fn on_crash(&mut self) {
+        let _ = std::fs::write(pn_core::platform::user_data_dir().join("crashed"), pn_core::types::now_iso());
+        self.st.save();
     }
 
     fn on_files_pasted(&mut self, files: Vec<PathBuf>) -> bool {

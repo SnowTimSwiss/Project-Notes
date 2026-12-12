@@ -109,7 +109,7 @@ impl Bar {
         } else if resp.hovered() && self.enabled {
             painter.rect_filled(r, 0.0, p.hover_strong);
         }
-        let resp = if tip.is_empty() { resp } else { resp.on_hover_text(tip) };
+        let resp = if tip.is_empty() { resp } else { resp.tip(tip) };
         (r, resp)
     }
     fn sep(&mut self, ui: &Ui, p: &theme::Palette) {
@@ -127,7 +127,7 @@ fn select_box(ui: &mut Ui, p: &theme::Palette, bar: &mut Bar, id: &str, w: f32, 
     rect_stroke_inside(painter, r, 1.0, if resp.hovered() && bar.enabled { p.text } else { p.divider });
     text(ui, painter, pos2(r.left() + 7.0, r.center().y), Align2::LEFT_CENTER, label, theme::body(12.5), p.text);
     chevron(painter, pos2(r.right() - 11.0, r.center().y + 1.0), vec2(0.0, 1.0), 3.5, p.text);
-    resp.on_hover_text(tip)
+    resp.tip(tip)
 }
 
 fn swatch(ui: &mut Ui, p: &theme::Palette, bar: &mut Bar, color: &str, active: bool, tip: &str) -> Response {
@@ -144,7 +144,7 @@ fn swatch(ui: &mut Ui, p: &theme::Palette, bar: &mut Bar, color: &str, active: b
         painter.rect_filled(r.expand(1.0), 0.0, p.divider);
         painter.rect_filled(r, 0.0, c);
     }
-    resp.on_hover_text(tip)
+    resp.tip(tip)
 }
 
 /// Farbknopf mit Unterstrich und Menü (`ColorMenu`).
@@ -169,7 +169,7 @@ fn color_menu(ui: &mut Ui, p: &theme::Palette, bar: &mut Bar, id: &str, label: &
     let mut picked = None;
     egui::Popup::menu(&resp).show(|ui| {
         if let Some(n) = none_label {
-            if ui.add(egui::Button::new(egui::RichText::new(n).size(12.0)).min_size(vec2(120.0, 22.0))).clicked() {
+            if super::widgets::menu_row(ui, p, n, 120.0, 24.0, 12.0) {
                 picked = Some(None);
                 ui.close();
             }
@@ -179,7 +179,7 @@ fn color_menu(ui: &mut Ui, p: &theme::Palette, bar: &mut Bar, id: &str, label: &
                 let (sr, sresp) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::click());
                 ui.painter().rect_filled(sr.expand(1.0), 0.0, p.divider);
                 ui.painter().rect_filled(sr, 0.0, theme::parse_css_color(c).unwrap_or(Color32::GRAY));
-                if sresp.on_hover_text(*c).clicked() {
+                if sresp.tip(*c).clicked() {
                     picked = Some(Some(c.to_string()));
                     ui.close();
                 }
@@ -325,7 +325,7 @@ impl Ribbon {
             if resp.hovered() && enabled {
                 ui.painter().rect_filled(r, 0.0, p.hover_strong);
             }
-            (r, resp.on_hover_text(tip))
+            (r, resp.tip(tip))
         };
         let (r, resp) = quick_btn(ui, &mut qx, "collapse", if st.ribbon_collapsed { "Menüband anzeigen (Strg+F1)" } else { "Menüband einklappen (Strg+F1)" }, true);
         chevron(ui.painter(), r.center(), vec2(0.0, if st.ribbon_collapsed { 1.0 } else { -1.0 }), 3.5, if resp.hovered() { p.text } else { p.dim });
@@ -387,7 +387,7 @@ impl Ribbon {
             let g = super::widgets::galley(ui, &label, theme::semibold(11.5), red);
             let w = 10.0 + 7.0 + 6.0 + g.size().x + 10.0;
             let br = Rect::from_min_size(pos2(quick_start - 8.0 - w, tabs.top() + 4.0 + 4.0), vec2(w, tabs.height() - 16.0));
-            let resp = ui.interact(br, ui.id().with("recording-badge"), Sense::click()).on_hover_text(format!("Aufnahme läuft auf „{}“. Zum Stoppen klicken", rec.page_title));
+            let resp = ui.interact(br, ui.id().with("recording-badge"), Sense::click()).tip(format!("Aufnahme läuft auf „{}“. Zum Stoppen klicken", rec.page_title));
             let bg = theme::mix_t(red, if resp.hovered() { 0.18 } else { 0.10 });
             ui.painter().rect_filled(br, 0.0, bg);
             ui.painter().rect_stroke(br, 0.0, (1.0, theme::mix_t(red, 0.35)), egui::StrokeKind::Inside);
@@ -499,7 +499,7 @@ impl Ribbon {
         let r = select_box(ui, &p, bar, "style", 132.0, "Formatvorlage", "Formatvorlage");
         egui::Popup::menu(&r).show(|ui| {
             for (label, tag) in [("Fliesstext", "P"), ("Titel", "H1"), ("Überschrift 1", "H2"), ("Überschrift 2", "H3")] {
-                if ui.add(egui::Button::new(label).frame(false).min_size(vec2(130.0, 22.0))).clicked() {
+                if menu_row(ui, &p, label, 130.0, 26.0, 13.0) {
                     env.format = Some(FormatCmd::Block(tag));
                     ui.close();
                 }
@@ -509,7 +509,7 @@ impl Ribbon {
         let r = select_box(ui, &p, bar, "size", 86.0, &size_label, "Schriftgrad");
         egui::Popup::menu(&r).show(|ui| {
             for s in FONT_SIZES {
-                if ui.add(egui::Button::new(s.to_string()).frame(false).min_size(vec2(80.0, 20.0))).clicked() {
+                if menu_row(ui, &p, &s.to_string(), 80.0, 24.0, 13.0) {
                     env.format = Some(FormatCmd::FontSize(s));
                     ui.close();
                 }
@@ -601,7 +601,7 @@ impl Ribbon {
                 }
             }
             ui.separator();
-            if ui.add(egui::Button::new(egui::RichText::new("Übersicht aller Aufgaben …").size(13.0)).frame(false).min_size(vec2(200.0, 26.0))).clicked() {
+            if menu_row(ui, &p, "Übersicht aller Aufgaben …", 200.0, 28.0, 13.0) {
                 st.tags_open = true;
                 ui.close();
             }
@@ -693,7 +693,7 @@ impl Ribbon {
         if resp.drag_stopped() || resp.clicked() {
             st.save_prefs();
         }
-        resp.on_hover_text("Strichstärke");
+        resp.tip("Strichstärke");
         let vr = Rect::from_min_size(pos2(bar.x, bar.cy - 10.0), vec2(30.0, 20.0));
         text(ui, ui.painter(), vr.center(), Align2::CENTER_CENTER, &format!("{:.1}", st.pen_size), theme::body(12.0), p.dim);
         bar.x += 30.0;
@@ -757,7 +757,7 @@ impl Ribbon {
         let r = select_box(ui, &p, bar, "width", 74.0, &label, "Linienstärke");
         egui::Popup::menu(&r).show(|ui| {
             for w in LINE_WIDTHS {
-                if ui.add(egui::Button::new(format!("{w} px")).frame(false).min_size(vec2(70.0, 20.0))).clicked() {
+                if menu_row(ui, &p, &format!("{w} px"), 70.0, 24.0, 13.0) {
                     super::canvas::style_shapes(st, None, None, Some(w));
                     ui.close();
                 }
