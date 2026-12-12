@@ -265,6 +265,14 @@ pub struct Conversation {
     pub search: SearchCache,
 }
 
+impl Conversation {
+    /// Neuer Chat: Verlauf und Suchspeicher leeren, das Rücknahme-Protokoll behalten.
+    pub fn reset(&mut self) {
+        self.history.clear();
+        self.search = SearchCache::default();
+    }
+}
+
 pub struct AskJob {
     pub prompt: String,
     pub ctx: EditorContext,
@@ -363,6 +371,9 @@ pub fn ask(job: AskJob) {
     }
     conv.journal = journal.into_inner().unwrap();
     let count = conv.journal.end();
+    if count > 0 {
+        conv.journal.save();
+    }
     drop(guard);
     if count > 0 {
         send(AiEvent::Changed(count));

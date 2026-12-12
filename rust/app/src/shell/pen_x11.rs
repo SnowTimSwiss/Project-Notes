@@ -95,8 +95,16 @@ fn query_tablets(conn: &impl Connection) -> HashMap<u16, Tablet> {
                 }
             }
         }
+        // In den Einstellungen gewählt: nur dieses Gerät (samt Radierer-Ende, das libinput als
+        // „<Name> Eraser“ meldet) ist der Stift; alle anderen bleiben Maus.
+        if let Some(want) = super::pen_device() {
+            if !name.contains(&want.to_lowercase()) {
+                continue;
+            }
+        }
         // PROJECT_NOTES_PEN_DEVICE=<Namensteil>: Gerät mit ungewöhnlichem Namen als Stift behandeln.
-        let forced = std::env::var("PROJECT_NOTES_PEN_DEVICE").ok().filter(|f| !f.is_empty()).map(|f| name.contains(&f.to_lowercase())).unwrap_or(false);
+        let forced = super::pen_device().is_some()
+            || std::env::var("PROJECT_NOTES_PEN_DEVICE").ok().filter(|f| !f.is_empty()).map(|f| name.contains(&f.to_lowercase())).unwrap_or(false);
         let tabletish = forced || name.contains("pen") || name.contains("stylus") || name.contains("eraser") || name.contains("wacom") || name.contains("tablet");
         if forced || pressure.is_some() || (tabletish && !name.contains("touch") && !name.contains("pad") && !name.contains("finger")) {
             let eraser = name.contains("eraser");
@@ -104,6 +112,23 @@ fn query_tablets(conn: &impl Connection) -> HashMap<u16, Tablet> {
         }
     }
     out
+}
+
+/// Namen aller Zeigegeräte (für die Auswahl in den Einstellungen), ohne die virtuellen
+/// „XTEST“-Geräte des X-Servers.
+pub fn list_devices() -> Vec<String> {
+    let Ok((conn, _)) = x11rb::connect(None) else { return Vec::new() };
+    let Ok(Ok(reply)) = conn.xinput_xi_query_device(xinput::Device::ALL).map(|c| c.reply()) else { return Vec::new() };
+    let mut names: Vec<String> = reply
+        .infos
+        .iter()
+        .filter(|i| i.type_ == xinput::DeviceType::SLAVE_POINTER)
+        .map(|i| String::from_utf8_lossy(&i.name).to_string())
+        .filter(|n| !n.to_lowercase().contains("xtest"))
+        .collect();
+    names.sort();
+    names.dedup();
+    names
 }
 
 fn select(conn: &impl Connection, window: Window, root: Window, tablets: &HashMap<u16, Tablet>) {

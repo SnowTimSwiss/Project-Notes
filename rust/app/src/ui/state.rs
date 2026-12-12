@@ -73,6 +73,7 @@ pub enum Backstage {
     Info,
     Spaces,
     Assistant,
+    Pen,
     Shortcuts,
 }
 
@@ -128,6 +129,10 @@ pub struct State {
     pub shape_stroke: String,
     pub shape_fill: Option<String>,
     pub shape_width: f64,
+    /// Radierer löscht nur den berührten Teil eines Strichs (sonst ganze Striche).
+    pub eraser_partial: bool,
+    /// Grob gezeichnete Linien, Kreise und Rechtecke beim Absetzen begradigen.
+    pub shape_recognition: bool,
 
     pub selection: Vec<String>,
     pub selected_strokes: Vec<String>,
@@ -225,6 +230,8 @@ impl State {
             shape_stroke: s(prefs.get("shapeStroke"), "#1b1d22"),
             shape_fill: prefs.get("shapeFill").and_then(|v| v.as_str()).map(String::from),
             shape_width: n(prefs.get("shapeWidth"), 0.5, 40.0, 2.0),
+            eraser_partial: prefs.get("eraserPartial").and_then(|v| v.as_bool()).unwrap_or(false),
+            shape_recognition: prefs.get("shapeRecognition").and_then(|v| v.as_bool()).unwrap_or(false),
             selection: Vec::new(),
             selected_strokes: Vec::new(),
             editing_id: None,
@@ -265,6 +272,8 @@ impl State {
             "shapeStroke": self.shape_stroke,
             "shapeFill": self.shape_fill,
             "shapeWidth": self.shape_width,
+            "eraserPartial": self.eraser_partial,
+            "shapeRecognition": self.shape_recognition,
             "ribbonTab": self.ribbon_tab.key(),
         });
         self.settings.set_ui("prefs", prefs);

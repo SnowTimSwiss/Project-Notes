@@ -133,6 +133,7 @@ impl App {
         crate::mark("Schriften");
         let mut st = State::new();
         crate::mark("State::new");
+        crate::shell::set_pen_device(st.settings.ui("penDevice").and_then(|v| v.as_str()).map(String::from));
         // Ist die App beim letzten Mal abgestürzt (Marke aus on_crash), einmal darauf hinweisen.
         let marker = pn_core::platform::user_data_dir().join("crashed");
         if std::fs::remove_file(&marker).is_ok() {

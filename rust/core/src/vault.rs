@@ -457,7 +457,16 @@ impl Vault {
     pub fn rename_entry(&self, rel: &str, new_name: &str) -> Result<String> {
         let from = self.abs(rel)?;
         let is_page = rel.ends_with(PAGE_SUFFIX);
-        let target = unique_path(from.parent().unwrap(), &sanitize_name(new_name), if is_page { PAGE_SUFFIX } else { "" });
+        let suffix = if is_page { PAGE_SUFFIX } else { "" };
+        let dir = from.parent().unwrap();
+        let wanted = dir.join(format!("{}{suffix}", sanitize_name(new_name)));
+        // Unveränderter Name: nichts tun (sonst entstünde „Name 2“, weil die Datei ja existiert).
+        if wanted == from {
+            return Ok(rel.to_string());
+        }
+        // Nur Gross-/Kleinschreibung geändert: auf Windows/macOS ist das dieselbe Datei.
+        let case_only = wanted.to_string_lossy().to_lowercase() == from.to_string_lossy().to_lowercase();
+        let target = if case_only { wanted } else { unique_path(dir, &sanitize_name(new_name), suffix) };
         std::fs::rename(&from, &target)?;
         if is_page {
             Self::move_ink_beside(&from, Some(&target));
@@ -774,6 +783,8 @@ mod tests {
         // Umbenennen, Verschieben, Papierkorb.
         let renamed = v.rename_entry(&page, "Integrale").unwrap();
         assert!(renamed.ends_with("Integrale.page.json"));
+        // Gleicher Name: bleibt (früher wurde daraus „Integrale 2“).
+        assert_eq!(v.rename_entry(&renamed, "Integrale").unwrap(), renamed);
         let sec2 = v.create_section(&nb, "Algebra").unwrap();
         let moved = v.move_page(&renamed, &sec2).unwrap();
         assert_eq!(v.read_page(&moved, true).unwrap().page.strokes.len(), 1);

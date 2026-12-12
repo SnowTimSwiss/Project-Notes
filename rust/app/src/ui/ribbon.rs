@@ -639,7 +639,7 @@ impl Ribbon {
         for (tool, label, icon, hint) in [
             (Tool::Pen, "Stift", "Pen", "Freihand zeichnen"),
             (Tool::Highlighter, "Marker", "Marker", "Transparent markieren"),
-            (Tool::Eraser, "Radierer", "Eraser", "Ganze Striche löschen"),
+            (Tool::Eraser, "Radierer", "Eraser", "Striche löschen (ganz oder mit „Teilradierer“ nur den berührten Teil)"),
             (Tool::Lasso, "Lasso", "Lasso", "Handschrift und Objekte einkreisen"),
         ] {
             if wide_btn(ui, env, bar, label, Some(icon), label, st.tool == tool, hint).clicked() {
@@ -695,6 +695,18 @@ impl Ribbon {
         text(ui, ui.painter(), vr.center(), Align2::CENTER_CENTER, &format!("{:.1}", st.pen_size), theme::body(12.0), p.dim);
         bar.x += 30.0;
         bar.end(ui, &p, "Farbe und Stärke");
+
+        bar.begin();
+        if wide_btn(ui, env, bar, "eraser-partial", Some("Eraser"), "Teilradierer", st.eraser_partial, "Radierer löscht nur den berührten Teil eines Strichs statt des ganzen Strichs").clicked() {
+            st.eraser_partial = !st.eraser_partial;
+            st.save_prefs();
+        }
+        if wide_btn(ui, env, bar, "shape-recog", Some("ShapeRounded"), "Formen erkennen", st.shape_recognition, "Grob gezeichnete Linien, Kreise und Rechtecke beim Absetzen begradigen (Strg+Z macht es rückgängig)").clicked() {
+            st.shape_recognition = !st.shape_recognition;
+            st.save_prefs();
+        }
+        bar.x -= 4.0;
+        bar.end(ui, &p, "Optionen");
     }
 
     fn insert_tab(&mut self, ui: &mut Ui, st: &mut State, env: &mut Env, bar: &mut Bar) {

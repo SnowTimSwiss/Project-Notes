@@ -138,8 +138,19 @@ impl Assistant {
 
     pub fn new(st: &State) -> Assistant {
         let (bridge_tx, bridge_rx) = channel();
+        // Änderungen aus einer früheren Sitzung lassen sich weiter zurücknehmen.
+        let journal = crate::ai::journal::Journal::load();
+        let mut messages = Vec::new();
+        if let Some(t) = journal.last() {
+            let when = chrono::DateTime::parse_from_rfc3339(&t.at).map(|d| d.with_timezone(&chrono::Local).format("%d.%m. %H:%M").to_string()).unwrap_or_default();
+            messages.push(Msg {
+                user: false,
+                parts: vec![Part::Text(format!("Aus einer früheren Sitzung ({when}): Der Assistent hat deine Notizen geändert."))],
+                changes: Some(Changes { count: t.changes.len(), undone: false, notes: vec![] }),
+            });
+        }
         Assistant {
-            messages: Vec::new(),
+            messages,
             busy: false,
             error: None,
             pending: None,
@@ -148,7 +159,7 @@ impl Assistant {
             focus_input: false,
             was_open: false,
             snapshot: None,
-            conv: Default::default(),
+            conv: Arc::new(Mutex::new(Conversation { journal, ..Default::default() })),
             cancel: None,
             events: None,
             undo_rx: None,
@@ -206,7 +217,7 @@ impl Assistant {
             self.stop();
             self.reset_after = true;
         } else if let Ok(mut c) = self.conv.try_lock() {
-            *c = Conversation::default();
+            c.reset();
         } else {
             self.reset_after = true;
         }
@@ -332,7 +343,7 @@ impl Assistant {
             if self.reset_after {
                 self.reset_after = false;
                 if let Ok(mut c) = self.conv.lock() {
-                    *c = Conversation::default();
+                    c.reset();
                 }
                 self.messages.clear();
                 self.error = None;

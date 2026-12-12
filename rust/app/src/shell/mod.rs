@@ -12,6 +12,35 @@ mod keys;
 #[cfg(all(unix, not(target_os = "macos")))]
 mod pen_x11;
 
+/// Stiftgerät aus den Einstellungen (Namensteil); `None` = automatisch erkennen.
+static PEN_DEVICE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+/// Gesetzt, wenn sich die Wahl geändert hat: die Shell verbindet den X11-Stift neu.
+static PEN_REATTACH: AtomicBool = AtomicBool::new(false);
+/// Unter X11 läuft die eigene Stiftanbindung (nur dort ist die Gerätewahl nötig).
+static X11_PEN_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+pub fn set_pen_device(name: Option<String>) {
+    let name = name.filter(|n| !n.trim().is_empty());
+    let mut g = PEN_DEVICE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if *g != name {
+        *g = name;
+        PEN_REATTACH.store(true, Ordering::SeqCst);
+    }
+}
+
+pub fn pen_device() -> Option<String> {
+    PEN_DEVICE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+}
+
+/// Zeigegeräte zur Auswahl; `None`, wenn das System den Stift selbst liefert (Wayland, Windows).
+pub fn pen_devices() -> Option<Vec<String>> {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    if X11_PEN_ACTIVE.load(Ordering::SeqCst) {
+        return Some(pen_x11::list_devices());
+    }
+    None
+}
+
 use egui::{pos2, vec2, Pos2};
 use glutin::config::{ConfigTemplateBuilder, GlConfig};
 use egui_glow::glow::{self, HasContext};
@@ -762,6 +791,8 @@ impl<A: ShellApp> ApplicationHandler for Shell<A> {
         {
             let proxy = event_loop.create_proxy();
             self.x11_pen = pen_x11::X11Pen::attach(window.as_ref(), self.start, Box::new(move || proxy.wake_up()));
+            X11_PEN_ACTIVE.store(self.x11_pen.is_some(), Ordering::SeqCst);
+            PEN_REATTACH.store(false, Ordering::SeqCst);
         }
         {
             let proxy = event_loop.create_proxy();
@@ -1094,6 +1125,14 @@ impl<A: ShellApp> ApplicationHandler for Shell<A> {
     }
 
     fn about_to_wait(&mut self, event_loop: &dyn ActiveEventLoop) {
+        // Anderes Stiftgerät gewählt: neu verbinden (der alte Thread endet beim nächsten Ereignis).
+        #[cfg(all(unix, not(target_os = "macos")))]
+        if PEN_REATTACH.swap(false, Ordering::SeqCst) && self.x11_pen.is_some() {
+            if let Some(window) = &self.window {
+                let proxy = event_loop.create_proxy();
+                self.x11_pen = pen_x11::X11Pen::attach(window.as_ref(), self.start, Box::new(move || proxy.wake_up()));
+            }
+        }
         use winit::event_loop::ControlFlow;
         let now = Instant::now();
         if let Some(i) = self.restore_at.iter().position(|(t, _)| *t <= now) {
