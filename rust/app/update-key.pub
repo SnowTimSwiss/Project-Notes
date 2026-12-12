@@ -1,0 +1,4 @@
+# Öffentlicher Schlüssel für signierte Updates (Ed25519, 32 Byte, Base64), eine Zeile.
+# Solange hier kein Schlüssel steht, prüft die App nur die SHA-512-Summen aus latest(-linux).yml.
+# Steht einer da, lädt sie ein Update nur, wenn latest(-linux).yml.sig dazu passt.
+# Anleitung: rust/packaging/update-signing.md

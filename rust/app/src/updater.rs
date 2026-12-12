@@ -16,6 +16,24 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const REPO: &str = "SnowTimSwiss/Project-Notes";
+
+/// Öffentlicher Update-Schlüssel (siehe `update-key.pub`); leer = Signaturen nicht prüfen.
+const UPDATE_KEY_FILE: &str = include_str!("../update-key.pub");
+
+fn update_key(file: &str) -> Option<[u8; 32]> {
+    let line = file.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#'))?;
+    let raw = base64::engine::general_purpose::STANDARD.decode(line).ok()?;
+    raw.try_into().ok()
+}
+
+/// Prüft die Ed25519-Signatur (Base64, 64 Byte) über die exakten Bytes der Feed-Datei.
+fn verify_feed(key: &[u8; 32], feed: &[u8], sig_b64: &str) -> Result<(), String> {
+    use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+    let vk = VerifyingKey::from_bytes(key).map_err(|_| "Update-Schlüssel ungültig".to_string())?;
+    let raw = base64::engine::general_purpose::STANDARD.decode(sig_b64.trim()).map_err(|_| "Update-Signatur nicht lesbar".to_string())?;
+    let sig = Signature::from_slice(&raw).map_err(|_| "Update-Signatur nicht lesbar".to_string())?;
+    vk.verify(feed, &sig).map_err(|_| "Update-Signatur passt nicht".to_string())
+}
 const FIRST_CHECK: Duration = Duration::from_secs(15);
 const INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -283,6 +301,19 @@ impl Updater {
     fn download(&self, tag: &str, version: &str) -> Result<(), String> {
         let a = agent();
         let yml = a.get(&Self::asset_url(tag, self.kind.feed())).call().map_err(|e| e.to_string())?.body_mut().read_to_string().map_err(|e| e.to_string())?;
+        // Signierte Releases: die Feed-Datei (mit den SHA-512-Summen) muss vom Update-Schlüssel
+        // signiert sein, sonst wird nichts geladen (es bleibt beim Hinweis mit Download-Link).
+        if let Some(key) = update_key(UPDATE_KEY_FILE) {
+            let sig_name = format!("{}.sig", self.kind.feed());
+            let sig = a
+                .get(&Self::asset_url(tag, &sig_name))
+                .call()
+                .map_err(|e| format!("{sig_name} fehlt: {e}"))?
+                .body_mut()
+                .read_to_string()
+                .map_err(|e| e.to_string())?;
+            verify_feed(&key, yml.as_bytes(), &sig).inspect_err(|e| eprintln!("Update {version}: {e}"))?;
+        }
         let (_, files) = parse_feed(&yml);
         let ext = self.kind.ext();
         let file = files.into_iter().find(|f| f.url.ends_with(ext)).ok_or("keine passende Datei im Release")?;
@@ -599,6 +630,24 @@ mod tests {
         assert!(!is_newer("v26.8.3", "27.0.0"));
         assert!(!is_newer("27.0.0", "27.0.0"));
         assert!(is_newer("28.0.0-beta.1", "27.9.9"));
+    }
+
+    const OPENSSL_PUB: &str = "fSAKWm/sxtjus3YMw8wBb43hlPPBvQBt1+5mm+q2jYM=";
+    const OPENSSL_FEED: &str = "version: 27.0.1\nfiles:\n  - url: x.AppImage\n    sha512: abc==\n";
+    const OPENSSL_SIG: &str = "C/vb6npYkMR+GY6BKoJsgV9k2b7uOgnHuSvnA+pihWjP1vjSJELhmYNkJmzoUU4/i+odCBIIkkaoq6rRTzCOCQ==";
+
+    #[test]
+    fn feed_signature() {
+        // Mit OpenSSL erzeugt (so wie im Release-Workflow):
+        //   openssl genpkey -algorithm ed25519 -out k.pem
+        //   openssl pkey -in k.pem -pubout -outform DER | tail -c 32 | base64
+        //   openssl pkeyutl -sign -rawin -inkey k.pem -in feed.yml | base64 -w0
+        let key = update_key(&format!("# Kommentar\n\n{}\n", OPENSSL_PUB)).unwrap();
+        assert!(verify_feed(&key, OPENSSL_FEED.as_bytes(), OPENSSL_SIG).is_ok());
+        assert!(verify_feed(&key, OPENSSL_FEED.replace("27.0.1", "27.0.2").as_bytes(), OPENSSL_SIG).is_err());
+        assert!(verify_feed(&key, OPENSSL_FEED.as_bytes(), "kaputt").is_err());
+        assert_eq!(update_key("# nur Kommentar\n"), None);
+        assert_eq!(update_key(UPDATE_KEY_FILE).is_some(), UPDATE_KEY_FILE.lines().any(|l| !l.trim().is_empty() && !l.starts_with('#')));
     }
 
     #[test]

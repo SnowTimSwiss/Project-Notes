@@ -10,6 +10,7 @@ arboard = { version = "3.7.0", features = ["image-data", "wayland-data-control"]
 base64 = "0.23.1"
 chrono = "0.4.46"
 cpal = "0.18.2"
+ed25519-dalek = "2"
 egui = "0.38"
 egui_glow = "0.38"
 glutin = "0.32"

@@ -12,7 +12,7 @@ on:
         required: false
         default: ""
       only:
-        description: "Nur diesen Job bauen: linux, flatpak, windows (leer = alle)"
+        description: "Nur diesen Job bauen: linux, flatpak, windows; sign = nur Feeds neu signieren (leer = alle)"
         required: false
         default: ""
 
@@ -136,3 +136,36 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "${{ env.TAG }}" rust/target/dist/Project-Notes-Setup.exe (Get-ChildItem rust/target/dist -Filter 'Project-Notes-Setup-*.exe').FullName rust/target/dist/latest.yml --clobber --repo "${{ github.repository }}"
+
+  # Signierte Updates: latest(-linux).yml mit dem Ed25519-Schlüssel aus dem Secret
+  # UPDATE_SIGNING_KEY (PEM) signieren und als .sig dazulegen. Ohne Secret passiert nichts.
+  # Die App prüft die Signatur, sobald rust/app/update-key.pub einen Schlüssel enthält
+  # (Anleitung: rust/packaging/update-signing.md).
+  sign-feeds:
+    name: Sign update feeds
+    needs: [linux-build, windows]
+    if: ${{ always() && (github.event.release.tag_name || inputs.tag) != '' }}
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+    steps:
+      - name: Sign latest.yml and latest-linux.yml
+        run: |
+          if [ -z "$SIGNING_KEY" ]; then
+            echo "Kein UPDATE_SIGNING_KEY: Feeds bleiben unsigniert."
+            exit 0
+          fi
+          umask 077
+          printf '%s\n' "$SIGNING_KEY" > key.pem
+          gh release download "$TAG" --repo "${{ github.repository }}" -p latest.yml -p latest-linux.yml --clobber || true
+          signed=()
+          for f in latest.yml latest-linux.yml; do
+            [ -f "$f" ] || continue
+            openssl pkeyutl -sign -rawin -inkey key.pem -in "$f" | base64 -w0 > "$f.sig"
+            signed+=("$f.sig")
+          done
+          rm -f key.pem
+          if [ ${#signed[@]} -gt 0 ]; then
+            gh release upload "$TAG" "${signed[@]}" --clobber --repo "${{ github.repository }}"
+          fi
