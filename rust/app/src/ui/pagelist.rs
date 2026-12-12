@@ -70,7 +70,7 @@ impl PageList {
         let list = Rect::from_min_max(pos2(rect.left(), head.bottom()), pos2(rect.right(), foot.top()));
         let lp = ui.painter_at(list);
         let mut actions = Vec::new();
-        let bg = ui.interact(list, ui.id().with("page-list-bg"), Sense::click());
+        let bg = ui.interact(list, ui.scope_id().with("page-list-bg"), Sense::click());
         bg.pn_menu(&p, None, |ui| {
             if menu_item(ui, "Neue Seite", false, &p) {
                 actions.push(Action::Add);
@@ -105,7 +105,7 @@ impl PageList {
                 continue;
             }
             let current = st.current_file.as_deref() == Some(pg.file.as_str());
-            let resp = ui.interact(vis, ui.id().with(("page", &pg.file)), Sense::click_and_drag());
+            let resp = ui.interact(vis, ui.scope_id().with(("page", &pg.file)), Sense::click_and_drag());
             if current {
                 lp.rect_filled(row, 0.0, p.accent_tint);
                 lp.rect_filled(Rect::from_min_max(row.min, pos2(row.left() + 3.0, row.bottom())), 0.0, p.accent);

@@ -222,19 +222,11 @@ impl Player {
         }
     }
 
-    pub fn volume(&self) -> (f32, bool) {
-        self.shared.lock().map(|s| (s.volume, s.muted)).unwrap_or((1.0, false))
-    }
-
     pub fn set_volume(&mut self, volume: f32, muted: bool) {
         if let Ok(mut s) = self.shared.lock() {
             s.volume = volume.clamp(0.0, 1.0);
             s.muted = muted;
         }
-    }
-
-    pub fn speed(&self) -> f64 {
-        self.shared.lock().map(|s| s.speed).unwrap_or(1.0)
     }
 
     /// Neue Geschwindigkeit: ab der aktuellen Stelle neu dekodieren (der Puffer ist mit der alten

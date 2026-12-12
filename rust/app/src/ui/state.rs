@@ -1,6 +1,6 @@
 //! Zustand der App — Port von `renderer/src/store.ts`.
 
-use super::doc::{bottom_edge, new_id, translate_stroke, Doc, Op};
+use super::doc::{new_id, translate_stroke, Doc, Op};
 use pn_core::settings::Settings;
 use pn_core::types::*;
 use pn_core::vault::{SpaceEntry, Vault};
@@ -344,18 +344,6 @@ impl State {
         self.refresh_tree();
     }
 
-    pub fn move_space(&mut self, id: &str, delta: i32) {
-        let mut entries = self.space_entries();
-        if let Some(i) = entries.iter().position(|e| e.id == id) {
-            let j = (i as i32 + delta).clamp(0, entries.len() as i32 - 1) as usize;
-            let e = entries.remove(i);
-            entries.insert(j, e);
-        }
-        self.settings.set_space_entries(&entries);
-        self.vault.configure_spaces(&entries);
-        self.refresh_tree();
-    }
-
     /* ---------- Seiten ---------- */
 
     pub fn close_page(&mut self) {
@@ -579,15 +567,6 @@ impl State {
                 }
             }
         }
-    }
-
-    pub fn update_el(&mut self, after: PageElement) {
-        let Some(doc) = &self.doc else { return };
-        let Some(before) = doc.element(after.id()).cloned() else { return };
-        if before == after {
-            return;
-        }
-        self.commit(vec![Op::UpdEl { before, after }]);
     }
 
     pub fn add_text_at(&mut self, x: f64, y: f64) -> String {
@@ -937,22 +916,6 @@ impl State {
     pub fn set_color(&mut self, path: &str, color: Option<&str>) {
         let _ = self.vault.set_color(path, color);
         self.refresh_tree();
-    }
-
-    pub fn add_audio(&mut self, asset: String, duration: f64) {
-        let Some(doc) = &self.doc else { return };
-        let y = bottom_edge(&doc.page.elements) + 28.0;
-        let el = PageElement::Audio(AudioElement {
-            id: new_id(),
-            x: 40.0,
-            y,
-            z: doc.top_z(),
-            asset,
-            duration,
-            created: now_iso(),
-            extra: Default::default(),
-        });
-        self.add_elements(vec![el]);
     }
 }
 

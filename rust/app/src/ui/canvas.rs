@@ -520,7 +520,7 @@ impl Canvas {
         }
 
         // Eingaben zuerst, damit das Bild den neuesten Stand zeigt.
-        let resp = ui.interact(rect, ui.id().with("stage"), Sense::click_and_drag());
+        let resp = ui.interact(rect, ui.scope_id().with("stage"), Sense::click_and_drag());
         self.reconcile_editor(st);
         self.handle_input(ui, st, env, rect, pen);
         self.reconcile_editor(st);
@@ -987,7 +987,7 @@ impl Canvas {
                         rect_stroke_inside(painter, br, 1.0, if hov { p.text } else { p.divider });
                         text(ui, painter, br.center(), Align2::CENTER_CENTER, label, theme::body(12.0 * z), p.text);
                         if hov {
-                            ui.interact(br, egui::Id::new(("tblctl", &t.id, i)), Sense::hover()).tip(tip);
+                            ui.interact(br, egui::Id::unique(("tblctl", &t.id, i)), Sense::hover()).tip(tip);
                         }
                         self.table_ctl.push((br, t.id.clone(), i as u8));
                         bx = br.right() + 4.0 * z;
@@ -2049,7 +2049,7 @@ impl Canvas {
                 self.audio_volume_popup = Some((icon, z, until));
                 ctx.request_repaint_after(std::time::Duration::from_millis(100));
                 let mut set = None;
-                egui::Area::new(egui::Id::new("audio-volume")).order(egui::Order::Foreground).fixed_pos(r.min).show(&ctx, |ui| {
+                egui::Area::new(egui::Id::unique("audio-volume")).order(egui::Order::Foreground).fixed_pos(r.min).show(&ctx, |ui| {
                     let (_, resp) = ui.allocate_exact_size(hit.size(), Sense::click_and_drag());
                     let painter = ui.painter();
                     super::widgets::shadow_sm(painter, r, st.dark);
@@ -2079,7 +2079,7 @@ impl Canvas {
         let mut close = false;
         let mut download = false;
         let mut speed = None;
-        let area = egui::Area::new(egui::Id::new("audio-menu")).order(egui::Order::Foreground).pivot(Align2::RIGHT_TOP).fixed_pos(menu.anchor).show(&ctx, |ui| {
+        let area = egui::Area::new(egui::Id::unique("audio-menu")).order(egui::Order::Foreground).pivot(Align2::RIGHT_TOP).fixed_pos(menu.anchor).show(&ctx, |ui| {
             egui::Frame::popup(ui.style()).fill(p.paper).show(ui, |ui| {
                 ui.set_min_width(190.0);
                 use super::rail::menu_item;

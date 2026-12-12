@@ -1058,16 +1058,6 @@ impl Editor {
         s.size.unwrap_or_else(|| self.doc.blocks[a.b].base_size(self.base)).round()
     }
 
-    /// Aktuelles Inline-Format an der Schreibmarke (für die Hervorhebung im Menüband).
-    pub fn current_style(&self) -> Style {
-        let (a, _) = self.ordered();
-        self.typing.clone().unwrap_or_else(|| style_at(&self.doc.blocks[a.b], if self.has_selection() { a.c + 1 } else { a.c }))
-    }
-
-    pub fn current_block(&self) -> &Block {
-        &self.doc.blocks[self.head.b.min(self.doc.blocks.len() - 1)]
-    }
-
     pub fn format(&mut self, cmd: &super::FormatCmd) {
         use super::FormatCmd as F;
         match cmd {
@@ -1232,7 +1222,6 @@ impl Editor {
                     self.preedit = None;
                     self.type_text(t);
                 }
-                Event::Ime(egui::ImeEvent::Disabled) => self.preedit = None,
                 Event::Copy => {
                     if let Some(d) = self.selected_doc() {
                         clip.set(d, self.selected_text());

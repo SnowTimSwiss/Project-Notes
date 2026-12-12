@@ -88,10 +88,6 @@ impl Palette {
     pub fn dark_mode(&self) -> bool {
         self.mode == Mode::Dark
     }
-    /// Gespeicherte Papierfarben (Text, Tinte) im dunklen Modus wie per CSS-Filter umkehren.
-    pub fn ink(&self, c: Color32) -> Color32 {
-        if self.dark_mode() { invert_hue(c) } else { c }
-    }
 }
 
 /// CSS `filter: invert(1) hue-rotate(180deg)`.
@@ -151,10 +147,6 @@ pub fn parse_css_color(s: &str) -> Option<Color32> {
         "transparent" => Color32::TRANSPARENT,
         _ => return None,
     })
-}
-
-pub fn css_hex(c: Color32) -> String {
-    format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b())
 }
 
 /* ---------- Schriften ---------- */

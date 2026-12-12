@@ -8,7 +8,6 @@ use egui::{pos2, vec2, Align2, Color32, CornerRadius, Rect, Sense, Ui};
 use pn_core::types::{FileElement, ImageElement, PageElement, PdfPageElement};
 use pn_core::vault::Vault;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{channel, Receiver};
 
 /// Breite, auf die eingefügte Folien/Bilder skaliert werden (Seiteneinheiten).
 const TARGET_WIDTH: f64 = 860.0;
@@ -95,7 +94,7 @@ pub fn files_to_elements(vault: &Vault, section: &str, files: &[PathBuf], at: (f
     for f in files {
         let Ok(bytes) = std::fs::read(f) else { continue };
         let pdf = is_pdf(f);
-        let mut attach = |result: &mut Vec<PageElement>, cy: &mut f64, z: f64| {
+        let attach = |result: &mut Vec<PageElement>, cy: &mut f64, z: f64| {
             let Ok(asset) = vault.import_asset(section, &bytes, &ext_of(f)) else { return };
             let name = f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
             result.push(PageElement::File(FileElement { id: doc::new_id(), x: at.0, y: *cy, z, asset, name, size: bytes.len() as f64, extra: Default::default() }));
@@ -157,7 +156,7 @@ pub enum DialogOut {
 pub fn dialog(ui: &mut Ui, prompt: &ImportPrompt, p: &Palette, dark: bool) -> Option<DialogOut> {
     let screen = ui.ctx().content_rect();
     let mut out = None;
-    egui::Area::new(egui::Id::new("import-dialog-backdrop")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ui.ctx(), |ui| {
+    egui::Area::new(egui::Id::unique("import-dialog-backdrop")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ui.ctx(), |ui| {
         let (bg, bresp) = ui.allocate_exact_size(screen.size(), Sense::click());
         let painter = ui.painter().clone();
         painter.rect_filled(bg, 0.0, if dark { Color32::from_black_alpha(140) } else { Color32::from_rgba_unmultiplied(32, 30, 29, 56) });
@@ -189,7 +188,7 @@ pub fn dialog(ui: &mut Ui, prompt: &ImportPrompt, p: &Palette, dark: bool) -> Op
         painter.rect_filled(r, 0.0, p.paper);
         painter.rect_stroke(r, 0.0, (1.0, p.text), egui::StrokeKind::Inside);
 
-        let id = egui::Id::new("import-dialog");
+        let id = egui::Id::unique("import-dialog");
         let x = r.left() + 16.0;
         let mut y = r.top() + 16.0;
         let th = title.size().y;

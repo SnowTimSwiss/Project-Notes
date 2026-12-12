@@ -156,7 +156,7 @@ pub fn color_menu(ui: &mut Ui, current: Option<&str>, p: &theme::Palette) -> Opt
 /// Inline-Umbenennen: Enter übernimmt, Escape bricht ab, Fokusverlust übernimmt.
 /// Ergebnis: None = läuft noch, Some(None) = abgebrochen, Some(Some(name)) = übernommen.
 pub fn inline_rename(ui: &mut Ui, rect: Rect, buf: &mut String, id: &str, font: egui::FontId) -> Option<Option<String>> {
-    let id = ui.id().with(("rename", id));
+    let id = ui.scope_id().with(("rename", id));
     let resp = ui.put(
         rect,
         egui::TextEdit::singleline(buf).id(id).font(font).margin(egui::Margin::symmetric(4, 2)),
@@ -275,7 +275,7 @@ impl Rail {
         let mut actions = Vec::new();
         // Hintergrund zuerst anmelden: später angemeldete Zeilen liegen darüber und bekommen
         // ihre eigenen Klicks (sonst stiehlt das Hintergrundmenü den Rechtsklick).
-        let list_resp = ui.interact(list, ui.id().with("nb-list-bg"), Sense::click());
+        let list_resp = ui.interact(list, ui.scope_id().with("nb-list-bg"), Sense::click());
         let content_h = self.list(ui, st, env, list, &mut actions);
         let max_scroll = (content_h - list.height()).max(0.0);
         if ui.rect_contains_pointer(list) {
@@ -313,7 +313,7 @@ impl Rail {
             // Kopf des Speicherorts
             let row = Rect::from_min_max(pos2(x0, y), pos2(x1, y + 29.0));
             let vis = row.intersect(list);
-            let resp = if vis.height() > 0.0 { hit(ui, vis, ("space", &sp.id)) } else { ui.interact(Rect::NOTHING, ui.id().with(("space", &sp.id)), Sense::hover()) };
+            let resp = if vis.height() > 0.0 { hit(ui, vis, ("space", &sp.id)) } else { ui.interact(Rect::NOTHING, ui.scope_id().with(("space", &sp.id)), Sense::hover()) };
             let alpha = if sp.available { 1.0 } else { 0.6 };
             let dim = p.dim.gamma_multiply(alpha);
             let drop_ok = sp.available
@@ -407,7 +407,7 @@ impl Rail {
         let color = nb.color.as_deref().and_then(theme::parse_css_color).unwrap_or(Color32::from_rgb(0x94, 0xa3, 0xb8));
         let row = Rect::from_min_max(pos2(x0, y), pos2(x1, y + 41.0));
         let vis = row.intersect(list);
-        let resp = ui.interact(vis, ui.id().with(("nb", &nb.path)), Sense::click_and_drag());
+        let resp = ui.interact(vis, ui.scope_id().with(("nb", &nb.path)), Sense::click_and_drag());
         if active {
             painter.rect_filled(row, 0.0, p.accent_tint);
         } else if resp.hovered() {
@@ -562,7 +562,7 @@ impl Rail {
             let current = st.active_section.as_deref() == Some(sec.path.as_str());
             let row = Rect::from_min_max(pos2(x0, y), pos2(x1, y + 31.0));
             let vis = row.intersect(list);
-            let resp = ui.interact(vis, ui.id().with(("sec", &sec.path)), Sense::click_and_drag());
+            let resp = ui.interact(vis, ui.scope_id().with(("sec", &sec.path)), Sense::click_and_drag());
             if current {
                 painter.rect_filled(row, 0.0, p.paper);
                 painter.rect_filled(Rect::from_min_max(row.min, pos2(x0 + 3.0, row.bottom())), 0.0, p.accent);

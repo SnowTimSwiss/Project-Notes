@@ -432,7 +432,7 @@ impl Assistant {
             return;
         }
         let ppp = ui.ctx().pixels_per_point() as f64;
-        let layer = egui::LayerId::new(egui::Order::Background, egui::Id::new("ai-raster"));
+        let layer = egui::LayerId::new(egui::Order::Background, egui::Id::unique("ai-raster"));
         if job.doc.is_none() {
             let doc = if st.current_file.as_deref() == Some(job.file.as_str()) && st.doc.is_some() {
                 Ok(Doc::from_page(st.doc.as_ref().unwrap().to_page()))
@@ -450,7 +450,7 @@ impl Assistant {
             job.section = job.file.rsplit_once('/').map(|(s, _)| s.to_string()).unwrap_or_default();
             let mut slot = Some(doc);
             // Einmal ganz zeichnen, damit die Texthöhen für den belegten Bereich bekannt sind.
-            let mut probe = Ui::new(ui.ctx().clone(), egui::Id::new("ai-raster-probe"), egui::UiBuilder::new().layer_id(layer).max_rect(Rect::from_min_size(pos2(0.0, 0.0), vec2(4000.0, 4000.0))));
+            let mut probe = Ui::new(ui.ctx().clone(), egui::Id::unique("ai-raster-probe"), egui::UiBuilder::new().layer_id(layer).max_rect(Rect::from_min_size(pos2(0.0, 0.0), vec2(4000.0, 4000.0))));
             let pr = probe.max_rect();
             self.canvas.print_ink_only = false;
             self.canvas.paint_print(&mut probe, st, env, &mut slot, &job.section, pr, Viewport { tx: 0.0, ty: 0.0, zoom: 1.0 / ppp });
@@ -471,7 +471,7 @@ impl Assistant {
         let zoom = scale / ppp;
         let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(px[0] as f32 / ppp as f32, px[1] as f32 / ppp as f32));
         let v = Viewport { tx: -view[0] * zoom, ty: -view[1] * zoom, zoom };
-        let mut shot_ui = Ui::new(ui.ctx().clone(), egui::Id::new("ai-raster-shot"), egui::UiBuilder::new().layer_id(layer).max_rect(rect));
+        let mut shot_ui = Ui::new(ui.ctx().clone(), egui::Id::unique("ai-raster-shot"), egui::UiBuilder::new().layer_id(layer).max_rect(rect));
         self.canvas.print_ink_only = job.ink_only;
         let doc = job.doc.as_mut().unwrap();
         let busy = self.canvas.paint_print(&mut shot_ui, st, env, doc, &job.section, rect, v);
@@ -574,7 +574,7 @@ impl Assistant {
                 }
             });
         }
-        let input_id = egui::Id::new("ai-input");
+        let input_id = egui::Id::unique("ai-input");
         let focused = cui.memory(|m| m.has_focus(input_id));
         if focused && cui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
             actions.push(Action::Submit);
@@ -629,7 +629,7 @@ impl Assistant {
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 ui.add_enabled_ui(!ai.profiles.is_empty(), |ui| {
                     // `.ai-model-pick:hover`: nur Rand und dunklere Schrift, keine Fläche.
-                    let rect_id = egui::Id::new("ai-model-pick-rect");
+                    let rect_id = egui::Id::unique("ai-model-pick-rect");
                     let hovered = ui.data(|d| d.get_temp::<egui::Rect>(rect_id)).is_some_and(|r| ui.rect_contains_pointer(r));
                     {
                         let v = ui.visuals_mut();
@@ -904,7 +904,7 @@ fn msg_ui(ui: &mut Ui, p: &Palette, m: &Msg, open: &mut HashSet<String>, actions
             ui.painter().galley(pos2(r.left() + 10.0, r.center().y - g.size().y / 2.0), g, p.dim);
             if !c.undone {
                 let br = Rect::from_min_size(pos2(r.right() - 8.0 - 84.0, r.center().y - 10.0), vec2(84.0, 20.0));
-                let resp = ui.interact(br, ui.id().with(("ai-undo", r.min.y as i32)), Sense::click());
+                let resp = ui.interact(br, ui.scope_id().with(("ai-undo", r.min.y as i32)), Sense::click());
                 ui.painter().rect_filled(br, 0.0, p.paper);
                 rect_stroke_inside(ui.painter(), br, 1.0, if resp.hovered() { p.accent } else { p.divider });
                 text(ui, ui.painter(), br.center(), Align2::CENTER_CENTER, "zurücknehmen", theme::body(11.5), p.text);

@@ -226,10 +226,6 @@ impl Export {
         Export { scope, files, index: 0, canvas: Canvas::default(), page: None, waiting: None, next_id: 1, images: Vec::new(), error: None, retries: 0 }
     }
 
-    pub fn page_count(&self) -> usize {
-        self.files.len()
-    }
-
     fn load(&self, st: &State, file: &str) -> Result<Doc, String> {
         if st.current_file.as_deref() == Some(file) {
             if let Some(d) = &st.doc {
@@ -249,7 +245,7 @@ impl Export {
             return Step::Running;
         }
         let ppp = ui.ctx().pixels_per_point() as f64;
-        let layer = egui::LayerId::new(egui::Order::Background, egui::Id::new("pdf-export"));
+        let layer = egui::LayerId::new(egui::Order::Background, egui::Id::unique("pdf-export"));
 
         if self.page.is_none() {
             loop {
@@ -269,7 +265,7 @@ impl Export {
                 let section = file.rsplit_once('/').map(|(s, _)| s.to_string()).unwrap_or_default();
                 // Einmal ganz zeichnen, damit die Texthöhen bekannt sind (für den belegten Bereich).
                 let mut slot = Some(doc);
-                let mut probe = Ui::new(ui.ctx().clone(), egui::Id::new("pdf-export-probe"), egui::UiBuilder::new().layer_id(layer).max_rect(Rect::from_min_size(pos2(0.0, 0.0), vec2(4000.0, 4000.0))));
+                let mut probe = Ui::new(ui.ctx().clone(), egui::Id::unique("pdf-export-probe"), egui::UiBuilder::new().layer_id(layer).max_rect(Rect::from_min_size(pos2(0.0, 0.0), vec2(4000.0, 4000.0))));
                 let pr = probe.max_rect();
                 self.canvas.paint_print(&mut probe, st, env, &mut slot, &section, pr, Viewport { tx: 0.0, ty: 0.0, zoom: 1.0 / ppp });
                 ui.ctx().graphics_mut(|g| {
@@ -288,7 +284,7 @@ impl Export {
         let zoom = sheet.scale / ppp;
         let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(sheet.px[0] as f32 / ppp as f32, sheet.px[1] as f32 / ppp as f32));
         let v = Viewport { tx: -sheet.region[0] * zoom, ty: -sheet.region[1] * zoom, zoom };
-        let mut sheet_ui = Ui::new(ui.ctx().clone(), egui::Id::new("pdf-export-sheet"), egui::UiBuilder::new().layer_id(layer).max_rect(rect));
+        let mut sheet_ui = Ui::new(ui.ctx().clone(), egui::Id::unique("pdf-export-sheet"), egui::UiBuilder::new().layer_id(layer).max_rect(rect));
         let busy = self.canvas.paint_print(&mut sheet_ui, st, env, doc, section, rect, v);
         let shapes: Vec<egui::epaint::ClippedShape> = ui.ctx().graphics_mut(|g| g.get_mut(layer).map(|l| std::mem::take(l).all_entries().cloned().collect()).unwrap_or_default());
         if busy && self.retries < 600 {

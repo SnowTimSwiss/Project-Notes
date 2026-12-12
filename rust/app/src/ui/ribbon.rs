@@ -94,14 +94,11 @@ impl Bar {
         self.x += 1.0;
         self.first = false;
     }
-    fn gap(&mut self) {
-        self.x += 4.0;
-    }
     /// Fläche für einen Knopf; zeichnet Hover/Aktiv und liefert die Antwort.
     fn btn(&mut self, ui: &mut Ui, p: &theme::Palette, id: &str, w: f32, active: bool, tip: &str) -> (Rect, Response) {
         let r = Rect::from_min_size(pos2(self.x, self.cy - 15.0), vec2(w, 30.0));
         self.x += w + 4.0;
-        let resp = if self.enabled { ui.interact(r, ui.id().with(("rb", id)), Sense::click()) } else { ui.interact(r, ui.id().with(("rb", id)), Sense::hover()) };
+        let resp = if self.enabled { ui.interact(r, ui.scope_id().with(("rb", id)), Sense::click()) } else { ui.interact(r, ui.scope_id().with(("rb", id)), Sense::hover()) };
         let painter = ui.painter();
         if active {
             painter.rect_filled(r, 0.0, p.accent_tint);
@@ -121,7 +118,7 @@ impl Bar {
 fn select_box(ui: &mut Ui, p: &theme::Palette, bar: &mut Bar, id: &str, w: f32, label: &str, tip: &str) -> Response {
     let r = Rect::from_min_size(pos2(bar.x, bar.cy - 15.0), vec2(w, 30.0));
     bar.x += w + 4.0;
-    let resp = ui.interact(r, ui.id().with(("sel", id)), if bar.enabled { Sense::click() } else { Sense::hover() });
+    let resp = ui.interact(r, ui.scope_id().with(("sel", id)), if bar.enabled { Sense::click() } else { Sense::hover() });
     let painter = ui.painter();
     painter.rect_filled(r, 0.0, p.paper);
     rect_stroke_inside(painter, r, 1.0, if resp.hovered() && bar.enabled { p.text } else { p.divider });
@@ -133,7 +130,7 @@ fn select_box(ui: &mut Ui, p: &theme::Palette, bar: &mut Bar, id: &str, w: f32, 
 fn swatch(ui: &mut Ui, p: &theme::Palette, bar: &mut Bar, color: &str, active: bool, tip: &str) -> Response {
     let r = Rect::from_min_size(pos2(bar.x, bar.cy - 10.0), vec2(20.0, 20.0));
     bar.x += 24.0;
-    let resp = ui.interact(r, ui.id().with(("sw", color, tip)), if bar.enabled { Sense::click() } else { Sense::hover() });
+    let resp = ui.interact(r, ui.scope_id().with(("sw", color, tip)), if bar.enabled { Sense::click() } else { Sense::hover() });
     let painter = ui.painter();
     let c = theme::parse_css_color(color).unwrap_or(Color32::GRAY);
     if active {
@@ -321,7 +318,7 @@ impl Ribbon {
         let quick_btn = |ui: &mut Ui, qx: &mut f32, id: &str, tip: &str, enabled: bool| -> (Rect, Response) {
             let r = Rect::from_min_size(pos2(*qx - 30.0, cy - 14.0), vec2(30.0, 28.0));
             *qx -= 36.0;
-            let resp = ui.interact(r, ui.id().with(("q", id)), if enabled { Sense::click() } else { Sense::hover() });
+            let resp = ui.interact(r, ui.scope_id().with(("q", id)), if enabled { Sense::click() } else { Sense::hover() });
             if resp.hovered() && enabled {
                 ui.painter().rect_filled(r, 0.0, p.hover_strong);
             }
@@ -387,7 +384,7 @@ impl Ribbon {
             let g = super::widgets::galley(ui, &label, theme::semibold(11.5), red);
             let w = 10.0 + 7.0 + 6.0 + g.size().x + 10.0;
             let br = Rect::from_min_size(pos2(quick_start - 8.0 - w, tabs.top() + 4.0 + 4.0), vec2(w, tabs.height() - 16.0));
-            let resp = ui.interact(br, ui.id().with("recording-badge"), Sense::click()).tip(format!("Aufnahme läuft auf „{}“. Zum Stoppen klicken", rec.page_title));
+            let resp = ui.interact(br, ui.scope_id().with("recording-badge"), Sense::click()).tip(format!("Aufnahme läuft auf „{}“. Zum Stoppen klicken", rec.page_title));
             let bg = theme::mix_t(red, if resp.hovered() { 0.18 } else { 0.10 });
             ui.painter().rect_filled(br, 0.0, bg);
             ui.painter().rect_stroke(br, 0.0, (1.0, theme::mix_t(red, 0.35)), egui::StrokeKind::Inside);
@@ -435,7 +432,7 @@ impl Ribbon {
 
     fn search_box(&mut self, ui: &mut Ui, st: &mut State, env: &mut Env, r: Rect) {
         let p = env.pal.clone();
-        let id = egui::Id::new("notes-search-input");
+        let id = egui::Id::unique("notes-search-input");
         let focused = ui.memory(|m| m.has_focus(id));
         let hovered = ui.rect_contains_pointer(r);
         let painter = ui.painter();
@@ -451,7 +448,7 @@ impl Ribbon {
                 .font(theme::body(13.0))
                 .hint_text(egui::RichText::new("Notizen durchsuchen …").color(p.dim))
                 .margin(egui::Margin::ZERO)
-                .vertical_align(egui::Align::Center),
+                .align(egui::Align2::LEFT_CENTER),
         );
         if self.search_focus {
             resp.request_focus();
@@ -463,7 +460,7 @@ impl Ribbon {
         // Klick ausserhalb von Feld und Liste schliesst die Liste.
         if ui.input(|i| i.pointer.any_pressed()) {
             if let Some(pos) = ui.input(|i| i.pointer.interact_pos()) {
-                let list = ui.ctx().memory(|m| m.area_rect(egui::Id::new("search-results")));
+                let list = ui.ctx().memory(|m| m.area_rect(egui::Id::unique("search-results")));
                 if !r.contains(pos) && !list.map(|l| l.contains(pos)).unwrap_or(false) {
                     self.search_open = false;
                 }
@@ -674,7 +671,7 @@ impl Ribbon {
         let inking = matches!(st.tool, Tool::Pen | Tool::Highlighter);
         let sr = Rect::from_min_size(pos2(bar.x, bar.cy - 8.0), vec2(92.0, 16.0));
         bar.x += 96.0;
-        let resp = ui.interact(sr, ui.id().with("pen-size"), if inking && bar.enabled { Sense::click_and_drag() } else { Sense::hover() });
+        let resp = ui.interact(sr, ui.scope_id().with("pen-size"), if inking && bar.enabled { Sense::click_and_drag() } else { Sense::hover() });
         let painter = ui.painter();
         let track_c = if inking { p.text } else { p.dim.gamma_multiply(0.6) };
         let t = ((st.pen_size - 1.0) / 11.0) as f32;

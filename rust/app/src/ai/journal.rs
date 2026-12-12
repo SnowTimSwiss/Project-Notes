@@ -50,10 +50,6 @@ impl Journal {
             cur.push(c);
         }
     }
-    pub fn clear(&mut self) {
-        self.turns.clear();
-        self.current = None;
-    }
 
     pub fn take_last(&mut self) -> Option<Vec<Change>> {
         self.turns.pop()

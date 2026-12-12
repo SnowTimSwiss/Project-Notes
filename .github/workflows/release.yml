@@ -3,8 +3,21 @@ name: Build release artifacts
 on:
   release:
     types: [published]
-  # Von Hand: alles bauen, aber nichts hochladen (zum Ausprobieren vor einem Release).
+  # Von Hand: alles bauen. Ohne `tag` wird nichts hochgeladen (zum Ausprobieren vor einem
+  # Release); mit `tag` landen die Pakete im bestehenden Release (z. B. Flatpak nachreichen).
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release-Tag, in das hochgeladen wird (leer = nur bauen)"
+        required: false
+        default: ""
+      only:
+        description: "Nur diesen Job bauen: linux, flatpak, windows (leer = alle)"
+        required: false
+        default: ""
+
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
 
 permissions:
   contents: write
@@ -15,6 +28,7 @@ permissions:
 jobs:
   linux-build:
     name: Build Linux packages
+    if: ${{ !inputs.only || inputs.only == 'linux' }}
     runs-on: ubuntu-22.04 # ältere glibc → läuft auch auf älteren Distributionen
     steps:
       - name: Check out release
@@ -44,13 +58,14 @@ jobs:
         run: rust/packaging/linux/build.sh rust/target/dist
 
       - name: Upload Linux packages to GitHub Release
-        if: github.event_name == 'release'
+        if: env.TAG != ''
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ github.event.release.tag_name }}" rust/target/dist/*.rpm rust/target/dist/*.deb rust/target/dist/*.AppImage rust/target/dist/latest-linux.yml --clobber --repo "${{ github.repository }}"
+        run: gh release upload "${{ env.TAG }}" rust/target/dist/*.rpm rust/target/dist/*.deb rust/target/dist/*.AppImage rust/target/dist/latest-linux.yml --clobber --repo "${{ github.repository }}"
 
   flatpak:
     name: Build Flatpak
+    if: ${{ !inputs.only || inputs.only == 'flatpak' }}
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-26.08
@@ -59,23 +74,35 @@ jobs:
       - name: Check out release
         uses: actions/checkout@v4
 
+      # Im Docker-Overlay scheitert `flatpak update` an Ordnern aus dem Image mit „Invalid
+      # cross-device link“ (EXDEV), sobald Flathub ein neues SDK hat. Einmal umkopieren legt die
+      # Installation vollständig in die beschreibbare Schicht.
+      - name: Move Flatpak installation out of the image layer
+        run: |
+          for d in /var/lib/flatpak "$HOME/.local/share/flatpak"; do
+            if [ -d "$d" ]; then
+              cp -a "$d" "$d.copy" && rm -rf "$d" && mv "$d.copy" "$d"
+            fi
+          done
+
       - name: Build Flatpak bundle
         uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
           bundle: project-notes.flatpak
           manifest-path: rust/packaging/flatpak/ch.tim.projectnotes.yml
-          upload-artifact: ${{ github.event_name != 'release' }}
+          upload-artifact: ${{ env.TAG == '' }}
           cache-key: flatpak-builder-${{ github.sha }}
 
       - name: Upload Flatpak to GitHub Release
-        if: github.event_name == 'release'
+        if: env.TAG != ''
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.event.release.tag_name }}
+          tag_name: ${{ env.TAG }}
           files: project-notes.flatpak
 
   windows:
     name: Build Windows installer
+    if: ${{ !inputs.only || inputs.only == 'windows' }}
     runs-on: windows-latest
     steps:
       - name: Check out release
@@ -104,8 +131,8 @@ jobs:
       # Der Installer mit Versionsnummer und latest.yml sind für das Selbst-Update;
       # Project-Notes-Setup.exe bleibt als fester Download-Link.
       - name: Upload Windows installer to GitHub Release
-        if: github.event_name == 'release'
+        if: env.TAG != ''
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ github.event.release.tag_name }}" rust/target/dist/Project-Notes-Setup.exe (Get-ChildItem rust/target/dist -Filter 'Project-Notes-Setup-*.exe').FullName rust/target/dist/latest.yml --clobber --repo "${{ github.repository }}"
+        run: gh release upload "${{ env.TAG }}" rust/target/dist/Project-Notes-Setup.exe (Get-ChildItem rust/target/dist -Filter 'Project-Notes-Setup-*.exe').FullName rust/target/dist/latest.yml --clobber --repo "${{ github.repository }}"

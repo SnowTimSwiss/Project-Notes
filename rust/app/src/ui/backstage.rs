@@ -129,7 +129,7 @@ impl BackstageView {
         let p = env.pal.clone();
         let full = ui.ctx().content_rect();
         let panel = st.backstage.unwrap_or(Backstage::Info);
-        egui::Area::new(egui::Id::new("backstage")).order(egui::Order::Middle).fixed_pos(full.min).show(ui.ctx(), |ui| {
+        egui::Area::new(egui::Id::unique("backstage")).order(egui::Order::Middle).fixed_pos(full.min).show(ui.ctx(), |ui| {
             let (rect, _) = ui.allocate_exact_size(full.size(), egui::Sense::click());
             let painter = ui.painter().clone();
             painter.rect_filled(rect, 0.0, p.bg);

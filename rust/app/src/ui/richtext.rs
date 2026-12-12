@@ -647,6 +647,7 @@ pub struct LaidBlock {
     /// Linker Rand des Textes relativ zum Block.
     pub x: f32,
     pub y: f32,
+    #[allow(dead_code)] // Gesamthöhe des Blocks; Layout rechnet über y der Nachfolger.
     pub height: f32,
     pub marker: Option<String>,
     pub tag: Option<String>,

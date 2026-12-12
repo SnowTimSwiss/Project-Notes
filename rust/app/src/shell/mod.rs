@@ -61,6 +61,8 @@ pub struct PenEvent {
     pub pos: Pos2,
     pub pressure: f32,
     /// true, wenn der Druck vom Gerät stammt (nicht der 0.5-Ersatzwert).
+    /// Ob das Gerät echten Druck meldet (sonst geschätzt); für Diagnose behalten.
+    #[allow(dead_code)]
     pub real_pressure: bool,
     pub kind: PenKind,
     pub phase: PenPhase,
@@ -618,8 +620,8 @@ impl<A: ShellApp> Shell<A> {
                 egui::OutputCommand::CopyImage(img) => {
                     if let Some(c) = self.clipboard.get() {
                         let _ = c.set_image(arboard::ImageData {
-                            width: img.size()[0],
-                            height: img.size()[1],
+                            width: img.resolution()[0],
+                            height: img.resolution()[1],
                             bytes: std::borrow::Cow::Owned(img.as_raw().to_vec()),
                         });
                     }
@@ -632,6 +634,9 @@ impl<A: ShellApp> Shell<A> {
         }
         if let Some(w) = &self.window {
             w.set_cursor(keys::cursor(out.cursor_icon).into());
+            // set_ime_* sind in winit 0.31 Hüllen um request_ime_update und verhalten sich gleich;
+            // bewusst beibehalten, bis die IME-Anbindung auf allen Plattformen neu getestet ist.
+            #[allow(deprecated)]
             match out.ime {
                 Some(ime) => {
                     let ppp = self.ppp() as f64;
@@ -859,7 +864,8 @@ impl<A: ShellApp> ApplicationHandler for Shell<A> {
                         active_range_chars: None,
                     })),
                     Ime::Commit(text) => self.events.push(egui::Event::Ime(egui::ImeEvent::Commit(text))),
-                    
+                    // Eingabemethode aus: eine halb getippte Vorschau verwerfen.
+                    Ime::Disabled => self.events.push(egui::Event::Ime(egui::ImeEvent::Preedit { text: String::new(), active_range_chars: None })),
                     _ => {}
                 }
                 self.request_redraw();
