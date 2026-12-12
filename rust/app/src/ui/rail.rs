@@ -28,6 +28,7 @@ pub struct Rail {
     last_active_sec: Option<String>,
     drag_nb: Option<String>,
     drag_sec: Option<(String, Vec<String>)>,
+    dnd: super::dnd::Dnd,
 }
 
 fn ancestors(path: &str) -> Vec<String> {
@@ -307,6 +308,17 @@ impl Rail {
         let x1 = list.right();
         let spaces = st.spaces.clone();
         let pointer_up = ui.input(|i| i.pointer.any_released());
+        let pointer = ui.input(|i| i.pointer.hover_pos());
+        self.dnd.begin_frame();
+        if self.drag_nb.is_none() && self.drag_sec.is_none() {
+            self.dnd.drag = None;
+        }
+        let in_list = ui.rect_contains_pointer(list);
+        let invisible = {
+            let mut i = painter.clone();
+            i.set_invisible();
+            i
+        };
 
         for sp in &spaces {
             let open = !st.collapsed_spaces.contains(&sp.id);
@@ -375,8 +387,27 @@ impl Rail {
                     text(ui, &painter, pos2(x0 + RAIL_X1, y + 4.0), Align2::LEFT_TOP, "noch kein Notizbuch", it, p.dim);
                     y += 26.0;
                 }
+                // Umsortieren: die anderen Notizbücher machen Platz (siehe dnd.rs).
+                let group = format!("nbs:{}", sp.id);
+                let drop_at = if in_list { self.dnd.target(&group, pointer) } else { None };
                 for nb in &nbs {
-                    y = self.notebook(ui, st, env, &painter, list, nb, y, actions);
+                    let shift = self.dnd.shift(ui.ctx(), &group, &nb.path, if in_list { pointer } else { None });
+                    let pnt = if self.dnd.is_dragging(&nb.path) { &invisible } else { &painter };
+                    let top = y;
+                    let end = self.notebook(ui, st, env, pnt, list, nb, y + shift, actions);
+                    y = end - shift;
+                    self.dnd.record(&group, &nb.path, top, y - top);
+                }
+                if pointer_up {
+                    if let (Some(from), Some((fi, ti))) = (self.drag_nb.clone(), drop_at) {
+                        if fi != ti && self.dnd.is_dragging(&from) {
+                            if let Some(target) = nbs.get(ti) {
+                                actions.push(Action::ReorderNb(from, target.path.clone()));
+                                self.drag_nb = None;
+                                self.dnd.dropped();
+                            }
+                        }
+                    }
                 }
             }
             let group = Rect::from_min_max(pos2(x0, group_top), pos2(x1, y));
@@ -394,6 +425,8 @@ impl Rail {
         if pointer_up {
             self.drag_nb = None;
             self.drag_sec = None;
+        } else if self.drag_nb.is_some() || self.drag_sec.is_some() {
+            self.dnd.paint_ghost(ui.ctx(), &p);
         }
         y + self.scroll - list.top() + 8.0
     }
@@ -412,15 +445,6 @@ impl Rail {
             painter.rect_filled(row, 0.0, p.accent_tint);
         } else if resp.hovered() {
             painter.rect_filled(row, 0.0, p.hover);
-        }
-        let dragging_other = self.drag_nb.as_ref().map(|d| d != &nb.path).unwrap_or(false);
-        if dragging_other && ui.rect_contains_pointer(vis) {
-            hline(painter, x0, x1, row.top(), 2.0, p.accent);
-            if ui.input(|i| i.pointer.any_released()) {
-                if let Some(from) = self.drag_nb.take() {
-                    actions.push(Action::ReorderNb(from, nb.path.clone()));
-                }
-            }
         }
         painter.rect_filled(Rect::from_min_max(pos2(x0, row.top() + 4.0), pos2(x0 + 4.0, row.bottom() - 4.0)), 0.0, color);
         let tw = Rect::from_center_size(pos2(x0 + RAIL_X0 + 6.0, row.center().y), egui::vec2(14.0, 20.0));
@@ -444,6 +468,7 @@ impl Rail {
         }
         if resp.drag_started() {
             self.drag_nb = Some(nb.path.clone());
+            self.dnd.start(&format!("nbs:{}", nb.space_id), &nb.path, &nb.name, row, ui.input(|i| i.pointer.press_origin()));
         }
         if resp.clicked() {
             if ui.input(|i| i.pointer.interact_pos()).map(|p| tw.contains(p)).unwrap_or(false) {
@@ -555,7 +580,22 @@ impl Rail {
     ) -> f32 {
         let p = env.pal.clone();
         let (x0, x1) = (list.left(), list.right());
+        let group = format!("secs:{parent}");
+        let pointer = ui.input(|i| i.pointer.hover_pos());
+        let in_list = ui.rect_contains_pointer(list);
+        let drop_at = if in_list { self.dnd.target(&group, pointer) } else { None };
+        let invisible = {
+            let mut i = painter.clone();
+            i.set_invisible();
+            i
+        };
+        let outer = painter;
         for sec in secs {
+            // Umsortieren: Lücke für den gezogenen Abschnitt, die anderen rücken nach.
+            let shift = self.dnd.shift(ui.ctx(), &group, &sec.path, if in_list { pointer } else { None });
+            let top = y;
+            y += shift;
+            let painter = if self.dnd.is_dragging(&sec.path) { &invisible } else { outer };
             let has_children = !sec.sections.is_empty();
             let open = self.expanded.contains(&sec.path);
             let color = sec.color.as_deref().and_then(theme::parse_css_color).unwrap_or(inherited);
@@ -569,20 +609,13 @@ impl Rail {
             } else if resp.hovered() {
                 painter.rect_filled(row, 0.0, p.hover);
             }
-            // Ziehen: Seite aus der Seitenliste oder Abschnitt derselben Ebene
-            if ui.rect_contains_pointer(vis) {
-                let page_drag = env.drag_page.is_some();
-                let sec_drag = self.drag_sec.as_ref().map(|(d, _)| d != &sec.path).unwrap_or(false);
-                if page_drag || sec_drag {
-                    hline(painter, x0, x1, row.top(), 2.0, p.accent);
-                    if ui.input(|i| i.pointer.any_released()) {
-                        if let Some(file) = env.drag_page.take() {
-                            actions.push(Action::MovePage(file, sec.path.clone()));
-                        } else if let Some((from, sibs)) = self.drag_sec.take() {
-                            if sibs == siblings {
-                                actions.push(Action::ReorderSec(parent.to_string(), sibs, from, sec.path.clone()));
-                            }
-                        }
+            // Seite aus der Seitenliste hierher ziehen: Abschnitt als Ziel hervorheben.
+            if env.drag_page.is_some() && ui.rect_contains_pointer(vis) && !current {
+                painter.rect_filled(row, 0.0, p.accent_tint);
+                rect_stroke_inside(painter, row, 1.0, p.accent);
+                if ui.input(|i| i.pointer.any_released()) {
+                    if let Some(file) = env.drag_page.take() {
+                        actions.push(Action::MovePage(file, sec.path.clone()));
                     }
                 }
             }
@@ -614,6 +647,7 @@ impl Rail {
             }
             if resp.drag_started() {
                 self.drag_sec = Some((sec.path.clone(), siblings.to_vec()));
+                self.dnd.start(&group, &sec.path, &sec.name, row, ui.input(|i| i.pointer.press_origin()));
             }
             if resp.clicked() {
                 if has_children && ui.input(|i| i.pointer.interact_pos()).map(|p| tw.contains(p)).unwrap_or(false) {
@@ -666,6 +700,19 @@ impl Rail {
             if has_children && open {
                 let sibs: Vec<String> = sec.sections.iter().map(|s| s.path.clone()).collect();
                 y = self.sections(ui, st, env, painter, list, nb_path, &sec.path, &sec.sections, &sibs, color, depth + 1, y, actions);
+            }
+            y -= shift;
+            self.dnd.record(&group, &sec.path, top, y - top);
+        }
+        if ui.input(|i| i.pointer.any_released()) {
+            if let (Some((from, sibs)), Some((fi, ti))) = (self.drag_sec.clone(), drop_at) {
+                if fi != ti && sibs == siblings && self.dnd.is_dragging(&from) {
+                    if let Some(target) = secs.get(ti) {
+                        actions.push(Action::ReorderSec(parent.to_string(), sibs, from, target.path.clone()));
+                        self.drag_sec = None;
+                        self.dnd.dropped();
+                    }
+                }
             }
         }
         y

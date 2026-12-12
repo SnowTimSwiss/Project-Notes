@@ -178,6 +178,9 @@ pub struct Canvas {
     audio_prefs: AudioPrefs,
     /// Lautstärkeregler über dem Lautsprecher (Mitte des Symbols, Zoom, sichtbar bis).
     audio_volume_popup: Option<(Pos2, f32, f64)>,
+    /// Wellenformen der Aufnahmen (Schlüssel wie beim Player; `None` = wird berechnet).
+    waves: HashMap<String, Option<Arc<Vec<f32>>>>,
+    waves_rx: Option<(std::sync::mpsc::Sender<(String, Vec<f32>)>, std::sync::mpsc::Receiver<(String, Vec<f32>)>)>,
     /// Offenes ⋮-Menü eines Players.
     audio_menu: Option<AudioMenu>,
 }
@@ -1152,11 +1155,29 @@ impl Canvas {
                 // Dauer gerundet; die Position springt am Ende auf die Dauer.
                 let shown = if pos >= dur - 0.5 { dur.round() } else { pos.floor() };
                 text(ui, painter, l.time, Align2::LEFT_CENTER, &format!("{} / {}", clock(shown), clock(dur.round())), theme::body(13.0 * z), fg);
-                painter.rect_filled(l.track, 2.0 * z, track_c);
-                if dur > 0.0 && pos > 0.0 {
-                    let x = l.track.left() + l.track.width() * (pos / dur).clamp(0.0, 1.0) as f32;
-                    painter.rect_filled(Rect::from_min_max(l.track.min, pos2(x, l.track.bottom())), 2.0 * z, fg);
-                    painter.circle_filled(pos2(x, l.track.center().y), 5.0 * z, fg);
+                let frac = if dur > 0.0 { (pos / dur).clamp(0.0, 1.0) as f32 } else { 0.0 };
+                if let Some(wave) = self.wave(ui, st, section, &a.asset, &key) {
+                    // Wellenform statt Balken: gespielter Teil in Textfarbe.
+                    let n = wave.len().max(1);
+                    let step = l.track.width() / n as f32;
+                    let h = 18.0 * z;
+                    for (i, v) in wave.iter().enumerate() {
+                        let x = l.track.left() + (i as f32 + 0.5) * step;
+                        let bh = (v * h).max(2.0 * z);
+                        let played = (i as f32 + 0.5) / n as f32 <= frac && pos > 0.0;
+                        painter.rect_filled(Rect::from_center_size(pos2(x, l.track.center().y), vec2((step * 0.6).max(1.0), bh)), 1.0 * z, if played { fg } else { track_c });
+                    }
+                    if pos > 0.0 {
+                        let x = l.track.left() + l.track.width() * frac;
+                        painter.rect_filled(Rect::from_center_size(pos2(x, l.track.center().y), vec2(1.5 * z, h + 2.0 * z)), 0.0, fg);
+                    }
+                } else {
+                    painter.rect_filled(l.track, 2.0 * z, track_c);
+                    if dur > 0.0 && pos > 0.0 {
+                        let x = l.track.left() + l.track.width() * frac;
+                        painter.rect_filled(Rect::from_min_max(l.track.min, pos2(x, l.track.bottom())), 2.0 * z, fg);
+                        painter.circle_filled(pos2(x, l.track.center().y), 5.0 * z, fg);
+                    }
                 }
                 // Lautsprecher (Klick: stumm; darüber fahren: Regler) und Menü wie bei Chromium.
                 let silent = self.audio_prefs.muted || self.audio_prefs.volume <= 0.0;
@@ -1171,6 +1192,27 @@ impl Canvas {
                 }
             }
         }
+    }
+
+    /// Wellenform einer Aufnahme; beim ersten Mal im Hintergrund berechnet.
+    fn wave(&mut self, ui: &Ui, st: &State, section: &str, asset: &str, key: &str) -> Option<Arc<Vec<f32>>> {
+        let (tx, rx) = self.waves_rx.get_or_insert_with(std::sync::mpsc::channel);
+        for (k, w) in rx.try_iter() {
+            self.waves.insert(k, if w.is_empty() { None } else { Some(Arc::new(w)) });
+        }
+        if let Some(w) = self.waves.get(key) {
+            return w.clone();
+        }
+        self.waves.insert(key.to_string(), None);
+        if let Ok(path) = st.vault.asset_file(section, asset) {
+            let (tx, key, ctx) = (tx.clone(), key.to_string(), ui.ctx().clone());
+            std::thread::spawn(move || {
+                let w = crate::audio::load_clip(&path).map(|c| crate::audio::waveform(&c, 26)).unwrap_or_default();
+                let _ = tx.send((key, w));
+                ctx.request_repaint();
+            });
+        }
+        None
     }
 
     fn image_texture(&mut self, ui: &Ui, st: &State, section: &str, asset: &str) -> Option<egui::TextureHandle> {

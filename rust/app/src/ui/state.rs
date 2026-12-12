@@ -786,9 +786,25 @@ impl State {
     }
 
     pub fn create_section(&mut self, parent: &str) -> Option<String> {
+        // Der Abschnitt dieser Ebene, in dem man gerade ist (auch wenn man in einem seiner
+        // Unterabschnitte steht): der neue kommt direkt darunter statt ans Ende.
+        let anchor = self.active_section.as_deref().and_then(|a| {
+            let rest = a.strip_prefix(parent)?.strip_prefix('/')?;
+            let first = rest.split('/').next()?;
+            Some(format!("{parent}/{first}"))
+        });
         match self.vault.create_section(parent, "Neuer Abschnitt") {
             Ok(p) => {
                 self.refresh_tree();
+                if let Some(anchor) = anchor {
+                    let sibs: Vec<String> = match self.tree.find_notebook(parent) {
+                        Some(nb) => nb.sections.iter().map(|s| s.path.clone()).collect(),
+                        None => self.tree.find_section(parent).map(|s| s.sections.iter().map(|c| c.path.clone()).collect()).unwrap_or_default(),
+                    };
+                    if let Some(order) = insert_after(&sibs, &p, &anchor) {
+                        self.set_order(parent, order);
+                    }
+                }
                 self.set_active_section(Some(p.clone()));
                 Some(p)
             }
@@ -964,4 +980,28 @@ pub fn percent_decode(s: &str) -> String {
         i += 1;
     }
     String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Reihenfolge (Namen) mit `new` direkt hinter `anchor`; `None`, wenn eines fehlt oder es schon
+/// so steht.
+pub fn insert_after(siblings: &[String], new: &str, anchor: &str) -> Option<Vec<String>> {
+    let mut v: Vec<String> = siblings.iter().filter(|s| s.as_str() != new).cloned().collect();
+    let at = v.iter().position(|s| s == anchor)? + 1;
+    siblings.iter().position(|s| s == new)?;
+    if siblings.get(at).map(|s| s == new).unwrap_or(false) {
+        return None;
+    }
+    v.insert(at, new.to_string());
+    Some(v.into_iter().map(|p| p.rsplit('/').next().unwrap_or(&p).to_string()).collect())
+}
+
+#[cfg(test)]
+mod insert_tests {
+    #[test]
+    fn new_section_goes_below_the_current_one() {
+        let s = |v: &[&str]| v.iter().map(|x| format!("S/nb/{x}")).collect::<Vec<_>>();
+        let sibs = s(&["A", "B", "C", "Neu"]);
+        assert_eq!(super::insert_after(&sibs, "S/nb/Neu", "S/nb/A").unwrap(), vec!["A", "Neu", "B", "C"]);
+        assert!(super::insert_after(&s(&["A", "Neu"]), "S/nb/Neu", "S/nb/A").is_none());
+    }
 }

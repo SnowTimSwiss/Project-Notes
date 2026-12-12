@@ -56,6 +56,28 @@ pub fn sanitize_name(name: &str) -> String {
     if s.is_empty() { "Ohne Titel".into() } else { s }
 }
 
+/// Ersetzt `old` durch `new` in den Reihenfolge-Listen der Metadaten von `dir`.
+fn rename_in_order(dir: &Path, old: &str, new: &str) {
+    for name in ["vault.json", ".section.json", ".notebook.json"] {
+        let file = dir.join(name);
+        let Some(mut meta) = read_json::<Map<String, Value>>(&file) else { continue };
+        let mut changed = false;
+        for key in ["pageOrder", "sectionOrder", "notebookOrder"] {
+            if let Some(Value::Array(list)) = meta.get_mut(key) {
+                for v in list.iter_mut() {
+                    if v.as_str() == Some(old) {
+                        *v = Value::String(new.to_string());
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if changed {
+            let _ = write_atomic(&file, &pretty(&Value::Object(meta)));
+        }
+    }
+}
+
 fn order_by(mut names: Vec<String>, order: Option<&Vec<String>>) -> Vec<String> {
     match order {
         Some(order) if !order.is_empty() => {
@@ -468,6 +490,11 @@ impl Vault {
         let case_only = wanted.to_string_lossy().to_lowercase() == from.to_string_lossy().to_lowercase();
         let target = if case_only { wanted } else { unique_path(dir, &sanitize_name(new_name), suffix) };
         std::fs::rename(&from, &target)?;
+        // Die gespeicherte Reihenfolge kennt den alten Namen: dort ersetzen, sonst rutscht
+        // der umbenannte Eintrag ans Ende.
+        if let (Some(old), Some(new)) = (from.file_name(), target.file_name()) {
+            rename_in_order(dir, &old.to_string_lossy(), &new.to_string_lossy());
+        }
         if is_page {
             Self::move_ink_beside(&from, Some(&target));
             if let Ok(raw) = std::fs::read_to_string(&target) {
@@ -786,6 +813,18 @@ mod tests {
         // Gleicher Name: bleibt (früher wurde daraus „Integrale 2“).
         assert_eq!(v.rename_entry(&renamed, "Integrale").unwrap(), renamed);
         let sec2 = v.create_section(&nb, "Algebra").unwrap();
+        // Umbenennen behält den Platz in der gespeicherten Reihenfolge.
+        let sec3 = v.create_section(&nb, "Zahlen").unwrap();
+        let first = sec2.rsplit('/').next().unwrap().to_string();
+        let second = sec3.rsplit('/').next().unwrap().to_string();
+        let mut order: Vec<String> = v.read_tree().notebooks[0].sections.iter().map(|s| s.name.clone()).collect();
+        order.retain(|n| n != &second);
+        order.insert(0, second.clone());
+        v.set_order(&nb, &order).unwrap();
+        let sec3b = v.rename_entry(&sec3, "Aaa umbenannt").unwrap();
+        let names: Vec<String> = v.read_tree().notebooks[0].sections.iter().map(|s| s.name.clone()).collect();
+        assert_eq!(names[0], "Aaa umbenannt", "{names:?} / {first}");
+        let _ = sec3b;
         let moved = v.move_page(&renamed, &sec2).unwrap();
         assert_eq!(v.read_page(&moved, true).unwrap().page.strokes.len(), 1);
         let trashed = v.trash_entry(&moved).unwrap();

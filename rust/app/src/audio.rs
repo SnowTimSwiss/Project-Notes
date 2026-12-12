@@ -59,6 +59,35 @@ pub fn load_clip(path: &Path) -> Result<Clip, String> {
     Ok(Clip { channels: channels.clamp(1, 2), pre_skip, total: t.saturating_sub(pre_skip as u64), packets })
 }
 
+/// Lautstärkeverlauf für die Wellenform: `buckets` Werte zwischen 0 und 1. Damit auch
+/// stundenlange Aufnahmen sofort da sind, wird je Balken nur eine kurze Stichprobe dekodiert
+/// (ein paar Pakete nach Vorlauf), nicht die ganze Datei.
+pub fn waveform(clip: &Clip, buckets: usize) -> Vec<f32> {
+    let Ok(mut dec) = opus_pure::OpusDecoder::new(RATE as i32, clip.channels) else { return Vec::new() };
+    let ch = clip.channels;
+    let mut out = vec![0f32; 5760 * ch];
+    let n = clip.packets.len();
+    let sample = 3usize;
+    let mut levels = Vec::with_capacity(buckets);
+    for b in 0..buckets {
+        let at = (n * b + n / (2 * buckets)) / buckets.max(1);
+        let from = at.saturating_sub(PREROLL_PACKETS);
+        let _ = dec.reset_state();
+        let (mut sum, mut count) = (0f64, 0usize);
+        for (i, (_, p)) in clip.packets.iter().enumerate().take((at + sample).min(n)).skip(from) {
+            let Ok(k) = dec.decode(p, 5760, &mut out) else { continue };
+            if i >= at {
+                sum += out[..k * ch].iter().map(|x| (*x as f64).powi(2)).sum::<f64>();
+                count += k * ch;
+            }
+        }
+        levels.push(if count > 0 { (sum / count as f64).sqrt() as f32 } else { 0.0 });
+    }
+    // Auf den lautesten Balken normieren, mit etwas Kompression für leise Sprache.
+    let max = levels.iter().cloned().fold(0.0f32, f32::max).max(1e-4);
+    levels.iter().map(|v| (v / max).powf(0.6)).collect()
+}
+
 fn read_ogg(bytes: &[u8]) -> Result<(usize, usize, Vec<Vec<u8>>), String> {
     let mut r = opus_pure::OggOpusReader::new(std::io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
     let head = r.head().clone();
@@ -684,6 +713,16 @@ mod tests {
             std::fs::copy(&path, keep).unwrap();
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn waveform_of_real_recording() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/chromium-mediarecorder.webm");
+        let clip = load_clip(&path).unwrap();
+        let w = waveform(&clip, 40);
+        assert_eq!(w.len(), 40);
+        assert!(w.iter().all(|v| (0.0..=1.0).contains(v)));
+        assert!(w.iter().any(|v| *v > 0.99));
     }
 
     #[test]

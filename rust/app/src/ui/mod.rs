@@ -5,6 +5,7 @@ pub mod backstage;
 pub mod chatmd;
 pub mod canvas;
 pub mod doc;
+pub mod dnd;
 pub mod editor;
 pub mod icons;
 mod icons_data;
@@ -21,6 +22,7 @@ pub mod tagspanel;
 pub mod shapes;
 pub mod state;
 pub mod theme;
+pub mod thumbs;
 pub mod widgets;
 
 use crate::shell::{FrameOutput, PenEvent, ShellApp};
