@@ -22,7 +22,6 @@ pub mod tagspanel;
 pub mod shapes;
 pub mod state;
 pub mod theme;
-pub mod thumbs;
 pub mod widgets;
 
 use crate::shell::{FrameOutput, PenEvent, ShellApp};
@@ -99,6 +98,7 @@ pub struct Env {
 }
 
 pub struct App {
+    keys_migrated: bool,
     st: State,
     env: Env,
     ribbon: ribbon::Ribbon,
@@ -135,6 +135,7 @@ impl App {
         crate::mark("Schriften");
         let mut st = State::new();
         crate::mark("State::new");
+        crate::secrets::init(&st.settings);
         crate::shell::set_pen_device(st.settings.ui("penDevice").and_then(|v| v.as_str()).map(String::from));
         // Ist die App beim letzten Mal abgestürzt (Marke aus on_crash), einmal darauf hinweisen.
         let marker = pn_core::platform::user_data_dir().join("crashed");
@@ -144,6 +145,7 @@ impl App {
         let pal = if st.dark { Palette::dark() } else { Palette::light() };
         let ai = assistant::Assistant::new(&st);
         App {
+            keys_migrated: false,
             env: Env {
                 pal,
                 icons: icons::Icons::default(),
@@ -904,6 +906,14 @@ impl ShellApp for App {
         if std::env::var_os("PN_DEBUG_PANIC").is_some() && ui.input(|i| i.key_pressed(egui::Key::F12)) {
             panic!("absichtlicher Testabsturz (PN_DEBUG_PANIC)");
         }
+        // Klartext-Schlüssel einmal in den Schlüsselbund verschieben, sobald dessen Probe fertig ist.
+        if !self.keys_migrated {
+            self.keys_migrated = crate::secrets::migrate(&mut self.st.settings);
+            if !self.keys_migrated {
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+            }
+        }
+        crate::secrets::poll(&mut self.st.settings);
         if self.styled_dark != Some(self.st.dark) {
             self.env.pal = if self.st.dark { Palette::dark() } else { Palette::light() };
             theme::apply_style(ui.ctx(), &self.env.pal);

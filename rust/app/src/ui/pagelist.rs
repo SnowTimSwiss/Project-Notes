@@ -13,7 +13,6 @@ const ROW_H: f32 = 61.0;
 pub struct PageList {
     renaming: Option<(String, String)>,
     scroll: f32,
-    thumbs: super::thumbs::Thumbs,
     dnd: super::dnd::Dnd,
 }
 
@@ -147,18 +146,7 @@ impl PageList {
                 }
             } else {
                 let color = if current { p.accent700 } else { p.text };
-                // Vorschau rechts (nur wenn die Spalte breit genug ist).
-                let show_thumb = row.width() >= 190.0;
-                if show_thumb {
-                    let tr = Rect::from_min_size(pos2(row.right() - 12.0 - super::thumbs::W, row.center().y - super::thumbs::H / 2.0), egui::vec2(super::thumbs::W, super::thumbs::H));
-                    lp.rect_filled(tr, 0.0, p.paper);
-                    if let Some(t) = self.thumbs.get(ui.ctx(), &st.vault, &pg.file, pg.modified, st.dark) {
-                        lp.image(t.id(), tr, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), egui::Color32::WHITE);
-                    }
-                    rect_stroke_inside(&lp, tr, 1.0, p.divider_soft);
-                }
-                let title_w = row.width() - 24.0 - if show_thumb { super::thumbs::W + 10.0 } else { 0.0 };
-                let g = galley_elided(ui, &pg.title, theme::bold(13.5), color, title_w);
+                let g = galley_elided(ui, &pg.title, theme::bold(13.5), color, row.width() - 24.0);
                 let tr = put(&lp, g, pos2(row.left() + 12.0, row.top() + 10.0), Align2::LEFT_TOP);
                 text(ui, &lp, pos2(row.left() + 12.0, tr.bottom() + 5.0), Align2::LEFT_TOP, &format_date(pg.modified), theme::body(11.0), p.dim);
             }

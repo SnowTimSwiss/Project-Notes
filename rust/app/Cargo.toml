@@ -15,6 +15,7 @@ egui_glow = "0.38"
 glutin = "0.32"
 hayro = "0.10"
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
+keyring = "4.2"
 lyon_tessellation = "1.0.23"
 notify = "8"
 opus-pure = "0.2.6"

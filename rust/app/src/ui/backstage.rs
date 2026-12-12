@@ -403,7 +403,7 @@ impl BackstageView {
 
     fn assistant(&mut self, ui: &mut Ui, st: &mut State, env: &mut Env) {
         let p = env.pal.clone();
-        let cfg = self.ai.get_or_insert_with(|| st.settings.ai()).clone();
+        let cfg = self.ai.get_or_insert_with(|| crate::secrets::load_ai(&st.settings)).clone();
         let selected = self.ai_selected.clone().or_else(|| Some(cfg.active_id.clone()));
         let mut next = cfg.clone();
         let mut changed = false;
@@ -591,7 +591,7 @@ impl BackstageView {
             }
         }
         if changed {
-            st.settings.set_ai(&next);
+            crate::secrets::save_ai(&mut st.settings, &next);
             self.ai = Some(next);
         }
     }

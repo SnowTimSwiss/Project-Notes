@@ -249,7 +249,7 @@ impl Assistant {
         self.busy = true;
         self.error = None;
 
-        let ai = st.settings.ai();
+        let ai = crate::secrets::load_ai(&st.settings);
         let profile = ai.profiles.iter().find(|p| p.id == ai.active_id).or(ai.profiles.first()).cloned().unwrap_or_else(pn_core::settings::AiProfile::default_local);
         let (tx, rx) = channel();
         self.events = Some(rx);
@@ -604,7 +604,7 @@ impl Assistant {
             self.focus_input = false;
         }
         // Modell, neuer Chat, Fragen/Stopp
-        let ai = st.settings.ai();
+        let ai = st.settings.ai(); // ohne Schlüssel (pro Frame)
         let bar = cui.allocate_exact_size(vec2(cui.available_width(), 26.0), Sense::hover()).0;
         let mut bui = cui.new_child(egui::UiBuilder::new().max_rect(bar).layout(egui::Layout::right_to_left(egui::Align::Center)));
         {
@@ -710,9 +710,9 @@ impl Assistant {
                 Action::Stop => self.stop(),
                 Action::Clear => self.clear(),
                 Action::SetActive(id) => {
-                    let mut ai = st.settings.ai();
+                    let mut ai = crate::secrets::load_ai(&st.settings);
                     ai.active_id = id;
-                    st.settings.set_ai(&ai);
+                    crate::secrets::save_ai(&mut st.settings, &ai);
                 }
                 Action::ConfirmEdits(on) => {
                     self.confirm_edits = on;

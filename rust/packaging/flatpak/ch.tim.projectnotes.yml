@@ -13,6 +13,7 @@ command: project-notes
 # - pulseaudio: Aufnahmen abspielen und aufnehmen (cpal → ALSA → PulseAudio/PipeWire)
 # - filesystem=home, xdg-run/gvfs, share=network: siehe Electron-Manifest (Notizordner unter $HOME
 #   oder als GVfs-WebDAV-Mount, KI-Assistent und Updates übers Netz)
+# - talk-name=org.freedesktop.secrets: KI-Schlüssel im Schlüsselbund (Secret Service)
 finish-args:
   - --socket=wayland
   - --socket=fallback-x11
@@ -22,6 +23,7 @@ finish-args:
   - --device=dri
   - --filesystem=home
   - --filesystem=xdg-run/gvfs
+  - --talk-name=org.freedesktop.secrets
 
 modules:
   - name: project-notes
