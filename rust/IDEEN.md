@@ -1,33 +1,72 @@
-# Feature-Ideen (beim Umschreiben aufgefallen)
+# Ideen und Pläne
 
-Nur Ideen, nichts davon ist umgesetzt. Die Rust-Fassung bleibt zuerst 1:1 bei der Electron-Fassung.
+## Umgesetzt (27.x)
 
-- **Druckempfindlicher Radierer**: Der Radius könnte mit dem Stiftdruck wachsen (fester drücken = breiter radieren). Die Druckdaten kommen jetzt ungefiltert an.
-- **Neigung für den Marker**: winit liefert die Stiftneigung. Ein schräg gehaltener Marker könnte breiter zeichnen, wie ein echter Textmarker.
-- **Teil-Radierer**: Statt ganzer Striche nur den berührten Teil löschen, also den Strich an der Stelle teilen. Das GPU-Netz pro Strich macht das günstig.
-- **Tinte glätten nach dem Absetzen**: Optional ein „Formerkennung light“: grob gezeichnete Linien, Kreise und Rechtecke beim Absetzen in saubere Formen umwandeln (Halten am Ende des Strichs).
-- **Seitenvorschau in der Seitenliste**: Mit dem GPU-Renderer ist eine kleine Vorschau der Tinte pro Seite fast gratis.
-- **Mehrere Fenster**: Eine zweite Seite nebeneinander öffnen (z. B. Aufgabe links, Notizen rechts). Mit der eigenen Fensterschicht ist das jetzt machbar.
-- **Präsentationsmodus**: Seite im Vollbild, Stift als Laserpointer (Striche verblassen nach 2 s).
-- **Offline-Handschrifterkennung**: Für die Suche in Handschrift ohne KI-Dienst (z. B. ein kleines ONNX-Modell). Die Suche würde dann auch ohne Ollama Handschrift finden.
-- **Speicherverbrauch anzeigen** in „Datei → Informationen“, damit man den Effizienzgewinn sieht.
-- **Audio**: Lautstärke und das ⋮-Menü (Geschwindigkeit 1.5×/2×, Herunterladen) wirklich bedienbar machen. Electron zeigt nur den Chromium-Player. Ausserdem eine Wellenform statt des schlichten Balkens, die Daten haben wir beim Dekodieren ohnehin.
-- **Stiftgerät wählen** (`PROJECT_NOTES_PEN_DEVICE`): Bei mehreren Tabletts lässt sich das Gerät heute nur über eine Umgebungsvariable festlegen. Eine Auswahl in den Einstellungen wäre besser.
+- **Teil-Radierer** (umschaltbar unter Zeichnen → Optionen): löscht nur den berührten Teil, der Strich wird an der Stelle geteilt.
+- **Formerkennung** (umschaltbar): Strich am Ende kurz halten → Linie, Kreis, Ellipse, Dreieck, Rechteck, Viereck. Rückgängig holt den Originalstrich zurück.
+- **Stiftgerät wählen**: Datei → Stift (X11). Die Umgebungsvariable gibt es weiterhin.
+- **Speicherverbrauch** in Datei → Informationen.
+- **Audio-Wellenform** statt des schlichten Balkens.
+- **Drag & Drop mit Platz machen**: Seiten, Abschnitte und Notizbücher rücken animiert zur Seite. Neue Abschnitte landen unter dem aktuellen.
+- **API-Schlüssel im Schlüsselbund** (Windows-Anmeldeinformationen, Secret Service, macOS). Wenn kein Schlüsselbund nutzbar ist, bleiben sie in `settings.json`.
+- **Fehlermeldung je Anbieter** (Ollama lokal, anderer lokaler Server, Cloud-Dienst).
+- **Rücknahme-Protokoll des Assistenten** übersteht einen Neustart (`ai-journal.json` im Datenordner).
+- **PDF-Export**: Tinte und Text als Vektoren (scharf, Text durchsuchbar und kopierbar). Bilder und Formen bleiben Hintergrundbild.
+- **Formelsatz im Chat**: `$$…$$` wird gesetzt (Brüche, Wurzeln, Grenzen, Klammern).
+- **Signierte Updates** (Ed25519): wird aktiv, sobald ein Schlüssel eingetragen ist, siehe `packaging/update-signing.md`.
+- Die *Seitenvorschau* in der Seitenliste war kurz drin und ist wieder entfernt, weil sie zu viel Platz brauchte.
 
-## Schwachstellen der Electron-Fassung (beim Portieren aufgefallen, nicht blind kopiert)
+## Geplant, noch nicht umgesetzt
 
-Diese Punkte übernehme ich vorerst 1:1, damit das Update nahtlos bleibt, sie sollten aber verbessert werden:
+### Druckempfindlicher Radierer
+- Radius = Grundradius × (0,5 + 1,5 × Druck), über ein paar Ereignisse geglättet (gleitender Mittelwert), damit er nicht flackert.
+- Der Radier-Kreis unter dem Stift zeigt den aktuellen Radius. Bei der Maus gilt fester Druck 0,5, also der heutige Radius.
+- Teil- und Ganz-Radierer nehmen den Radius schon pro Aufruf (`erase_at`, `cut_stroke`), es ändert sich also nur die Berechnung. Ein- und ausschaltbar unter Datei → Stift.
+- Aufwand: klein (etwa eine Stunde).
 
-- **API-Schlüssel im Klartext**: Die Schlüssel der KI-Profile stehen unverschlüsselt in `settings.json`. Besser wäre der Schlüsselbund des Systems (Secret Service, Keychain, Windows Credential Manager), dann bliebe in `settings.json` nur ein Verweis. Die Migration ist einfach: beim ersten Start umziehen.
-- **Fehlermeldung ohne Verbindung**: Sie sagt immer „Läuft Ollama?“, auch bei Groq oder OpenRouter. Sie sollte vom Anbieter abhängen.
-- **„Vorher fragen“ beim Assistenten**: Die Einstellung lag in Electron im localStorage und ging beim Wechsel des Rechners verloren. Sie gehört in `settings.json`.
-- **Rücknahme-Protokoll des Assistenten**: Es lebt nur im Speicher; nach einem Neustart lässt sich „zurücknehmen“ nicht mehr ausführen. Man könnte es als `.ai-journal.json` im Vault ablegen.
-- **`read_page` liest von der Platte**: Ungespeicherte Änderungen auf der offenen Seite sieht das Modell nicht. Die Rust-Fassung speichert deshalb vor jeder Frage.
-- **PDF-Export als Bilder**: Jedes Blatt ist ein JPEG. Text ist im PDF weder durchsuchbar noch auswählbar, und die Dateien werden gross. Text und Tinte als Vektoren zu schreiben wäre deutlich besser; die Bausteine dafür (Glyphen-Layout, Tinten-Netze) gibt es in Rust bereits.
-- **PDF-Export von Anlagen und Aufnahmen**: Electron druckt dafür nur einen gestrichelten Platzhalter. Die Rust-Fassung druckt die echten Blöcke.
-- **Abbrechen beim Assistenten**: Ein laufender Netzaufruf wird erst beim nächsten Datenstück wirklich beendet. Das Panel gibt sofort frei, die Antwort wird verworfen.
-- **Assistent öffnet Ausführbares**: `open_attachment` reichte in Electron jede Datei ans System weiter, auch .exe, .sh oder .bat. Die Rust-Fassung lehnt ausführbare Endungen ab; der Benutzer kann sie selbst per Doppelklick öffnen.
-- **Mathe im Chat**: LaTeX wird nur grob in Unicode übersetzt (Brüche als „(a)/(b)“). Ein kleiner Formelsatz (Brüche gestapelt, Wurzeln mit Strich) wäre mit egui-Galerien machbar.
-- **„vorher fragen“-Einstellung**: liegt jetzt unter `ui.aiConfirmEdits` in `settings.json`; der alte Wert wird beim ersten Start aus dem localStorage übernommen.
-- **Update-Hinweis „Später“**: lag im localStorage (`ui-update-dismissed`), jetzt unter `ui.updateDismissed` in `settings.json`.
-- **Updates signieren**: Heute schützt nur die SHA-512 aus der latest.yml, die im selben Release liegt. Wer das Release ändern kann, kann beides tauschen. Eine Signatur (z. B. minisign) mit einem Schlüssel, der in der App steckt, wäre robuster.
+### Schräg gehaltener Marker
+- **Eingabe**: Die Neigung liefern unter X11 die XInput2-Achsen „Abs Tilt X/Y“, unter Windows `POINTER_PEN_INFO.tiltX/tiltY` und unter Wayland tablet-v2. winit reicht sie heute nicht durch, deshalb liest der Stiftpfad sie selbst (wie schon den Druck unter X11).
+- **Speicherformat**: Ein Punkt hat `[x, y, Druck]`. Der Marker ignoriert den Druck (feste Breite), sein dritter Wert kann daher die Breite tragen: Faktor = 1 + 1,5 × sin(Neigung). Alte Fassungen lesen das als Druck und ignorieren es beim Marker. Das Format bleibt also kompatibel.
+- **Später**: eine echte Keilspitze (breit quer, schmal längs) über die Neigungsrichtung. Dafür braucht es einen eigenen Umriss statt perfect-freehand.
+- Aufwand: mittel, vor allem die Eingabe je Plattform.
+
+### Mehrere Fenster
+- **Empfehlung, Schritt 1: geteilte Ansicht im selben Fenster.** Links und rechts je eine Seite, mit beweglichem Trenner. Die Zeichenfläche ist schon ein eigenständiges Widget; es braucht nur einen zweiten `Canvas` mit eigenem Viewport. Das bringt etwa 70 % des Nutzens für 30 % des Aufwands.
+- **Schritt 2: echte zweite Fenster.**
+  - `State` aufteilen in den gemeinsamen Arbeitsbereich (Vault, Baum, Einstellungen, Rückgängig je Seite) und eine Ansicht je Fenster (offene Seite, Viewport, Werkzeug, Auswahl).
+  - Die Shell verwaltet eine Liste `WindowId → (egui::Context, Painter, Ansicht)` mit geteilten GL-Kontexten, damit der Tinten-Puffer und die Texturen nur einmal existieren.
+  - Ist dieselbe Seite in zwei Fenstern offen, teilen sie ein `Doc`; Änderungen erscheinen in beiden sofort.
+  - Einstieg: „In neuem Fenster öffnen“ im Kontextmenü einer Seite.
+- Aufwand: Schritt 1 ein bis zwei Tage, Schritt 2 mehrere Tage.
+
+### Präsentationsmodus
+- F5 schaltet in rahmenloses Vollbild (`set_fullscreen`). Menüband, Notizbücher und Seitenliste verschwinden, die Seite füllt die Breite. Esc beendet.
+- Navigation: Pfeiltasten und Bild↑/↓ blättern bildschirmweise; am Seitenende geht es zur nächsten Seite des Abschnitts. Präsentations-Fernbedienungen senden genau diese Tasten.
+- **Laserpointer**: Striche werden nicht gespeichert und verblassen nach etwa 1,5 s (Alpha nach Alter, neu zeichnen, solange etwas sichtbar ist). Der Zeiger erscheint als roter, leuchtender Punkt.
+- Normaler Stift bleibt möglich (Anmerkungen landen auf der Seite und lassen sich rückgängig machen).
+- Später, mit mehreren Fenstern: eine Referentenansicht auf dem zweiten Bildschirm.
+- Aufwand: etwa ein Tag.
+
+### Handschrifterkennung (offline, für die Suche)
+Heute kann nur der KI-Assistent Handschrift lesen, und zwar über ein Bildmodell. Vorschlag für eine Erkennung ohne KI-Dienst:
+
+1. **Gemeinsamer Unterbau: der Index.**
+   - Striche werden zu Zeilen und Wörtern gruppiert (zeitliche Reihenfolge plus Abstand der Umrissboxen).
+   - Je Gruppe werden der erkannte Text und die Box in der Tinten-Datei der Seite abgelegt. Ändern sich die Striche, wird die Gruppe ungültig.
+   - Die Suche (`pn_core::search`) durchsucht diesen Text mit und markiert Treffer als Box auf der Seite.
+   - Diesen Index können alle Erkenner füllen, auch die schon vorhandene KI-Bilderkennung (deren Ergebnisse würden dann zwischengespeichert statt jedes Mal neu gelesen).
+2. **Windows**: der eingebaute Erkenner (`Windows.UI.Input.Inking.InkRecognizerContainer`). Er arbeitet offline und direkt auf den Strichen (genauer als auf Bildern), Deutsch geht über das Sprachpaket, es gibt keinen Download. Das ist der beste erste Schritt.
+3. **Linux/macOS**:
+   - Jede Zeile mit tiny-skia als Graustufenbild rendern.
+   - Ein Handschrift-Modell vom Typ TrOCR über ONNX Runtime (`ort`-Crate) in einem Hintergrund-Thread laufen lassen.
+   - Das Modell (je nach Grösse etwa 60–300 MB) wird erst auf Wunsch geladen, nicht mitgeliefert.
+   - Für Deutsch braucht es ein auf deutsche Handschrift nachtrainiertes Modell; die Auswahl wäre vorher an echten Notizen zu prüfen.
+4. Reihenfolge: zuerst Index + Suche mit der KI-Erkennung als Quelle, dann Windows-Erkenner, dann ONNX.
+
+Aufwand: gross (Index etwa ein Tag, Windows-Erkenner ein bis zwei Tage, ONNX-Weg mehrere Tage inklusive Modellwahl).
+
+## Offene Schwachstellen
+
+- **Abbrechen beim Assistenten**: Ein laufender Netzaufruf endet erst beim nächsten Datenstück. Das Panel gibt sofort frei, die Antwort wird verworfen.
+- **`read_page` liest von der Platte**: Deshalb speichert die Rust-Fassung vor jeder Frage.
+- **PDF-Export**: Text, der von einem Bild überdeckt wird, liegt im PDF über dem Bild, denn die Vektor-Ebene liegt über dem Hintergrundbild.
