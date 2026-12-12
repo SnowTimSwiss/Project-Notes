@@ -7,7 +7,7 @@
 use pn_core::types::{Page, PageElement, Stroke};
 use std::sync::Arc;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Op {
     AddStroke(Arc<Stroke>),
     DelStroke(Arc<Stroke>),
@@ -144,6 +144,75 @@ pub fn stroke_hits_point(s: &Stroke, x: f64, y: f64, radius: f64) -> bool {
     s.points.chunks_exact(3).any(|c| (c[0] - x).powi(2) + (c[1] - y).powi(2) <= limit)
 }
 
+/// Teilradierer: schneidet aus einem Strich alles heraus, was im Kreis (x, y, r) liegt (die
+/// Strichbreite zählt mit). `None`, wenn der Kreis den Strich nicht berührt; sonst die übrigen
+/// Stücke als flache Punktlisten (x, y, Druck), jedes mit mindestens zwei Punkten. An den
+/// Schnittstellen entstehen neue Punkte genau auf dem Kreisrand, der Druck wird interpoliert.
+pub fn cut_stroke(s: &Stroke, x: f64, y: f64, r: f64) -> Option<Vec<Vec<f64>>> {
+    let pts: Vec<[f64; 3]> = s.points.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
+    let r = r + s.size / 2.0;
+    let inside = |p: &[f64; 3]| (p[0] - x).powi(2) + (p[1] - y).powi(2) <= r * r;
+    if pts.len() < 2 {
+        return pts.first().filter(|p| inside(p)).map(|_| Vec::new());
+    }
+    let mut touched = false;
+    let mut pieces: Vec<Vec<[f64; 3]>> = Vec::new();
+    let mut cur: Vec<[f64; 3]> = Vec::new();
+    let flush = |cur: &mut Vec<[f64; 3]>, pieces: &mut Vec<Vec<[f64; 3]>>| {
+        let piece = std::mem::take(cur);
+        let len: f64 = piece.windows(2).map(|w| ((w[1][0] - w[0][0]).powi(2) + (w[1][1] - w[0][1]).powi(2)).sqrt()).sum();
+        if piece.len() >= 2 && len > 0.25 {
+            pieces.push(piece);
+        }
+    };
+    if inside(&pts[0]) {
+        touched = true;
+    } else {
+        cur.push(pts[0]);
+    }
+    for w in pts.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let (fx, fy) = (a[0] - x, a[1] - y);
+        let qa = dx * dx + dy * dy;
+        let qb = 2.0 * (fx * dx + fy * dy);
+        let qc = fx * fx + fy * fy - r * r;
+        let disc = qb * qb - 4.0 * qa * qc;
+        if qa < 1e-12 || disc <= 0.0 {
+            // Doppelter Punkt oder Segment am Kreis vorbei.
+            if inside(&b) {
+                touched = true;
+                flush(&mut cur, &mut pieces);
+            } else {
+                cur.push(b);
+            }
+            continue;
+        }
+        let sq = disc.sqrt();
+        let (t0, t1) = ((-qb - sq) / (2.0 * qa), (-qb + sq) / (2.0 * qa));
+        if t1 <= 0.0 || t0 >= 1.0 {
+            cur.push(b);
+            continue;
+        }
+        touched = true;
+        let lerp = |t: f64| [a[0] + dx * t, a[1] + dy * t, a[2] + (b[2] - a[2]) * t];
+        if t0 > 0.0 {
+            cur.push(lerp(t0));
+        }
+        flush(&mut cur, &mut pieces);
+        if t1 < 1.0 {
+            cur.push(lerp(t1));
+            cur.push(b);
+        }
+    }
+    flush(&mut cur, &mut pieces);
+    if !touched {
+        return None;
+    }
+    let round = |v: f64| (v * 100.0).round() / 100.0;
+    Some(pieces.into_iter().map(|p| p.into_iter().flat_map(|q| [round(q[0]), round(q[1]), (q[2] * 1000.0).round() / 1000.0]).collect()).collect())
+}
+
 pub fn point_in_polygon(x: f64, y: f64, poly: &[[f64; 2]]) -> bool {
     let mut inside = false;
     let n = poly.len();
@@ -164,4 +233,48 @@ pub fn point_in_polygon(x: f64, y: f64, poly: &[[f64; 2]]) -> bool {
 
 pub fn new_id() -> String {
     ulid::Ulid::generate().to_string()
+}
+
+#[cfg(test)]
+mod cut_tests {
+    use super::cut_stroke;
+    use pn_core::types::{InkTool, Stroke};
+
+    fn line(n: usize) -> Stroke {
+        let points: Vec<f64> = (0..n).flat_map(|i| [i as f64 * 10.0, 0.0, 0.5]).collect();
+        Stroke { id: "s".into(), tool: InkTool::Pen, color: "#000".into(), size: 2.0, bbox: super::bbox_of(&points), points, extra: Default::default() }
+    }
+
+    #[test]
+    fn untouched_stroke_stays() {
+        assert!(cut_stroke(&line(11), 50.0, 40.0, 5.0).is_none());
+    }
+
+    #[test]
+    fn middle_cut_gives_two_pieces_ending_on_the_circle() {
+        let pieces = cut_stroke(&line(11), 50.0, 0.0, 4.0).unwrap();
+        assert_eq!(pieces.len(), 2);
+        // r = 4 + Breite/2 = 5: Schnitt bei x = 45 und x = 55
+        let a = &pieces[0];
+        assert_eq!(a[a.len() - 3], 45.0);
+        assert_eq!(pieces[1][0], 55.0);
+        assert_eq!(pieces[1][pieces[1].len() - 3], 100.0);
+    }
+
+    #[test]
+    fn cut_between_sparse_points_still_splits() {
+        // Punkte nur bei 0 und 100: der Kreis liegt zwischen ihnen.
+        let mut s = line(2);
+        s.points = vec![0.0, 0.0, 0.5, 100.0, 0.0, 0.5];
+        let pieces = cut_stroke(&s, 50.0, 0.0, 4.0).unwrap();
+        assert_eq!(pieces.len(), 2);
+    }
+
+    #[test]
+    fn erasing_an_end_or_everything() {
+        let end = cut_stroke(&line(11), 0.0, 0.0, 4.0).unwrap();
+        assert_eq!(end.len(), 1);
+        assert_eq!(end[0][0], 5.0);
+        assert!(cut_stroke(&line(3), 10.0, 0.0, 30.0).unwrap().is_empty());
+    }
 }

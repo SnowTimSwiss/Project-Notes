@@ -485,9 +485,6 @@ impl MeshCache {
     pub fn retain(&mut self, ids: &std::collections::HashSet<&str>) {
         self.map.retain(|k, _| ids.contains(k.as_str()));
     }
-    pub fn clear(&mut self) {
-        self.map.clear();
-    }
 }
 
 #[cfg(test)]

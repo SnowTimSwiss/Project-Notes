@@ -80,7 +80,16 @@ pub fn style_shapes(st: &mut State, stroke: Option<String>, fill: Option<Option<
 
 #[derive(Clone)]
 enum Gesture {
-    Ink { points: Vec<[f64; 3]>, tool: InkTool, color: String, size: f64 },
+    Ink {
+        points: Vec<[f64; 3]>,
+        tool: InkTool,
+        color: String,
+        size: f64,
+        /// Seit wann (Zeit) und wo der Stift ruhig steht – für die Formerkennung.
+        still: (f64, [f64; 2]),
+        /// Erkannte Form beim Halten (`Some(leer)` = geprüft, keine Form).
+        snap: Option<Vec<f64>>,
+    },
     Erase,
     Lasso(Vec<[f64; 2]>),
     Shape { start: (f64, f64), cur: (f64, f64) },
@@ -107,12 +116,26 @@ struct TextCache {
     doc: Arc<richtext::RichDoc>,
 }
 
+/// So lange muss der Stift am Strichende ruhig stehen, bis die Formerkennung greift.
+const SHAPE_HOLD: f64 = 0.5;
+
+/// Erkannte Form eines Rohstrichs als Tintenpunkte (Druck = Mittel des Strichs).
+fn recognized_ink(points: &[[f64; 3]]) -> Option<Vec<f64>> {
+    let (shape, outline) = crate::ink::recognize::recognize(points)?;
+    let pressure = points.iter().map(|p| p[2]).sum::<f64>() / points.len() as f64;
+    Some(crate::ink::recognize::to_ink(shape, &outline, pressure))
+}
+
 #[derive(Default)]
 pub struct Canvas {
     gesture: Option<Gesture>,
     /// Welches Zeigergerät die laufende Geste führt (Touch-ID, Stift oder Maus).
     gesture_device: Option<PenKind>,
     erased: Vec<Arc<Stroke>>,
+    /// Teilradierer: in dieser Geste entstandene Reststücke (noch vorhanden).
+    erase_added: Vec<Arc<Stroke>>,
+    /// Letzte Radierposition, um schnelle Bewegungen lückenlos abzufahren.
+    erase_last: Option<(f64, f64)>,
     touches: HashMap<u64, Pos2>,
     pen_active_until: f64,
     pen_hover: bool,
@@ -131,6 +154,8 @@ pub struct Canvas {
     pub editor: Option<Editor>,
     /// `paint_print` zeichnet nur die Tinte (Transkription einzelner Handschriftblöcke).
     pub print_ink_only: bool,
+    /// PDF-Export: Tinte nicht zeichnen (sie kommt als Vektor ins PDF).
+    pub print_skip_ink: bool,
     pub clip: Clip,
     /// Lage aller gezeichneten Texte (Schlüssel: Element-ID bzw. „ID:Zeile:Spalte“) — nur für
     /// Trefferprüfungen, gezeichnet wird jedes Bild neu.
@@ -155,6 +180,9 @@ pub struct Canvas {
     audio_prefs: AudioPrefs,
     /// Lautstärkeregler über dem Lautsprecher (Mitte des Symbols, Zoom, sichtbar bis).
     audio_volume_popup: Option<(Pos2, f32, f64)>,
+    /// Wellenformen der Aufnahmen (Schlüssel wie beim Player; `None` = wird berechnet).
+    waves: HashMap<String, Option<Arc<Vec<f32>>>>,
+    waves_rx: Option<(std::sync::mpsc::Sender<(String, Vec<f32>)>, std::sync::mpsc::Receiver<(String, Vec<f32>)>)>,
     /// Offenes ⋮-Menü eines Players.
     audio_menu: Option<AudioMenu>,
 }
@@ -520,7 +548,7 @@ impl Canvas {
         }
 
         // Eingaben zuerst, damit das Bild den neuesten Stand zeigt.
-        let resp = ui.interact(rect, ui.id().with("stage"), Sense::click_and_drag());
+        let resp = ui.interact(rect, ui.scope_id().with("stage"), Sense::click_and_drag());
         self.reconcile_editor(st);
         self.handle_input(ui, st, env, rect, pen);
         self.reconcile_editor(st);
@@ -559,6 +587,21 @@ impl Canvas {
             pdf.end_frame();
         }
 
+        // Formerkennung: Stift am Strichende ruhig gehalten → saubere Form als Vorschau.
+        if st.shape_recognition {
+            let now = ui.input(|i| i.time);
+            if let Some(Gesture::Ink { points, still, snap, .. }) = &mut self.gesture {
+                let held = now - still.0;
+                if held >= SHAPE_HOLD {
+                    if snap.is_none() {
+                        *snap = Some(recognized_ink(points).unwrap_or_default());
+                    }
+                } else {
+                    ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(SHAPE_HOLD - held + 0.01));
+                }
+            }
+        }
+
         // Tinte über den Elementen
         self.sync_ink(st);
         if let Some(r) = &self.renderer {
@@ -569,8 +612,11 @@ impl Canvas {
                 scene.zoom = v.zoom as f32;
                 scene.invert = dark;
                 match &self.gesture {
-                    Some(Gesture::Ink { points, tool, color, size }) if points.len() >= 2 => {
-                        let flat: Vec<f64> = points.iter().flat_map(|p| [round2(p[0]), round2(p[1]), (p[2] * 1000.0).round() / 1000.0]).collect();
+                    Some(Gesture::Ink { points, tool, color, size, snap, .. }) if points.len() >= 2 => {
+                        let flat: Vec<f64> = match snap {
+                            Some(s) if !s.is_empty() => s.clone(),
+                            _ => points.iter().flat_map(|p| [round2(p[0]), round2(p[1]), (p[2] * 1000.0).round() / 1000.0]).collect(),
+                        };
                         let s = Stroke { id: "live".into(), tool: *tool, color: color.clone(), size: *size, points: flat, bbox: [0.0; 4], extra: Default::default() };
                         let mut m = mesh_for_stroke(&s, false);
                         // Die Vorschau in Seitenkoordinaten wie die festen Striche.
@@ -647,7 +693,7 @@ impl Canvas {
             busy = pdf.busy();
         }
         // Tinte zuoberst, wie auf dem Bildschirm.
-        if let Some(d) = st.doc.as_ref() {
+        if let Some(d) = st.doc.as_ref().filter(|_| !self.print_skip_ink) {
             for s in &d.strokes {
                 let m = mesh_for_stroke(s, true);
                 if m.indices.is_empty() {
@@ -987,7 +1033,7 @@ impl Canvas {
                         rect_stroke_inside(painter, br, 1.0, if hov { p.text } else { p.divider });
                         text(ui, painter, br.center(), Align2::CENTER_CENTER, label, theme::body(12.0 * z), p.text);
                         if hov {
-                            ui.interact(br, egui::Id::new(("tblctl", &t.id, i)), Sense::hover()).tip(tip);
+                            ui.interact(br, egui::Id::unique(("tblctl", &t.id, i)), Sense::hover()).tip(tip);
                         }
                         self.table_ctl.push((br, t.id.clone(), i as u8));
                         bx = br.right() + 4.0 * z;
@@ -1111,11 +1157,29 @@ impl Canvas {
                 // Dauer gerundet; die Position springt am Ende auf die Dauer.
                 let shown = if pos >= dur - 0.5 { dur.round() } else { pos.floor() };
                 text(ui, painter, l.time, Align2::LEFT_CENTER, &format!("{} / {}", clock(shown), clock(dur.round())), theme::body(13.0 * z), fg);
-                painter.rect_filled(l.track, 2.0 * z, track_c);
-                if dur > 0.0 && pos > 0.0 {
-                    let x = l.track.left() + l.track.width() * (pos / dur).clamp(0.0, 1.0) as f32;
-                    painter.rect_filled(Rect::from_min_max(l.track.min, pos2(x, l.track.bottom())), 2.0 * z, fg);
-                    painter.circle_filled(pos2(x, l.track.center().y), 5.0 * z, fg);
+                let frac = if dur > 0.0 { (pos / dur).clamp(0.0, 1.0) as f32 } else { 0.0 };
+                if let Some(wave) = self.wave(ui, st, section, &a.asset, &key) {
+                    // Wellenform statt Balken: gespielter Teil in Textfarbe.
+                    let n = wave.len().max(1);
+                    let step = l.track.width() / n as f32;
+                    let h = 18.0 * z;
+                    for (i, v) in wave.iter().enumerate() {
+                        let x = l.track.left() + (i as f32 + 0.5) * step;
+                        let bh = (v * h).max(2.0 * z);
+                        let played = (i as f32 + 0.5) / n as f32 <= frac && pos > 0.0;
+                        painter.rect_filled(Rect::from_center_size(pos2(x, l.track.center().y), vec2((step * 0.6).max(1.0), bh)), 1.0 * z, if played { fg } else { track_c });
+                    }
+                    if pos > 0.0 {
+                        let x = l.track.left() + l.track.width() * frac;
+                        painter.rect_filled(Rect::from_center_size(pos2(x, l.track.center().y), vec2(1.5 * z, h + 2.0 * z)), 0.0, fg);
+                    }
+                } else {
+                    painter.rect_filled(l.track, 2.0 * z, track_c);
+                    if dur > 0.0 && pos > 0.0 {
+                        let x = l.track.left() + l.track.width() * frac;
+                        painter.rect_filled(Rect::from_min_max(l.track.min, pos2(x, l.track.bottom())), 2.0 * z, fg);
+                        painter.circle_filled(pos2(x, l.track.center().y), 5.0 * z, fg);
+                    }
                 }
                 // Lautsprecher (Klick: stumm; darüber fahren: Regler) und Menü wie bei Chromium.
                 let silent = self.audio_prefs.muted || self.audio_prefs.volume <= 0.0;
@@ -1130,6 +1194,27 @@ impl Canvas {
                 }
             }
         }
+    }
+
+    /// Wellenform einer Aufnahme; beim ersten Mal im Hintergrund berechnet.
+    fn wave(&mut self, ui: &Ui, st: &State, section: &str, asset: &str, key: &str) -> Option<Arc<Vec<f32>>> {
+        let (tx, rx) = self.waves_rx.get_or_insert_with(std::sync::mpsc::channel);
+        for (k, w) in rx.try_iter() {
+            self.waves.insert(k, if w.is_empty() { None } else { Some(Arc::new(w)) });
+        }
+        if let Some(w) = self.waves.get(key) {
+            return w.clone();
+        }
+        self.waves.insert(key.to_string(), None);
+        if let Ok(path) = st.vault.asset_file(section, asset) {
+            let (tx, key, ctx) = (tx.clone(), key.to_string(), ui.ctx().clone());
+            std::thread::spawn(move || {
+                let w = crate::audio::load_clip(&path).map(|c| crate::audio::waveform(&c, 26)).unwrap_or_default();
+                let _ = tx.send((key, w));
+                ctx.request_repaint();
+            });
+        }
+        None
     }
 
     fn image_texture(&mut self, ui: &Ui, st: &State, section: &str, asset: &str) -> Option<egui::TextureHandle> {
@@ -1354,18 +1439,39 @@ impl Canvas {
         }
     }
 
-    fn start_ink(&mut self, st: &State, px: f64, py: f64, pressure: f64) {
+    fn start_ink(&mut self, st: &State, px: f64, py: f64, pressure: f64, time: f64) {
         let hl = st.tool == Tool::Highlighter;
         self.gesture = Some(Gesture::Ink {
             points: vec![[px, py, pressure]],
             tool: if hl { InkTool::Highlighter } else { InkTool::Pen },
             color: if hl { st.highlighter_color.clone() } else { st.pen_color.clone() },
             size: if hl { st.pen_size * 5.5 } else { st.pen_size },
+            still: (time, [px, py]),
+            snap: None,
         });
+    }
+
+    fn begin_erase(&mut self, st: &mut State, px: f64, py: f64) {
+        self.gesture = Some(Gesture::Erase);
+        self.erase_last = None;
+        self.erase_added.clear();
+        self.erase_at(st, px, py);
     }
 
     fn erase_at(&mut self, st: &mut State, px: f64, py: f64) {
         let radius = 11.0 / st.viewport.zoom;
+        if st.eraser_partial {
+            // Den Weg seit der letzten Position in kleinen Schritten abfahren.
+            let (lx, ly) = self.erase_last.unwrap_or((px, py));
+            let dist = ((px - lx).powi(2) + (py - ly).powi(2)).sqrt();
+            let steps = ((dist / (radius * 0.5)).ceil() as usize).clamp(1, 200);
+            for i in 1..=steps {
+                let t = i as f64 / steps as f64;
+                self.cut_at(st, lx + (px - lx) * t, ly + (py - ly) * t, radius);
+            }
+            self.erase_last = Some((px, py));
+            return;
+        }
         let Some(doc) = &st.doc else { return };
         let hits: Vec<Arc<Stroke>> = doc.strokes.iter().filter(|s| stroke_hits_point(s, px, py, radius)).cloned().collect();
         if hits.is_empty() {
@@ -1373,6 +1479,38 @@ impl Canvas {
         }
         self.erased.extend(hits.iter().cloned());
         st.apply_silently(&hits.into_iter().map(Op::DelStroke).collect::<Vec<_>>());
+    }
+
+    /// Teilradierer an einer Stelle: getroffene Striche durch ihre Reststücke ersetzen.
+    fn cut_at(&mut self, st: &mut State, px: f64, py: f64, radius: f64) {
+        let Some(doc) = &st.doc else { return };
+        let mut ops = Vec::new();
+        // Grobe Vorauswahl über den Rahmen; cut_stroke prüft genau (auch zwischen weit
+        // auseinanderliegenden Punkten).
+        let near = |s: &&Arc<Stroke>| {
+            let pad = radius + s.size;
+            let [x0, y0, x1, y1] = s.bbox;
+            px >= x0 - pad && px <= x1 + pad && py >= y0 - pad && py <= y1 + pad
+        };
+        for s in doc.strokes.iter().filter(near) {
+            let Some(pieces) = super::doc::cut_stroke(s, px, py, radius) else { continue };
+            ops.push(Op::DelStroke(s.clone()));
+            // Ein Stück aus dieser Geste verschwindet wieder; sonst ist es ein ursprünglicher Strich.
+            if let Some(i) = self.erase_added.iter().position(|a| Arc::ptr_eq(a, s)) {
+                self.erase_added.remove(i);
+            } else {
+                self.erased.push(s.clone());
+            }
+            for flat in pieces {
+                let bbox = super::doc::bbox_of(&flat);
+                let piece = Arc::new(Stroke { id: super::doc::new_id(), tool: s.tool, color: s.color.clone(), size: s.size, points: flat, bbox, extra: s.extra.clone() });
+                self.erase_added.push(piece.clone());
+                ops.push(Op::AddStroke(piece));
+            }
+        }
+        if !ops.is_empty() {
+            st.apply_silently(&ops);
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1391,14 +1529,13 @@ impl Canvas {
                 self.gesture_device = Some(e.kind);
                 st.editing_id = None;
                 if st.tool == Tool::Eraser || e.kind == PenKind::Eraser {
-                    self.gesture = Some(Gesture::Erase);
-                    self.erase_at(st, px, py);
+                    self.begin_erase(st, px, py);
                 } else if st.tool == Tool::Shape {
                     self.gesture = Some(Gesture::Shape { start: (px, py), cur: (px, py) });
                 } else if st.tool == Tool::Lasso {
                     self.gesture = Some(Gesture::Lasso(vec![[px, py]]));
                 } else {
-                    self.start_ink(st, px, py, pressure);
+                    self.start_ink(st, px, py, pressure, e.time);
                 }
             }
             PenKind::Touch(id) => {
@@ -1435,11 +1572,10 @@ impl Canvas {
                 match st.tool {
                     Tool::Pen | Tool::Highlighter => {
                         st.editing_id = None;
-                        self.start_ink(st, px, py, 0.5);
+                        self.start_ink(st, px, py, 0.5, e.time);
                     }
                     Tool::Eraser => {
-                        self.gesture = Some(Gesture::Erase);
-                        self.erase_at(st, px, py);
+                        self.begin_erase(st, px, py);
                     }
                     Tool::Lasso => self.gesture = Some(Gesture::Lasso(vec![[px, py]])),
                     Tool::Shape => self.gesture = Some(Gesture::Shape { start: (px, py), cur: (px, py) }),
@@ -1671,7 +1807,14 @@ impl Canvas {
         let mut erase = None;
         let mut marquee: Option<Rect> = None;
         match self.gesture.as_mut() {
-            Some(Gesture::Ink { points, .. }) => points.push([px, py, e.pressure as f64]),
+            Some(Gesture::Ink { points, still, snap, .. }) => {
+                points.push([px, py, e.pressure as f64]);
+                // Kleines Zittern zählt noch als Halten.
+                if (px - still.1[0]).hypot(py - still.1[1]) > 3.0 / zoom {
+                    *still = (e.time, [px, py]);
+                    *snap = None;
+                }
+            }
             Some(Gesture::Erase) => erase = Some((px, py)),
             Some(Gesture::Lasso(pts)) => pts.push([px, py]),
             Some(Gesture::Shape { cur, .. }) => *cur = (px, py),
@@ -1849,8 +1992,8 @@ impl Canvas {
             let ops: Vec<Op> = els.iter().map(|b| Op::UpdEl { before: b.clone(), after: b.clone() }).chain(strokes.iter().map(|s| Op::UpdStroke { before: s.clone(), after: s.clone() })).collect();
             st.apply_silently(&ops);
         }
-        if !self.erased.is_empty() {
-            let back: Vec<Op> = self.erased.drain(..).map(Op::AddStroke).collect();
+        if !self.erased.is_empty() || !self.erase_added.is_empty() {
+            let back: Vec<Op> = self.erase_added.drain(..).map(Op::DelStroke).chain(self.erased.drain(..).map(Op::AddStroke)).collect();
             st.apply_silently(&back);
         }
         self.gesture = None;
@@ -1862,18 +2005,28 @@ impl Canvas {
         self.gesture_device = None;
         let _ = rect;
         match g {
-            Some(Gesture::Ink { points, tool, color, size }) => {
+            Some(Gesture::Ink { points, tool, color, size, still, snap }) => {
                 if points.len() < 2 {
                     return;
                 }
                 let flat: Vec<f64> = points.iter().flat_map(|p| [round2(p[0]), round2(p[1]), (p[2] * 1000.0).round() / 1000.0]).collect();
                 let bbox = bbox_of(&flat);
-                let s = Stroke { id: super::doc::new_id(), tool, color, size, points: flat, bbox, extra: Default::default() };
-                st.commit(vec![Op::AddStroke(Arc::new(s))]);
+                let rough = Arc::new(Stroke { id: super::doc::new_id(), tool, color: color.clone(), size, points: flat, bbox, extra: Default::default() });
+                st.commit(vec![Op::AddStroke(rough.clone())]);
+                // Gehalten und als Form erkannt: als eigener Schritt ersetzen, damit Strg+Z
+                // zum Rohstrich zurückführt.
+                if st.shape_recognition && e.time - still.0 >= SHAPE_HOLD {
+                    let shape = snap.filter(|s| !s.is_empty()).or_else(|| recognized_ink(&points));
+                    if let Some(flat) = shape {
+                        let bbox = bbox_of(&flat);
+                        let clean = Arc::new(Stroke { id: super::doc::new_id(), tool, color, size, points: flat, bbox, extra: Default::default() });
+                        st.commit(vec![Op::DelStroke(rough), Op::AddStroke(clean)]);
+                    }
+                }
             }
             Some(Gesture::Erase) => {
-                if !self.erased.is_empty() {
-                    let ops: Vec<Op> = self.erased.drain(..).map(Op::DelStroke).collect();
+                if !self.erased.is_empty() || !self.erase_added.is_empty() {
+                    let ops: Vec<Op> = self.erased.drain(..).map(Op::DelStroke).chain(self.erase_added.drain(..).map(Op::AddStroke)).collect();
                     // Schon entfernt: nur den Undo-Eintrag anlegen.
                     st.push_undo(ops);
                 }
@@ -2049,7 +2202,7 @@ impl Canvas {
                 self.audio_volume_popup = Some((icon, z, until));
                 ctx.request_repaint_after(std::time::Duration::from_millis(100));
                 let mut set = None;
-                egui::Area::new(egui::Id::new("audio-volume")).order(egui::Order::Foreground).fixed_pos(r.min).show(&ctx, |ui| {
+                egui::Area::new(egui::Id::unique("audio-volume")).order(egui::Order::Foreground).fixed_pos(r.min).show(&ctx, |ui| {
                     let (_, resp) = ui.allocate_exact_size(hit.size(), Sense::click_and_drag());
                     let painter = ui.painter();
                     super::widgets::shadow_sm(painter, r, st.dark);
@@ -2079,7 +2232,7 @@ impl Canvas {
         let mut close = false;
         let mut download = false;
         let mut speed = None;
-        let area = egui::Area::new(egui::Id::new("audio-menu")).order(egui::Order::Foreground).pivot(Align2::RIGHT_TOP).fixed_pos(menu.anchor).show(&ctx, |ui| {
+        let area = egui::Area::new(egui::Id::unique("audio-menu")).order(egui::Order::Foreground).pivot(Align2::RIGHT_TOP).fixed_pos(menu.anchor).show(&ctx, |ui| {
             egui::Frame::popup(ui.style()).fill(p.paper).show(ui, |ui| {
                 ui.set_min_width(190.0);
                 use super::rail::menu_item;

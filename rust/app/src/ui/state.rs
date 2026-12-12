@@ -1,6 +1,6 @@
 //! Zustand der App — Port von `renderer/src/store.ts`.
 
-use super::doc::{bottom_edge, new_id, translate_stroke, Doc, Op};
+use super::doc::{new_id, translate_stroke, Doc, Op};
 use pn_core::settings::Settings;
 use pn_core::types::*;
 use pn_core::vault::{SpaceEntry, Vault};
@@ -73,6 +73,7 @@ pub enum Backstage {
     Info,
     Spaces,
     Assistant,
+    Pen,
     Shortcuts,
 }
 
@@ -128,6 +129,10 @@ pub struct State {
     pub shape_stroke: String,
     pub shape_fill: Option<String>,
     pub shape_width: f64,
+    /// Radierer löscht nur den berührten Teil eines Strichs (sonst ganze Striche).
+    pub eraser_partial: bool,
+    /// Grob gezeichnete Linien, Kreise und Rechtecke beim Absetzen begradigen.
+    pub shape_recognition: bool,
 
     pub selection: Vec<String>,
     pub selected_strokes: Vec<String>,
@@ -225,6 +230,8 @@ impl State {
             shape_stroke: s(prefs.get("shapeStroke"), "#1b1d22"),
             shape_fill: prefs.get("shapeFill").and_then(|v| v.as_str()).map(String::from),
             shape_width: n(prefs.get("shapeWidth"), 0.5, 40.0, 2.0),
+            eraser_partial: prefs.get("eraserPartial").and_then(|v| v.as_bool()).unwrap_or(false),
+            shape_recognition: prefs.get("shapeRecognition").and_then(|v| v.as_bool()).unwrap_or(false),
             selection: Vec::new(),
             selected_strokes: Vec::new(),
             editing_id: None,
@@ -265,6 +272,8 @@ impl State {
             "shapeStroke": self.shape_stroke,
             "shapeFill": self.shape_fill,
             "shapeWidth": self.shape_width,
+            "eraserPartial": self.eraser_partial,
+            "shapeRecognition": self.shape_recognition,
             "ribbonTab": self.ribbon_tab.key(),
         });
         self.settings.set_ui("prefs", prefs);
@@ -341,18 +350,6 @@ impl State {
             self.active_notebook = None;
             self.active_section = None;
         }
-        self.refresh_tree();
-    }
-
-    pub fn move_space(&mut self, id: &str, delta: i32) {
-        let mut entries = self.space_entries();
-        if let Some(i) = entries.iter().position(|e| e.id == id) {
-            let j = (i as i32 + delta).clamp(0, entries.len() as i32 - 1) as usize;
-            let e = entries.remove(i);
-            entries.insert(j, e);
-        }
-        self.settings.set_space_entries(&entries);
-        self.vault.configure_spaces(&entries);
         self.refresh_tree();
     }
 
@@ -581,15 +578,6 @@ impl State {
         }
     }
 
-    pub fn update_el(&mut self, after: PageElement) {
-        let Some(doc) = &self.doc else { return };
-        let Some(before) = doc.element(after.id()).cloned() else { return };
-        if before == after {
-            return;
-        }
-        self.commit(vec![Op::UpdEl { before, after }]);
-    }
-
     pub fn add_text_at(&mut self, x: f64, y: f64) -> String {
         let id = new_id();
         let Some(doc) = &self.doc else { return id };
@@ -798,9 +786,25 @@ impl State {
     }
 
     pub fn create_section(&mut self, parent: &str) -> Option<String> {
+        // Der Abschnitt dieser Ebene, in dem man gerade ist (auch wenn man in einem seiner
+        // Unterabschnitte steht): der neue kommt direkt darunter statt ans Ende.
+        let anchor = self.active_section.as_deref().and_then(|a| {
+            let rest = a.strip_prefix(parent)?.strip_prefix('/')?;
+            let first = rest.split('/').next()?;
+            Some(format!("{parent}/{first}"))
+        });
         match self.vault.create_section(parent, "Neuer Abschnitt") {
             Ok(p) => {
                 self.refresh_tree();
+                if let Some(anchor) = anchor {
+                    let sibs: Vec<String> = match self.tree.find_notebook(parent) {
+                        Some(nb) => nb.sections.iter().map(|s| s.path.clone()).collect(),
+                        None => self.tree.find_section(parent).map(|s| s.sections.iter().map(|c| c.path.clone()).collect()).unwrap_or_default(),
+                    };
+                    if let Some(order) = insert_after(&sibs, &p, &anchor) {
+                        self.set_order(parent, order);
+                    }
+                }
                 self.set_active_section(Some(p.clone()));
                 Some(p)
             }
@@ -938,22 +942,6 @@ impl State {
         let _ = self.vault.set_color(path, color);
         self.refresh_tree();
     }
-
-    pub fn add_audio(&mut self, asset: String, duration: f64) {
-        let Some(doc) = &self.doc else { return };
-        let y = bottom_edge(&doc.page.elements) + 28.0;
-        let el = PageElement::Audio(AudioElement {
-            id: new_id(),
-            x: 40.0,
-            y,
-            z: doc.top_z(),
-            asset,
-            duration,
-            created: now_iso(),
-            extra: Default::default(),
-        });
-        self.add_elements(vec![el]);
-    }
 }
 
 fn system_prefers_dark() -> bool {
@@ -992,4 +980,28 @@ pub fn percent_decode(s: &str) -> String {
         i += 1;
     }
     String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Reihenfolge (Namen) mit `new` direkt hinter `anchor`; `None`, wenn eines fehlt oder es schon
+/// so steht.
+pub fn insert_after(siblings: &[String], new: &str, anchor: &str) -> Option<Vec<String>> {
+    let mut v: Vec<String> = siblings.iter().filter(|s| s.as_str() != new).cloned().collect();
+    let at = v.iter().position(|s| s == anchor)? + 1;
+    siblings.iter().position(|s| s == new)?;
+    if siblings.get(at).map(|s| s == new).unwrap_or(false) {
+        return None;
+    }
+    v.insert(at, new.to_string());
+    Some(v.into_iter().map(|p| p.rsplit('/').next().unwrap_or(&p).to_string()).collect())
+}
+
+#[cfg(test)]
+mod insert_tests {
+    #[test]
+    fn new_section_goes_below_the_current_one() {
+        let s = |v: &[&str]| v.iter().map(|x| format!("S/nb/{x}")).collect::<Vec<_>>();
+        let sibs = s(&["A", "B", "C", "Neu"]);
+        assert_eq!(super::insert_after(&sibs, "S/nb/Neu", "S/nb/A").unwrap(), vec!["A", "Neu", "B", "C"]);
+        assert!(super::insert_after(&s(&["A", "Neu"]), "S/nb/Neu", "S/nb/A").is_none());
+    }
 }

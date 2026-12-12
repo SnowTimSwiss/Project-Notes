@@ -5,7 +5,7 @@ use super::ops::apply_ops;
 use crate::ui::doc::Op;
 use pn_core::vault::Vault;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Change {
     Ops { file: String, ops: Vec<Op>, label: String },
     Created { path: String, label: String },
@@ -24,13 +24,51 @@ impl Change {
 
 const MAX_TURNS: usize = 20;
 
+/// Eine Antwort des Assistenten mit allen ihren Änderungen.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct Turn {
+    /// Zeitpunkt (ISO), für den Hinweis nach einem Neustart.
+    pub at: String,
+    pub changes: Vec<Change>,
+}
+
+/// Bleibt über Neustarts erhalten (`ai-journal.json` im Datenordner), damit „zurücknehmen“
+/// auch nach dem Schliessen noch geht.
 #[derive(Default)]
 pub struct Journal {
-    turns: Vec<Vec<Change>>,
+    turns: Vec<Turn>,
     current: Option<Vec<Change>>,
 }
 
+fn store_path() -> std::path::PathBuf {
+    pn_core::platform::user_data_dir().join("ai-journal.json")
+}
+
 impl Journal {
+    pub fn load() -> Journal {
+        let turns = std::fs::read(store_path()).ok().and_then(|b| serde_json::from_slice::<Vec<Turn>>(&b).ok()).unwrap_or_default();
+        Journal { turns, current: None }
+    }
+
+    /// Schreibt die Antworten atomar (temporäre Datei, dann umbenennen).
+    pub fn save(&self) {
+        let path = store_path();
+        if self.turns.is_empty() {
+            let _ = std::fs::remove_file(&path);
+            return;
+        }
+        let Ok(json) = serde_json::to_vec(&self.turns) else { return };
+        let tmp = path.with_extension("json.tmp");
+        if std::fs::write(&tmp, json).is_ok() {
+            let _ = std::fs::rename(&tmp, &path);
+        }
+    }
+
+    /// Die letzte Antwort mit Änderungen, ohne sie zu entnehmen.
+    pub fn last(&self) -> Option<&Turn> {
+        self.turns.last()
+    }
+
     pub fn begin(&mut self) {
         self.current = Some(Vec::new());
     }
@@ -38,7 +76,7 @@ impl Journal {
         let cur = self.current.take().unwrap_or_default();
         let n = cur.len();
         if n > 0 {
-            self.turns.push(cur);
+            self.turns.push(Turn { at: pn_core::types::now_iso(), changes: cur });
             while self.turns.len() > MAX_TURNS {
                 self.turns.remove(0);
             }
@@ -50,13 +88,11 @@ impl Journal {
             cur.push(c);
         }
     }
-    pub fn clear(&mut self) {
-        self.turns.clear();
-        self.current = None;
-    }
 
     pub fn take_last(&mut self) -> Option<Vec<Change>> {
-        self.turns.pop()
+        let t = self.turns.pop().map(|t| t.changes);
+        self.save();
+        t
     }
 }
 

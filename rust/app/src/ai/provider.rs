@@ -89,15 +89,32 @@ fn agent(timeout: Option<Duration>) -> ureq::Agent {
         .into()
 }
 
-fn describe_error(err: &ureq::Error, base: &str) -> String {
+fn describe_error(err: &ureq::Error, kind: &str, base: &str) -> String {
     let msg = err.to_string();
     let refused = matches!(err, ureq::Error::Io(e) if e.kind() == std::io::ErrorKind::ConnectionRefused)
         || matches!(err, ureq::Error::ConnectionFailed | ureq::Error::HostNotFound)
         || msg.contains("Connection refused");
     if refused {
-        return format!("Keine Verbindung zu {base}. Läuft Ollama (`ollama serve`) und stimmt die Adresse in den Einstellungen?");
+        return refused_hint(kind, base);
+    }
+    if matches!(err, ureq::Error::Timeout(_)) {
+        return format!("{base} antwortet nicht rechtzeitig. Ist der Dienst überlastet oder die Verbindung langsam?");
     }
     msg
+}
+
+/// Hinweis bei fehlender Verbindung, passend zum Anbieter: Nur ein lokales Ollama muss man
+/// selbst starten; bei Cloud-Diensten liegt es meist an Netz oder Adresse.
+fn refused_hint(kind: &str, base: &str) -> String {
+    let local = ["localhost", "127.0.0.1", "[::1]", "0.0.0.0"].iter().any(|h| base.contains(h));
+    if kind == "ollama" && local {
+        format!("Keine Verbindung zu {base}. Läuft Ollama (`ollama serve`) und stimmt die Adresse in den Einstellungen?")
+    } else if local {
+        format!("Keine Verbindung zu {base}. Läuft der lokale Modell-Server, und stimmt die Adresse in den Einstellungen?")
+    } else {
+        let host = base.split("://").nth(1).unwrap_or(base).split('/').next().unwrap_or(base);
+        format!("Keine Verbindung zu {host}. Bist du online, und stimmt die Adresse in den Einstellungen?")
+    }
 }
 
 pub struct Provider {
@@ -122,7 +139,7 @@ impl Provider {
         if let Some(k) = &self.api_key {
             req = req.header("Authorization", &format!("Bearer {k}"));
         }
-        req.send(body.to_string().as_bytes()).map_err(|e| describe_error(&e, &self.base))
+        req.send(body.to_string().as_bytes()).map_err(|e| describe_error(&e, &self.kind, &self.base))
     }
 
     pub fn list_models(&self) -> Vec<String> {
@@ -332,4 +349,16 @@ impl Provider {
 
 pub fn cut(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
+}
+
+#[cfg(test)]
+mod hint_tests {
+    use super::refused_hint;
+    #[test]
+    fn hint_matches_provider() {
+        assert!(refused_hint("ollama", "http://localhost:11434").contains("ollama serve"));
+        assert!(!refused_hint("openai", "https://api.groq.com/openai/v1").contains("Ollama"));
+        assert!(refused_hint("openai", "https://api.groq.com/openai/v1").contains("api.groq.com"));
+        assert!(refused_hint("openai", "http://127.0.0.1:1234/v1").contains("lokale"));
+    }
 }

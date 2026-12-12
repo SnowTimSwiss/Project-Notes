@@ -72,6 +72,10 @@ pub struct BackstageView {
     /// „Assistent testen“.
     ai_steps: Option<Vec<crate::ai::agent::ProbeStep>>,
     ai_probe_rx: Option<std::sync::mpsc::Receiver<Vec<crate::ai::agent::ProbeStep>>>,
+    /// Zuletzt gemessener Speicher (alle 2 s neu, das Lesen kostet ein wenig).
+    mem: Option<(std::time::Instant, Option<u64>)>,
+    /// Zeigegeräte für die Stiftwahl (`Some(None)` = System liefert den Stift selbst).
+    pen_devices: Option<Option<Vec<String>>>,
 }
 
 fn card<R>(ui: &mut Ui, p: &theme::Palette, add: impl FnOnce(&mut Ui) -> R) -> R {
@@ -129,7 +133,7 @@ impl BackstageView {
         let p = env.pal.clone();
         let full = ui.ctx().content_rect();
         let panel = st.backstage.unwrap_or(Backstage::Info);
-        egui::Area::new(egui::Id::new("backstage")).order(egui::Order::Middle).fixed_pos(full.min).show(ui.ctx(), |ui| {
+        egui::Area::new(egui::Id::unique("backstage")).order(egui::Order::Middle).fixed_pos(full.min).show(ui.ctx(), |ui| {
             let (rect, _) = ui.allocate_exact_size(full.size(), egui::Sense::click());
             let painter = ui.painter().clone();
             painter.rect_filled(rect, 0.0, p.bg);
@@ -150,7 +154,8 @@ impl BackstageView {
                 (Backstage::Info, "Info", "Informationen"),
                 (Backstage::Spaces, "Folder", "Speicherorte"),
                 (Backstage::Assistant, "Spark", "Assistent"),
-                (Backstage::Shortcuts, "Pen", "Tastenkürzel"),
+                (Backstage::Pen, "Pen", "Stift"),
+                (Backstage::Shortcuts, "BulletList", "Tastenkürzel"),
             ] {
                 let row = Rect::from_min_size(pos2(nav.left(), y), vec2(nav.width(), 40.0));
                 let resp = hit(ui, row, ("bs-nav", label));
@@ -191,6 +196,7 @@ impl BackstageView {
                     Backstage::Info => "Informationen",
                     Backstage::Spaces => "Speicherorte",
                     Backstage::Assistant => "Assistent",
+                    Backstage::Pen => "Stift",
                     Backstage::Shortcuts => "Tastenkürzel",
                 };
                 ui.label(RichText::new(title).font(egui::FontId::new(30.0, egui::FontFamily::Name(theme::BOLD.into()))).color(p.text));
@@ -199,6 +205,7 @@ impl BackstageView {
                     Backstage::Info => self.info(ui, st, env),
                     Backstage::Spaces => self.spaces(ui, st, env),
                     Backstage::Assistant => self.assistant(ui, st, env),
+                    Backstage::Pen => self.pen(ui, st, env),
                     Backstage::Shortcuts => {
                         card(ui, &p, |ui| {
                             let rows: Vec<(String, String)> = SHORTCUTS.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
@@ -251,6 +258,73 @@ impl BackstageView {
         card(ui, &p, |ui| {
             card_head(ui, env, "Notebook", "Alle Speicherorte");
             facts(ui, &p, &rows, false);
+        });
+
+        // Diese App: Version und Speicher (zeigt den Unterschied zur Electron-Fassung).
+        if self.mem.map(|(t, _)| t.elapsed() > std::time::Duration::from_secs(2)).unwrap_or(true) {
+            self.mem = Some((std::time::Instant::now(), crate::memstat::process_memory()));
+        }
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs(2));
+        let mem = self.mem.and_then(|(_, m)| m).map(crate::memstat::format_mb).unwrap_or_else(|| "nicht verfügbar".into());
+        let rows = vec![
+            ("Version".to_string(), env!("CARGO_PKG_VERSION").to_string()),
+            ("Arbeitsspeicher".to_string(), mem),
+            ("Prozesse".to_string(), "1".to_string()),
+        ];
+        ui.add_space(18.0);
+        card(ui, &p, |ui| {
+            card_head(ui, env, "Info", "Project Notes");
+            facts(ui, &p, &rows, false);
+        });
+        hint(ui, &p, "Ohne Grafikspeicher. Zum Vergleich: Die Electron-Fassung brauchte mit derselben Seite rund doppelt so viel Arbeitsspeicher, verteilt auf sechs Prozesse.");
+    }
+
+    fn pen(&mut self, ui: &mut Ui, st: &mut State, env: &mut Env) {
+        let p = env.pal.clone();
+        card(ui, &p, |ui| {
+            card_head(ui, env, "Pen", "Zeichnen");
+            let mut changed = false;
+            changed |= ui.checkbox(&mut st.eraser_partial, RichText::new("Teilradierer: nur den berührten Teil eines Strichs löschen").size(13.0).color(p.text)).changed();
+            ui.add_space(6.0);
+            changed |= ui.checkbox(&mut st.shape_recognition, RichText::new("Formen erkennen: Linien, Kreise und Rechtecke beim Absetzen begradigen").size(13.0).color(p.text)).changed();
+            if changed {
+                st.save_prefs();
+            }
+            hint(ui, &p, "Beides lässt sich auch im Register „Zeichnen“ umschalten. Die Formerkennung greift nur bei Strichen, die klar wie eine Form aussehen; Strg+Z macht sie rückgängig.");
+        });
+        ui.add_space(18.0);
+        if self.pen_devices.is_none() {
+            self.pen_devices = Some(crate::shell::pen_devices());
+        }
+        card(ui, &p, |ui| {
+            card_head(ui, env, "Pen", "Stiftgerät");
+            match self.pen_devices.clone().flatten() {
+                None => {
+                    ui.label(RichText::new("Das System liefert die Stiftdaten selbst (Wayland oder Windows); hier ist keine Auswahl nötig.").size(12.5).color(p.dim));
+                }
+                Some(devices) => {
+                    let current = st.settings.ui("penDevice").and_then(|v| v.as_str()).map(String::from);
+                    let mut pick = current.clone();
+                    egui::ComboBox::from_id_salt("pen-device")
+                        .width(420.0)
+                        .selected_text(pick.clone().unwrap_or_else(|| "Automatisch erkennen".into()))
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut pick, None, "Automatisch erkennen");
+                            for d in &devices {
+                                ui.selectable_value(&mut pick, Some(d.clone()), d.as_str());
+                            }
+                        });
+                    if pick != current {
+                        st.settings.set_ui("penDevice", pick.clone().map(serde_json::Value::String).unwrap_or(serde_json::Value::Null));
+                        crate::shell::set_pen_device(pick);
+                    }
+                    ui.add_space(8.0);
+                    if super::widgets::ghost_btn(ui, &p, "Geräte neu suchen", 12.0, 26.0, true).clicked() {
+                        self.pen_devices = None;
+                    }
+                    hint(ui, &p, "Bei mehreren Tabletts oder einem Stift, der als Maus erkannt wird: das Gerät hier wählen. Sein Radierer-Ende wird mit erkannt. Die Wahl gilt sofort.");
+                }
+            }
         });
     }
 
@@ -329,7 +403,7 @@ impl BackstageView {
 
     fn assistant(&mut self, ui: &mut Ui, st: &mut State, env: &mut Env) {
         let p = env.pal.clone();
-        let cfg = self.ai.get_or_insert_with(|| st.settings.ai()).clone();
+        let cfg = self.ai.get_or_insert_with(|| crate::secrets::load_ai(&st.settings)).clone();
         let selected = self.ai_selected.clone().or_else(|| Some(cfg.active_id.clone()));
         let mut next = cfg.clone();
         let mut changed = false;
@@ -517,7 +591,7 @@ impl BackstageView {
             }
         }
         if changed {
-            st.settings.set_ai(&next);
+            crate::secrets::save_ai(&mut st.settings, &next);
             self.ai = Some(next);
         }
     }

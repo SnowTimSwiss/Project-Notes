@@ -138,8 +138,19 @@ impl Assistant {
 
     pub fn new(st: &State) -> Assistant {
         let (bridge_tx, bridge_rx) = channel();
+        // Änderungen aus einer früheren Sitzung lassen sich weiter zurücknehmen.
+        let journal = crate::ai::journal::Journal::load();
+        let mut messages = Vec::new();
+        if let Some(t) = journal.last() {
+            let when = chrono::DateTime::parse_from_rfc3339(&t.at).map(|d| d.with_timezone(&chrono::Local).format("%d.%m. %H:%M").to_string()).unwrap_or_default();
+            messages.push(Msg {
+                user: false,
+                parts: vec![Part::Text(format!("Aus einer früheren Sitzung ({when}): Der Assistent hat deine Notizen geändert."))],
+                changes: Some(Changes { count: t.changes.len(), undone: false, notes: vec![] }),
+            });
+        }
         Assistant {
-            messages: Vec::new(),
+            messages,
             busy: false,
             error: None,
             pending: None,
@@ -148,7 +159,7 @@ impl Assistant {
             focus_input: false,
             was_open: false,
             snapshot: None,
-            conv: Default::default(),
+            conv: Arc::new(Mutex::new(Conversation { journal, ..Default::default() })),
             cancel: None,
             events: None,
             undo_rx: None,
@@ -206,7 +217,7 @@ impl Assistant {
             self.stop();
             self.reset_after = true;
         } else if let Ok(mut c) = self.conv.try_lock() {
-            *c = Conversation::default();
+            c.reset();
         } else {
             self.reset_after = true;
         }
@@ -238,7 +249,7 @@ impl Assistant {
         self.busy = true;
         self.error = None;
 
-        let ai = st.settings.ai();
+        let ai = crate::secrets::load_ai(&st.settings);
         let profile = ai.profiles.iter().find(|p| p.id == ai.active_id).or(ai.profiles.first()).cloned().unwrap_or_else(pn_core::settings::AiProfile::default_local);
         let (tx, rx) = channel();
         self.events = Some(rx);
@@ -332,7 +343,7 @@ impl Assistant {
             if self.reset_after {
                 self.reset_after = false;
                 if let Ok(mut c) = self.conv.lock() {
-                    *c = Conversation::default();
+                    c.reset();
                 }
                 self.messages.clear();
                 self.error = None;
@@ -432,7 +443,7 @@ impl Assistant {
             return;
         }
         let ppp = ui.ctx().pixels_per_point() as f64;
-        let layer = egui::LayerId::new(egui::Order::Background, egui::Id::new("ai-raster"));
+        let layer = egui::LayerId::new(egui::Order::Background, egui::Id::unique("ai-raster"));
         if job.doc.is_none() {
             let doc = if st.current_file.as_deref() == Some(job.file.as_str()) && st.doc.is_some() {
                 Ok(Doc::from_page(st.doc.as_ref().unwrap().to_page()))
@@ -450,7 +461,7 @@ impl Assistant {
             job.section = job.file.rsplit_once('/').map(|(s, _)| s.to_string()).unwrap_or_default();
             let mut slot = Some(doc);
             // Einmal ganz zeichnen, damit die Texthöhen für den belegten Bereich bekannt sind.
-            let mut probe = Ui::new(ui.ctx().clone(), egui::Id::new("ai-raster-probe"), egui::UiBuilder::new().layer_id(layer).max_rect(Rect::from_min_size(pos2(0.0, 0.0), vec2(4000.0, 4000.0))));
+            let mut probe = Ui::new(ui.ctx().clone(), egui::Id::unique("ai-raster-probe"), egui::UiBuilder::new().layer_id(layer).max_rect(Rect::from_min_size(pos2(0.0, 0.0), vec2(4000.0, 4000.0))));
             let pr = probe.max_rect();
             self.canvas.print_ink_only = false;
             self.canvas.paint_print(&mut probe, st, env, &mut slot, &job.section, pr, Viewport { tx: 0.0, ty: 0.0, zoom: 1.0 / ppp });
@@ -471,7 +482,7 @@ impl Assistant {
         let zoom = scale / ppp;
         let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(px[0] as f32 / ppp as f32, px[1] as f32 / ppp as f32));
         let v = Viewport { tx: -view[0] * zoom, ty: -view[1] * zoom, zoom };
-        let mut shot_ui = Ui::new(ui.ctx().clone(), egui::Id::new("ai-raster-shot"), egui::UiBuilder::new().layer_id(layer).max_rect(rect));
+        let mut shot_ui = Ui::new(ui.ctx().clone(), egui::Id::unique("ai-raster-shot"), egui::UiBuilder::new().layer_id(layer).max_rect(rect));
         self.canvas.print_ink_only = job.ink_only;
         let doc = job.doc.as_mut().unwrap();
         let busy = self.canvas.paint_print(&mut shot_ui, st, env, doc, &job.section, rect, v);
@@ -574,7 +585,7 @@ impl Assistant {
                 }
             });
         }
-        let input_id = egui::Id::new("ai-input");
+        let input_id = egui::Id::unique("ai-input");
         let focused = cui.memory(|m| m.has_focus(input_id));
         if focused && cui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
             actions.push(Action::Submit);
@@ -593,7 +604,7 @@ impl Assistant {
             self.focus_input = false;
         }
         // Modell, neuer Chat, Fragen/Stopp
-        let ai = st.settings.ai();
+        let ai = st.settings.ai(); // ohne Schlüssel (pro Frame)
         let bar = cui.allocate_exact_size(vec2(cui.available_width(), 26.0), Sense::hover()).0;
         let mut bui = cui.new_child(egui::UiBuilder::new().max_rect(bar).layout(egui::Layout::right_to_left(egui::Align::Center)));
         {
@@ -629,7 +640,7 @@ impl Assistant {
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 ui.add_enabled_ui(!ai.profiles.is_empty(), |ui| {
                     // `.ai-model-pick:hover`: nur Rand und dunklere Schrift, keine Fläche.
-                    let rect_id = egui::Id::new("ai-model-pick-rect");
+                    let rect_id = egui::Id::unique("ai-model-pick-rect");
                     let hovered = ui.data(|d| d.get_temp::<egui::Rect>(rect_id)).is_some_and(|r| ui.rect_contains_pointer(r));
                     {
                         let v = ui.visuals_mut();
@@ -699,9 +710,9 @@ impl Assistant {
                 Action::Stop => self.stop(),
                 Action::Clear => self.clear(),
                 Action::SetActive(id) => {
-                    let mut ai = st.settings.ai();
+                    let mut ai = crate::secrets::load_ai(&st.settings);
                     ai.active_id = id;
-                    st.settings.set_ai(&ai);
+                    crate::secrets::save_ai(&mut st.settings, &ai);
                 }
                 Action::ConfirmEdits(on) => {
                     self.confirm_edits = on;
@@ -837,6 +848,15 @@ fn prose(ui: &mut Ui, p: &Palette, text_: &str) {
                         ui.label(egui::RichText::new(lines.join("\n")).font(mono(12.0)).color(p.text));
                     });
                 }
+                Block::Math(tex) => {
+                    if !super::mathlayout::show(ui, p.text, &tex, 15.0, w) {
+                        // Nicht setzbar (z. B. Matrix): wie bisher als Unicode.
+                        let mut job = egui::text::LayoutJob::default();
+                        append_inline(&mut job, p, &format!("$${tex}$$"), 13.0, p.text, false);
+                        job.wrap.max_width = w;
+                        ui.label(job);
+                    }
+                }
                 Block::Hr => {
                     let (r, _) = ui.allocate_exact_size(vec2(w, 4.0), Sense::hover());
                     hline(ui.painter(), r.left(), r.right(), r.center().y, 1.0, p.divider);
@@ -904,7 +924,7 @@ fn msg_ui(ui: &mut Ui, p: &Palette, m: &Msg, open: &mut HashSet<String>, actions
             ui.painter().galley(pos2(r.left() + 10.0, r.center().y - g.size().y / 2.0), g, p.dim);
             if !c.undone {
                 let br = Rect::from_min_size(pos2(r.right() - 8.0 - 84.0, r.center().y - 10.0), vec2(84.0, 20.0));
-                let resp = ui.interact(br, ui.id().with(("ai-undo", r.min.y as i32)), Sense::click());
+                let resp = ui.interact(br, ui.scope_id().with(("ai-undo", r.min.y as i32)), Sense::click());
                 ui.painter().rect_filled(br, 0.0, p.paper);
                 rect_stroke_inside(ui.painter(), br, 1.0, if resp.hovered() { p.accent } else { p.divider });
                 text(ui, ui.painter(), br.center(), Align2::CENTER_CENTER, "zurücknehmen", theme::body(11.5), p.text);

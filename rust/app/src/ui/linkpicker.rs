@@ -164,7 +164,7 @@ impl LinkPicker {
         let mut chosen: Option<usize> = if enter && !rows.is_empty() { Some(self.index.min(rows.len() - 1)) } else { None };
         let mut close = esc;
 
-        egui::Area::new(egui::Id::new("linkpicker-backdrop")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ui.ctx(), |ui| {
+        egui::Area::new(egui::Id::unique("linkpicker-backdrop")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ui.ctx(), |ui| {
             let (bg, bresp) = ui.allocate_exact_size(screen.size(), Sense::click());
             ui.painter().rect_filled(bg, 0.0, Color32::from_rgba_unmultiplied(32, 30, 29, 56));
             let w = 560.0f32.min(screen.width() * 0.92);
@@ -191,12 +191,12 @@ impl LinkPicker {
             let resp = ui.put(
                 ir,
                 egui::TextEdit::singleline(&mut self.query)
-                    .id(egui::Id::new("linkpicker-input"))
+                    .id(egui::Id::unique("linkpicker-input"))
                     .frame(egui::Frame::NONE)
                     .font(theme::body(15.0))
                     .hint_text(egui::RichText::new(hint).color(p.dim))
                     .margin(egui::Margin::ZERO)
-                    .vertical_align(egui::Align::Center),
+                    .align(egui::Align2::LEFT_CENTER),
             );
             resp.request_focus();
             if resp.changed() {
@@ -266,7 +266,7 @@ impl LinkPicker {
         if close {
             st.link_picker = None;
             self.prepared = false;
-            ui.ctx().memory_mut(|m| m.surrender_focus(egui::Id::new("linkpicker-input")));
+            ui.ctx().memory_mut(|m| m.surrender_focus(egui::Id::unique("linkpicker-input")));
         }
     }
 }

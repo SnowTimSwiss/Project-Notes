@@ -5,6 +5,8 @@ pub mod backstage;
 pub mod chatmd;
 pub mod canvas;
 pub mod doc;
+pub mod dnd;
+pub mod mathlayout;
 pub mod editor;
 pub mod icons;
 mod icons_data;
@@ -97,6 +99,7 @@ pub struct Env {
 }
 
 pub struct App {
+    keys_migrated: bool,
     st: State,
     env: Env,
     ribbon: ribbon::Ribbon,
@@ -133,6 +136,8 @@ impl App {
         crate::mark("Schriften");
         let mut st = State::new();
         crate::mark("State::new");
+        crate::secrets::init(&st.settings);
+        crate::shell::set_pen_device(st.settings.ui("penDevice").and_then(|v| v.as_str()).map(String::from));
         // Ist die App beim letzten Mal abgestürzt (Marke aus on_crash), einmal darauf hinweisen.
         let marker = pn_core::platform::user_data_dir().join("crashed");
         if std::fs::remove_file(&marker).is_ok() {
@@ -141,6 +146,7 @@ impl App {
         let pal = if st.dark { Palette::dark() } else { Palette::light() };
         let ai = assistant::Assistant::new(&st);
         App {
+            keys_migrated: false,
             env: Env {
                 pal,
                 icons: icons::Icons::default(),
@@ -335,7 +341,7 @@ impl App {
         hline(painter, r.left(), r.right(), r.bottom() - 1.0, 1.0, p.accent);
         put(painter, g, pos2(r.left() + 14.0, r.center().y), Align2::LEFT_CENTER);
         let mut x = r.right() - 14.0;
-        let mut ghost = |ui: &mut Ui, label: &str, id: &str, x: &mut f32| -> bool {
+        let ghost = |ui: &mut Ui, label: &str, id: &str, x: &mut f32| -> bool {
             let w = text_width(ui, label, theme::body(12.0)) + 16.0;
             let br = Rect::from_min_size(pos2(*x - w, r.center().y - 12.0), vec2(w, 24.0));
             *x -= w + 10.0;
@@ -389,7 +395,7 @@ impl App {
             ui.painter().galley(r.center() - gs / 2.0, g, p.text);
             resp.clicked()
         };
-        let area = egui::Area::new(egui::Id::new("update-banner")).order(egui::Order::Foreground).pivot(Align2::LEFT_BOTTOM).fixed_pos(pos2(screen.left() + 16.0, screen.bottom() - 16.0));
+        let area = egui::Area::new(egui::Id::unique("update-banner")).order(egui::Order::Foreground).pivot(Align2::LEFT_BOTTOM).fixed_pos(pos2(screen.left() + 16.0, screen.bottom() - 16.0));
         let resp = area.show(ui.ctx(), |ui| {
             let shadow = egui::Shadow { offset: [0, 3], blur: 10, spread: 0, color: Color32::from_black_alpha(if p.dark_mode() { 90 } else { 36 }) };
             egui::Frame::new().fill(p.paper).stroke(egui::Stroke::new(1.0, p.divider)).shadow(shadow).inner_margin(egui::Margin { left: 16, right: 10, top: 8, bottom: 8 }).show(ui, |ui| {
@@ -513,7 +519,7 @@ impl App {
         let mut result = None;
         let dark = self.st.dark;
         // Wie der Import-Dialog: Papier, Rahmen in Textfarbe, Schatten.
-        egui::Area::new(egui::Id::new("confirm-shade")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ui.ctx(), |ui| {
+        egui::Area::new(egui::Id::unique("confirm-shade")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ui.ctx(), |ui| {
             let (bg, _) = ui.allocate_exact_size(screen.size(), egui::Sense::click());
             let painter = ui.painter().clone();
             painter.rect_filled(bg, 0.0, if dark { Color32::from_black_alpha(140) } else { Color32::from_rgba_unmultiplied(32, 30, 29, 56) });
@@ -532,13 +538,13 @@ impl App {
             let ok_g = widgets::galley(ui, &ok, theme::semibold(13.0), Color32::WHITE);
             let ok_w = ok_g.size().x + 28.0;
             let ok_r = Rect::from_min_size(pos2(r.right() - 20.0 - ok_w, by), vec2(ok_w, btn_h));
-            let ok_resp = ui.interact(ok_r, egui::Id::new("confirm-ok"), egui::Sense::click());
+            let ok_resp = ui.interact(ok_r, egui::Id::unique("confirm-ok"), egui::Sense::click());
             painter.rect_filled(ok_r, 0.0, if ok_resp.hovered() { p.accent600 } else { p.accent });
             widgets::put(&painter, ok_g, ok_r.center(), egui::Align2::CENTER_CENTER);
             let c_g = widgets::galley(ui, "Abbrechen", theme::semibold(13.0), p.text);
             let c_w = c_g.size().x + 28.0;
             let c_r = Rect::from_min_size(pos2(ok_r.left() - 8.0 - c_w, by), vec2(c_w, btn_h));
-            let c_resp = ui.interact(c_r, egui::Id::new("confirm-cancel"), egui::Sense::click());
+            let c_resp = ui.interact(c_r, egui::Id::unique("confirm-cancel"), egui::Sense::click());
             if c_resp.hovered() {
                 painter.rect_filled(c_r, 0.0, p.hover);
             }
@@ -874,7 +880,8 @@ impl App {
                     self.jobs.push(Job::Pdf(crate::dialogs::spawn(
                         move || {
                             let Some(dest) = crate::dialogs::save_file("Als PDF exportieren", &name, Some(("PDF", "pdf"))) else { return Ok(None) };
-                            std::fs::write(&dest, export_pdf::build_pdf(&images)).map(|_| Some(dest)).map_err(|e| e.to_string())
+                            let bytes = export_pdf::build_pdf(&images)?;
+                            std::fs::write(&dest, bytes).map(|_| Some(dest)).map_err(|e| e.to_string())
                         },
                         move || ctx.request_repaint(),
                     )));
@@ -901,6 +908,14 @@ impl ShellApp for App {
         if std::env::var_os("PN_DEBUG_PANIC").is_some() && ui.input(|i| i.key_pressed(egui::Key::F12)) {
             panic!("absichtlicher Testabsturz (PN_DEBUG_PANIC)");
         }
+        // Klartext-Schlüssel einmal in den Schlüsselbund verschieben, sobald dessen Probe fertig ist.
+        if !self.keys_migrated {
+            self.keys_migrated = crate::secrets::migrate(&mut self.st.settings);
+            if !self.keys_migrated {
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+            }
+        }
+        crate::secrets::poll(&mut self.st.settings);
         if self.styled_dark != Some(self.st.dark) {
             self.env.pal = if self.st.dark { Palette::dark() } else { Palette::light() };
             theme::apply_style(ui.ctx(), &self.env.pal);

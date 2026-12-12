@@ -4,7 +4,7 @@
 use regex::{Captures, Regex};
 use std::sync::LazyLock;
 
-fn blackboard(c: &str) -> Option<&'static str> {
+pub(crate) fn blackboard(c: &str) -> Option<&'static str> {
     Some(match c {
         "N" => "ℕ",
         "Z" => "ℤ",
@@ -32,6 +32,11 @@ const SYMBOLS: &[(&str, &str)] = &[
     ("upsilon", "υ"), ("phi", "φ"), ("varphi", "φ"), ("chi", "χ"), ("psi", "ψ"), ("omega", "ω"), ("Gamma", "Γ"), ("Delta", "Δ"),
     ("Theta", "Θ"), ("Lambda", "Λ"), ("Xi", "Ξ"), ("Pi", "Π"), ("Sigma", "Σ"), ("Phi", "Φ"), ("Psi", "Ψ"), ("Omega", "Ω"),
 ];
+
+/// Unicode-Zeichen eines TeX-Kommandos (`leq` → „≤“).
+pub(crate) fn symbol(cmd: &str) -> Option<&'static str> {
+    SYMBOLS.iter().find(|(k, _)| *k == cmd).map(|(_, v)| *v)
+}
 
 const SUPER: &[(char, char)] = &[
     ('0', '⁰'), ('1', '¹'), ('2', '²'), ('3', '³'), ('4', '⁴'), ('5', '⁵'), ('6', '⁶'), ('7', '⁷'), ('8', '⁸'), ('9', '⁹'),
@@ -201,6 +206,8 @@ pub enum Block {
     Ol(Vec<String>),
     Code(Vec<String>),
     Hr,
+    /// Abgesetzte Formel (TeX ohne `$$`)
+    Math(String),
 }
 
 re!(HR, r"^(-{3,}|\*{3,}|_{3,})$");
@@ -212,8 +219,43 @@ re!(FENCE, r"^\s*```");
 pub fn blocks_of(text: &str) -> Vec<Block> {
     let mut blocks: Vec<Block> = Vec::new();
     let mut fence = false;
+    // Offene abgesetzte Formel: (Inhalt, schliessendes Zeichen)
+    let mut math: Option<(String, &str)> = None;
     for raw in text.replace("\r\n", "\n").replace('\r', "\n").split('\n') {
         let line = raw.trim_end();
+        if !fence {
+            let t = line.trim();
+            if let Some((body, close)) = &mut math {
+                if let Some(rest) = t.strip_suffix(*close) {
+                    body.push(' ');
+                    body.push_str(rest);
+                    blocks.push(Block::Math(body.trim().to_string()));
+                    math = None;
+                } else {
+                    body.push(' ');
+                    body.push_str(t);
+                }
+                continue;
+            }
+            let mut handled = false;
+            for (open, close) in [("$$", "$$"), ("\\[", "\\]")] {
+                if let Some(rest) = t.strip_prefix(open) {
+                    if let Some(inner) = rest.strip_suffix(close) {
+                        if !inner.trim().is_empty() {
+                            blocks.push(Block::Math(inner.trim().to_string()));
+                            handled = true;
+                        }
+                    } else if !rest.contains(close) {
+                        math = Some((rest.to_string(), close));
+                        handled = true;
+                    }
+                    break;
+                }
+            }
+            if handled {
+                continue;
+            }
+        }
         if FENCE.is_match(line) {
             if fence {
                 fence = false;
@@ -259,6 +301,10 @@ pub fn blocks_of(text: &str) -> Vec<Block> {
             _ => blocks.push(Block::P(vec![line.trim().to_string()])),
         }
     }
+    if let Some((body, close)) = math {
+        let open = if close == "$$" { "$$" } else { "\\[" };
+        blocks.push(Block::P(vec![format!("{open}{body}")]));
+    }
     blocks
 }
 
@@ -272,6 +318,17 @@ mod tests {
         assert_eq!(math_to_unicode("12 $ pro Monat"), "12 $ pro Monat");
         assert_eq!(math_to_unicode("$a_{i}$"), "aᵢ");
         assert_eq!(math_to_unicode("$\\frac{1}{2} \\leq x$"), "(1)/(2) ≤ x");
+    }
+
+    #[test]
+    fn display_math_blocks() {
+        let b = blocks_of("Die Lösung:\n$$x = \\frac{1}{2}$$\nund\n$$\n\\sum_{i=1}^n i\n= 3\n$$\n\\[a^2\\]\nText $$a$$ mitten drin");
+        assert_eq!(b[1], Block::Math("x = \\frac{1}{2}".into()));
+        assert_eq!(b[3], Block::Math("\\sum_{i=1}^n i = 3".into()));
+        assert_eq!(b[4], Block::Math("a^2".into()));
+        assert!(matches!(&b[5], Block::P(_)));
+        // nicht geschlossen: bleibt Text
+        assert!(matches!(&blocks_of("$$x = 1")[0], Block::P(_)));
     }
 
     #[test]

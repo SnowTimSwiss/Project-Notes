@@ -13,6 +13,7 @@ const ROW_H: f32 = 61.0;
 pub struct PageList {
     renaming: Option<(String, String)>,
     scroll: f32,
+    dnd: super::dnd::Dnd,
 }
 
 /// Heute: Uhrzeit, sonst Tag.Monat (wie `toLocale…('de-CH')`).
@@ -70,7 +71,7 @@ impl PageList {
         let list = Rect::from_min_max(pos2(rect.left(), head.bottom()), pos2(rect.right(), foot.top()));
         let lp = ui.painter_at(list);
         let mut actions = Vec::new();
-        let bg = ui.interact(list, ui.id().with("page-list-bg"), Sense::click());
+        let bg = ui.interact(list, ui.scope_id().with("page-list-bg"), Sense::click());
         bg.pn_menu(&p, None, |ui| {
             if menu_item(ui, "Neue Seite", false, &p) {
                 actions.push(Action::Add);
@@ -90,7 +91,19 @@ impl PageList {
         self.scroll = self.scroll.clamp(0.0, max_scroll);
 
         let released = ui.input(|i| i.pointer.any_released());
+        let pointer = ui.input(|i| i.pointer.hover_pos());
         let mut y = list.top() - self.scroll;
+        self.dnd.begin_frame();
+        if env.drag_page.is_none() {
+            self.dnd.drag = None;
+        }
+        // Wo die gezogene Seite landen würde (vor dem Zeichnen, aus der Lage des vorigen Bilds).
+        let drop_at = if ui.rect_contains_pointer(list) { self.dnd.target(&section.path, pointer) } else { None };
+        let invisible = {
+            let mut lp = lp.clone();
+            lp.set_invisible();
+            lp
+        };
         if st.just_created_page.is_some() && self.renaming.as_ref().map(|r| Some(&r.0) != st.just_created_page.as_ref()).unwrap_or(true) {
             let f = st.just_created_page.clone().unwrap();
             if let Some(pg) = section.pages.iter().find(|pg| pg.file == f) {
@@ -99,28 +112,25 @@ impl PageList {
         }
         for pg in &section.pages {
             let row = Rect::from_min_max(pos2(list.left(), y), pos2(list.right(), y + ROW_H - 1.0));
-            let vis = row.intersect(list);
+            self.dnd.record(&section.path, &pg.file, y, ROW_H);
             y += ROW_H;
+            // Beim Ziehen rücken die anderen Seiten zur Seite; die gezogene hinterlässt eine Lücke.
+            let shift = if ui.rect_contains_pointer(list) || self.dnd.drag.is_none() { self.dnd.shift(ui.ctx(), &section.path, &pg.file, pointer) } else { self.dnd.shift(ui.ctx(), &section.path, &pg.file, None) };
+            let row = row.translate(egui::vec2(0.0, shift));
+            let lp = if self.dnd.is_dragging(&pg.file) { &invisible } else { &lp };
+            let vis = row.intersect(list);
             if vis.height() <= 0.0 {
                 continue;
             }
             let current = st.current_file.as_deref() == Some(pg.file.as_str());
-            let resp = ui.interact(vis, ui.id().with(("page", &pg.file)), Sense::click_and_drag());
+            let resp = ui.interact(vis, ui.scope_id().with(("page", &pg.file)), Sense::click_and_drag());
             if current {
                 lp.rect_filled(row, 0.0, p.accent_tint);
                 lp.rect_filled(Rect::from_min_max(row.min, pos2(row.left() + 3.0, row.bottom())), 0.0, p.accent);
             } else if resp.hovered() {
                 lp.rect_filled(row, 0.0, p.hover);
             }
-            hline(&lp, row.left(), row.right(), row.bottom(), 1.0, p.divider_soft);
-            if env.drag_page.as_ref().map(|d| d != &pg.file).unwrap_or(false) && ui.rect_contains_pointer(vis) {
-                hline(&lp, row.left(), row.right(), row.top(), 2.0, p.accent);
-                if released {
-                    if let Some(from) = env.drag_page.take() {
-                        actions.push(Action::Reorder(from, pg.file.clone()));
-                    }
-                }
-            }
+            hline(lp, row.left(), row.right(), row.bottom(), 1.0, p.divider_soft);
             let renaming = self.renaming.as_ref().map(|r| r.0 == pg.file).unwrap_or(false);
             if renaming {
                 let r = Rect::from_min_max(pos2(row.left() + 8.0, row.center().y - 13.0), pos2(row.right() - 8.0, row.center().y + 13.0));
@@ -142,6 +152,7 @@ impl PageList {
             }
             if resp.drag_started() && !renaming {
                 env.drag_page = Some(pg.file.clone());
+                self.dnd.start(&section.path, &pg.file, &pg.title, row, ui.input(|i| i.pointer.press_origin()));
             }
             if resp.clicked() && !renaming {
                 actions.push(Action::Open(pg.file.clone()));
@@ -167,8 +178,20 @@ impl PageList {
             });
         }
         if released {
+            if let (Some(from), Some((fi, ti))) = (env.drag_page.clone(), drop_at) {
+                if fi != ti && self.dnd.is_dragging(&from) {
+                    if let Some(target) = section.pages.get(ti) {
+                        actions.push(Action::Reorder(from, target.file.clone()));
+                        env.drag_page = None;
+                        self.dnd.dropped();
+                    }
+                }
+            }
             // Zug ausserhalb jeder Ablagestelle: verwerfen (nach der Abschnittsliste, die zuerst dran war).
             env.drag_page_release = true;
+        }
+        if env.drag_page.is_some() && !released {
+            self.dnd.paint_ghost(ui.ctx(), &p);
         }
 
         let add = Rect::from_min_max(pos2(foot.left() + 12.0, foot.top() + 9.0), pos2(foot.right() - 12.0, foot.bottom() - 8.0));

@@ -7,6 +7,8 @@ mod dialogs;
 mod assets;
 mod ink;
 mod instance;
+mod memstat;
+mod secrets;
 mod shell;
 mod ui;
 mod updater;

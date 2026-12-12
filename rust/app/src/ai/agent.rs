@@ -198,8 +198,10 @@ Wenn du etwas schreiben oder anlegen sollst:
 ";
 
 const PROMPT_TAIL: &str = "Antworte knapp und auf Deutsch, solange die Frage nicht in einer anderen Sprache kommt.
-Mathematik schreibst du als Zeichen, nicht als LaTeX: ℕ ℤ ℚ ℝ, ≤ ≥ ≠ ∈ ⊆ ∪ ∩ → ∀ ∃ ∞, x²,
-aᵢ. Kein $…$ und kein \\mathbb{N}.";
+Mathematik im Fliesstext und in Notizen (create_page, edit_page) schreibst du als Zeichen,
+nicht als LaTeX: ℕ ℤ ℚ ℝ, ≤ ≥ ≠ ∈ ⊆ ∪ ∩ → ∀ ∃ ∞, x², aᵢ. Kein $…$ und kein \\mathbb{N}.
+Nur im Chat darfst du eine grössere Formel (Bruch, Wurzel, Summe, Integral) als eigene Zeile
+in $$…$$ setzen, zum Beispiel $$x = \\frac{-b \\pm \\sqrt{b^2-4ac}}{2a}$$; sie wird dann gesetzt.";
 
 pub fn system_prompt(ctx: &EditorContext) -> String {
     format!("{PROMPT_HEAD}\n{}\n\n{PROMPT_TAIL}", situation(ctx).join("\n"))
@@ -263,6 +265,14 @@ pub struct Conversation {
     pub history: Vec<ChatMessage>,
     pub journal: Journal,
     pub search: SearchCache,
+}
+
+impl Conversation {
+    /// Neuer Chat: Verlauf und Suchspeicher leeren, das Rücknahme-Protokoll behalten.
+    pub fn reset(&mut self) {
+        self.history.clear();
+        self.search = SearchCache::default();
+    }
 }
 
 pub struct AskJob {
@@ -363,6 +373,9 @@ pub fn ask(job: AskJob) {
     }
     conv.journal = journal.into_inner().unwrap();
     let count = conv.journal.end();
+    if count > 0 {
+        conv.journal.save();
+    }
     drop(guard);
     if count > 0 {
         send(AiEvent::Changed(count));

@@ -92,7 +92,7 @@ impl Searcher {
 pub fn results_popup(ui: &Ui, env: &Env, st: &State, anchor: Rect, searcher: &Searcher) -> Option<String> {
     let p = &env.pal;
     let mut picked = None;
-    egui::Area::new(egui::Id::new("search-results"))
+    egui::Area::new(egui::Id::unique("search-results"))
         .order(egui::Order::Foreground)
         .fixed_pos(anchor.left_bottom() + vec2(0.0, 4.0))
         .show(ui.ctx(), |ui| {

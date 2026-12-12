@@ -87,7 +87,7 @@ pub fn menu_row(ui: &mut Ui, p: &theme::Palette, label: &str, min_w: f32, h: f32
 }
 
 pub fn hit(ui: &mut Ui, rect: Rect, id: impl std::hash::Hash + std::fmt::Debug) -> Response {
-    ui.interact(rect, ui.id().with(id), Sense::click())
+    ui.interact(rect, ui.scope_id().with(id), Sense::click())
 }
 
 pub fn rect_stroke_inside(painter: &Painter, r: Rect, width: f32, color: Color32) {
@@ -199,7 +199,7 @@ pub fn collapsed_strip(ui: &mut Ui, p: &Palette, rect: Rect, label: &str, right:
 /// Zieh-Griff zum Ändern der Spaltenbreite. Gibt die neue Breite zurück.
 pub fn pane_handle(ui: &mut Ui, p: &Palette, x: f32, top: f32, bottom: f32, width: f32, min: f32, max: f32, right: bool, id: &str) -> Option<f32> {
     let rect = Rect::from_min_max(egui::pos2(x - 3.0, top), egui::pos2(x + 3.0, bottom));
-    let resp = ui.interact(rect, ui.id().with(id), Sense::drag());
+    let resp = ui.interact(rect, ui.scope_id().with(id), Sense::drag());
     if resp.hovered() || resp.dragged() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeColumn);
         ui.painter().rect_filled(rect, 0.0, theme::mix_t(p.accent, 0.35));

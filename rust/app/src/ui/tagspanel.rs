@@ -89,7 +89,7 @@ impl TagsPanel {
         let mut go: Option<String> = None;
         let mut toggle: Option<TagEntry> = None;
 
-        egui::Area::new(egui::Id::new("tagspanel")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ui.ctx(), |ui| {
+        egui::Area::new(egui::Id::unique("tagspanel")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ui.ctx(), |ui| {
             let (bg, bresp) = ui.allocate_exact_size(screen.size(), Sense::click());
             ui.painter().rect_filled(bg, 0.0, Color32::from_rgba_unmultiplied(20, 20, 20, 89));
             let w = 720.0f32.min(screen.width() * 0.94);

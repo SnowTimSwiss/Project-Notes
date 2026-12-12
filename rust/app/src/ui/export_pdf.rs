@@ -1,9 +1,10 @@
 //! PDF-Export (util/exportPdf.ts, canvas/rasterize.tsx: rasterizeSheets, main/pdf.ts).
 //!
-//! Jede Seite wird mit demselben Zeichencode wie auf dem Bildschirm in ein unsichtbares Bild
-//! gerendert (die Shell zeichnet dafür in ein eigenes Framebuffer-Objekt), in Blätter im
-//! Seitenverhältnis von A4 geschnitten und als JPEG in ein von Hand geschriebenes PDF gelegt —
-//! genau wie in der Electron-Fassung.
+//! Jede Seite wird mit demselben Zeichencode wie auf dem Bildschirm gezeichnet und in Blätter im
+//! Seitenverhältnis von A4 geschnitten. Tinte und Text landen als echte Vektoren im PDF (scharf
+//! auf jeder Zoomstufe, Text durchsuchbar und kopierbar); alles andere (Bilder, PDF-Seiten,
+//! Formen, Tabellenraster) wird wie in der Electron-Fassung in ein Hintergrundbild gerendert
+//! (die Shell zeichnet dafür in ein eigenes Framebuffer-Objekt).
 
 use super::canvas::Canvas;
 use super::doc::Doc;
@@ -105,10 +106,8 @@ pub fn sheets_for(bounds: [f64; 4]) -> Vec<Sheet> {
     out
 }
 
-/// Ein Blatt als JPEG samt Pixelgrösse.
+/// Ein Blatt als JPEG.
 pub struct Jpeg {
-    pub w: u32,
-    pub h: u32,
     pub data: Vec<u8>,
 }
 
@@ -121,73 +120,274 @@ pub fn encode_jpeg(img: &egui::ColorImage) -> Option<Jpeg> {
     let mut data = Vec::new();
     let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut data, JPEG_QUALITY);
     enc.encode(&rgb, w as u32, h as u32, image::ExtendedColorType::Rgb8).ok()?;
-    Some(Jpeg { w: w as u32, h: h as u32, data })
+    Some(Jpeg { data })
 }
 
-/// main/pdf.ts: buildPdf — eine Seite pro Bild, A4-Breite, Höhe nach Seitenverhältnis.
-pub fn build_pdf(images: &[Jpeg]) -> Vec<u8> {
-    struct P<'a> {
-        img: &'a Jpeg,
-        w: f64,
-        h: f64,
-    }
-    let pages: Vec<P> = images
-        .iter()
-        .map(|img| {
-            let mut w = WIDTH_PT;
-            let mut h = WIDTH_PT * img.h as f64 / img.w.max(1) as f64;
-            if h > MAX_HEIGHT_PT {
-                w *= MAX_HEIGHT_PT / h;
-                h = MAX_HEIGHT_PT;
-            }
-            P { img, w, h }
-        })
-        .collect();
+/// Ein fertiges Blatt: Hintergrundbild plus Vektor-Ebene (in UI-Punkten des Blatts).
+pub struct PdfSheet {
+    pub jpeg: Jpeg,
+    /// Grösse des Blatts in UI-Punkten (die Koordinaten von `texts` und `ink`).
+    pub size: [f32; 2],
+    pub texts: Vec<VText>,
+    pub ink: Vec<VInk>,
+}
 
-    let mut out: Vec<u8> = Vec::new();
-    let mut offsets = vec![0usize; 3 + pages.len() * 3];
-    out.extend_from_slice(&[0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34, 0x0a, 0x25, 0xe2, 0xe3, 0xcf, 0xd3, 0x0a]);
-    fn object(out: &mut Vec<u8>, offsets: &mut [usize], n: usize, body: &[&[u8]]) {
-        offsets[n] = out.len();
-        out.extend_from_slice(format!("{n} 0 obj\n").as_bytes());
-        for part in body {
-            out.extend_from_slice(part);
+/// Ein Text, der als echte Schrift ins PDF kommt.
+pub struct VText {
+    pub clip: Rect,
+    pub shape: egui::epaint::TextShape,
+}
+
+/// Ein Tintenstrich als gefüllter Umriss.
+pub struct VInk {
+    pub outline: Vec<[f32; 2]>,
+    pub rgba: [u8; 4],
+}
+
+/// Seitengrösse in pt: A4-Breite, Höhe nach Seitenverhältnis (wie main/pdf.ts).
+fn page_pt(size: [f32; 2]) -> (f64, f64) {
+    let mut w = WIDTH_PT;
+    let mut h = WIDTH_PT * size[1] as f64 / size[0].max(1.0) as f64;
+    if h > MAX_HEIGHT_PT {
+        w *= MAX_HEIGHT_PT / h;
+        h = MAX_HEIGHT_PT;
+    }
+    (w, h)
+}
+
+/// Abschnitt (Index in `job.sections`) für jedes Zeichen der Zeilen, in Zeilenreihenfolge.
+/// `None`, wenn die Zeichen nicht 1:1 dem Text entsprechen (z. B. gekürzt mit „…“).
+fn glyph_sections(g: &egui::Galley) -> Option<Vec<usize>> {
+    let job = &g.job;
+    let mut chars = job.text.char_indices().filter(|(_, c)| *c != '\n');
+    let mut out = Vec::new();
+    for row in &g.rows {
+        for gl in &row.row.glyphs {
+            let (at, c) = chars.next()?;
+            if c != gl.chr {
+                return None;
+            }
+            out.push(job.sections.iter().position(|s| s.byte_range.contains(&egui::epaint::text::ByteIndex(at)))?);
         }
-        out.extend_from_slice(b"\nendobj\n");
     }
-    object(&mut out, &mut offsets, 1, &[b"<< /Type /Catalog /Pages 2 0 R >>"]);
-    let kids: Vec<String> = (0..pages.len()).map(|i| format!("{} 0 R", 3 + i * 3)).collect();
-    let pages_obj = format!("<< /Type /Pages /Count {} /Kids [{}] >>", pages.len(), kids.join(" "));
-    object(&mut out, &mut offsets, 2, &[pages_obj.as_bytes()]);
-    for (i, p) in pages.iter().enumerate() {
-        let n = 3 + i * 3;
-        let content = format!("q {:.2} 0 0 {:.2} 0 0 cm /Im0 Do Q", p.w, p.h);
-        let page = format!(
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {:.2} {:.2}] /Resources << /XObject << /Im0 {} 0 R >> >> /Contents {} 0 R >>",
-            p.w,
-            p.h,
-            n + 2,
-            n + 1
-        );
-        object(&mut out, &mut offsets, n, &[page.as_bytes()]);
-        let stream = format!("<< /Length {} >>\nstream\n{}\nendstream", content.len(), content);
-        object(&mut out, &mut offsets, n + 1, &[stream.as_bytes()]);
-        let head = format!(
-            "<< /Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length {} >>\nstream\n",
-            p.img.w,
-            p.img.h,
-            p.img.data.len()
-        );
-        object(&mut out, &mut offsets, n + 2, &[head.as_bytes(), &p.img.data, b"\nendstream"]);
+    Some(out)
+}
+
+/// Kann dieser Text als Vektor-Text ins PDF? (Eingebaute Schrift, alle Zeichen vorhanden, nicht gedreht.)
+fn text_is_vector(t: &egui::epaint::TextShape) -> bool {
+    if t.angle != 0.0 || t.galley.rows.is_empty() {
+        return false;
     }
-    let count = 3 + pages.len() * 3;
-    let xref = out.len();
-    out.extend_from_slice(format!("xref\n0 {count}\n0000000000 65535 f \n").as_bytes());
-    for off in offsets.iter().take(count).skip(1) {
-        out.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+    let Some(secs) = glyph_sections(&t.galley) else { return false };
+    let mut faces: Vec<Option<ttf_parser::Face>> = t
+        .galley
+        .job
+        .sections
+        .iter()
+        .map(|s| super::theme::font_bytes(&s.format.font_id.family).and_then(|b| ttf_parser::Face::parse(b, 0).ok()))
+        .collect();
+    let mut i = 0;
+    for row in &t.galley.rows {
+        for gl in &row.row.glyphs {
+            let Some(face) = faces[secs[i]].as_mut() else { return false };
+            if !gl.chr.is_whitespace() && face.glyph_index(gl.chr).is_none() {
+                return false;
+            }
+            i += 1;
+        }
     }
-    out.extend_from_slice(format!("trailer\n<< /Size {count} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").as_bytes());
-    out
+    true
+}
+
+/// Texte aus der Formenliste heraustrennen: sie kommen als Vektoren ins PDF, nicht ins Bild.
+pub fn split_text(shapes: Vec<egui::epaint::ClippedShape>) -> (Vec<egui::epaint::ClippedShape>, Vec<VText>) {
+    type T = egui::emath::TSTransform;
+    fn walk(clip: Rect, tf: T, shape: egui::Shape, keep: &mut Vec<egui::epaint::ClippedShape>, texts: &mut Vec<VText>) {
+        match shape {
+            egui::Shape::Vec(v) => {
+                for s in v {
+                    walk(clip, tf, s, keep, texts);
+                }
+            }
+            egui::Shape::Text(t) if tf == T::IDENTITY && text_is_vector(&t) => texts.push(VText { clip, shape: t }),
+            other => keep.push(egui::epaint::ClippedShape { clip_rect: clip, shape: other, transform_after_tessellation: tf }),
+        }
+    }
+    let mut keep = Vec::new();
+    let mut texts = Vec::new();
+    for cs in shapes {
+        walk(cs.clip_rect, cs.transform_after_tessellation, cs.shape, &mut keep, &mut texts);
+    }
+    (keep, texts)
+}
+
+fn fill(c: egui::Color32, opacity: f32) -> krilla::paint::Fill {
+    let [r, g, b, a] = c.to_srgba_unmultiplied();
+    krilla::paint::Fill {
+        paint: krilla::color::rgb::Color::new(r, g, b).into(),
+        opacity: krilla::num::NormalizedF32::new((a as f32 / 255.0 * opacity).clamp(0.0, 1.0)).unwrap_or(krilla::num::NormalizedF32::ONE),
+        rule: krilla::paint::FillRule::NonZero,
+    }
+}
+
+fn rect_path(r: Rect) -> Option<krilla::geom::Path> {
+    let mut pb = krilla::geom::PathBuilder::new();
+    pb.push_rect(krilla::geom::Rect::from_ltrb(r.left(), r.top(), r.right(), r.bottom())?);
+    pb.finish()
+}
+
+fn draw_text(surface: &mut krilla::surface::Surface, t: &egui::epaint::TextShape, fonts: &mut Vec<(&'static [u8], krilla::text::Font)>) {
+    use krilla::text::{GlyphId, KrillaGlyph};
+    let g = &t.galley;
+    let Some(secs) = glyph_sections(g) else { return };
+    let color_of = |c: egui::Color32| if c == egui::Color32::PLACEHOLDER { t.fallback_color } else { c };
+    let mut i = 0;
+    for row in &g.rows {
+        let origin = t.pos + row.pos.to_vec2();
+        let (top, bottom) = (origin.y, origin.y + row.row.size.y);
+        let glyphs = &row.row.glyphs;
+        let mut a = 0;
+        while a < glyphs.len() {
+            let sec = secs[i + a];
+            let mut b = a + 1;
+            while b < glyphs.len() && secs[i + b] == sec {
+                b += 1;
+            }
+            let run = &glyphs[a..b];
+            let fmt = &g.job.sections[sec].format;
+            let x0 = origin.x + run[0].pos.x;
+            let last = run.last().unwrap();
+            let x1 = origin.x + last.pos.x + last.advance_width;
+            // Hintergrund, dann Schrift, dann Linien – wie egui.
+            if fmt.background != egui::Color32::TRANSPARENT {
+                if let Some(p) = rect_path(Rect::from_min_max(egui::pos2(x0, top), egui::pos2(x1, bottom))) {
+                    surface.set_fill(Some(fill(color_of(fmt.background), t.opacity_factor)));
+                    surface.draw_path(&p);
+                }
+            }
+            let Some(bytes) = super::theme::font_bytes(&fmt.font_id.family) else {
+                a = b;
+                continue;
+            };
+            let Ok(face) = ttf_parser::Face::parse(bytes, 0) else {
+                a = b;
+                continue;
+            };
+            let font = match fonts.iter().find(|(d, _)| std::ptr::eq(*d, bytes)) {
+                Some((_, f)) => f.clone(),
+                None => {
+                    let Some(f) = krilla::text::Font::new(krilla::Data::from(bytes), 0) else {
+                        a = b;
+                        continue;
+                    };
+                    fonts.push((bytes, f.clone()));
+                    f
+                }
+            };
+            // Schriftgrösse (em) aus den Vorschüben von egui bestimmen: so passt sie unabhängig
+            // davon, wie egui die Grösse auslegt.
+            let upem = face.units_per_em() as f32;
+            let (mut ours, mut theirs) = (0.0f32, 0.0f32);
+            for gl in run {
+                if let Some(adv) = face.glyph_index(gl.chr).and_then(|id| face.glyph_hor_advance(id)) {
+                    ours += gl.advance_width - fmt.extra_letter_spacing;
+                    theirs += adv as f32 / upem;
+                }
+            }
+            let em = if theirs > 0.0 && ours > 0.0 { ours / theirs } else { fmt.font_id.size };
+            let mut text = String::new();
+            let mut kg = Vec::with_capacity(run.len());
+            for (k, gl) in run.iter().enumerate() {
+                let start = text.len();
+                text.push(gl.chr);
+                let id = face.glyph_index(gl.chr).map(|g| g.0 as u32).unwrap_or(0);
+                let next = run.get(k + 1).map(|n| n.pos.x).unwrap_or(gl.pos.x + gl.advance_width);
+                kg.push(KrillaGlyph::new(GlyphId::new(id), (next - gl.pos.x) / em, 0.0, 0.0, 0.0, start..text.len(), None));
+            }
+            let color = t.override_text_color.unwrap_or_else(|| color_of(fmt.color));
+            surface.set_fill(Some(fill(color, t.opacity_factor)));
+            surface.draw_glyphs(krilla::geom::Point::from_xy(x0, origin.y + run[0].pos.y), &kg, font, &text, em, false);
+            for (stroke, y) in [(fmt.underline, bottom - fmt.underline.width / 2.0), (fmt.strikethrough, (top + bottom) / 2.0)] {
+                if stroke.width > 0.0 && stroke.color != egui::Color32::TRANSPARENT {
+                    if let Some(p) = rect_path(Rect::from_min_max(egui::pos2(x0, y - stroke.width / 2.0), egui::pos2(x1, y + stroke.width / 2.0))) {
+                        surface.set_fill(Some(fill(color_of(stroke.color), t.opacity_factor)));
+                        surface.draw_path(&p);
+                    }
+                }
+            }
+            a = b;
+        }
+        // Unterstreichung des ganzen Texts
+        if t.underline.width > 0.0 && t.underline.color != egui::Color32::TRANSPARENT && !glyphs.is_empty() {
+            let y = bottom - t.underline.width / 2.0;
+            let x1 = origin.x + glyphs.last().map(|g| g.pos.x + g.advance_width).unwrap_or(0.0);
+            if let Some(p) = rect_path(Rect::from_min_max(egui::pos2(origin.x, y - t.underline.width / 2.0), egui::pos2(x1, y + t.underline.width / 2.0))) {
+                surface.set_fill(Some(fill(color_of(t.underline.color), t.opacity_factor)));
+                surface.draw_path(&p);
+            }
+        }
+        i += glyphs.len();
+    }
+}
+
+/// Baut das PDF: eine Seite pro Blatt, A4-Breite, Höhe nach Seitenverhältnis.
+pub fn build_pdf(sheets: &[PdfSheet]) -> Result<Vec<u8>, String> {
+    use krilla::geom::{PathBuilder, Size, Transform};
+    let mut doc = krilla::Document::new();
+    let mut fonts: Vec<(&'static [u8], krilla::text::Font)> = Vec::new();
+    for sh in sheets {
+        let (w, h) = page_pt(sh.size);
+        let Some(settings) = krilla::page::PageSettings::from_wh(w as f32, h as f32) else { continue };
+        let mut page = doc.start_page_with(settings);
+        let mut surface = page.surface();
+        let s = w as f32 / sh.size[0].max(1.0);
+        surface.push_transform(&Transform::from_scale(s, s));
+        let img = krilla::image::Image::from_jpeg(krilla::Data::from(sh.jpeg.data.clone()), true)?;
+        if let Some(sz) = Size::from_wh(sh.size[0], sh.size[1]) {
+            surface.draw_image(img, sz);
+        }
+        let sheet = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(sh.size[0], sh.size[1]));
+        for t in &sh.texts {
+            let clip = t.clip.intersect(sheet);
+            if !clip.is_positive() {
+                continue;
+            }
+            let clipped = rect_path(clip);
+            if let Some(c) = &clipped {
+                surface.push_clip_path(c, &krilla::paint::FillRule::NonZero);
+            }
+            draw_text(&mut surface, &t.shape, &mut fonts);
+            if clipped.is_some() {
+                surface.pop();
+            }
+        }
+        for ink in &sh.ink {
+            let mut pb = PathBuilder::new();
+            let mut first = true;
+            for p in &ink.outline {
+                if first {
+                    pb.move_to(p[0], p[1]);
+                    first = false;
+                } else {
+                    pb.line_to(p[0], p[1]);
+                }
+            }
+            pb.close();
+            if let Some(path) = pb.finish() {
+                let [r, g, b, a] = ink.rgba;
+                surface.set_fill(Some(krilla::paint::Fill {
+                    paint: krilla::color::rgb::Color::new(r, g, b).into(),
+                    opacity: krilla::num::NormalizedF32::new(a as f32 / 255.0).unwrap_or(krilla::num::NormalizedF32::ONE),
+                    rule: krilla::paint::FillRule::NonZero,
+                }));
+                surface.draw_path(&path);
+            }
+        }
+        surface.pop();
+        surface.finish();
+        page.finish();
+    }
+    doc.finish().map_err(|e| format!("{e:?}"))
 }
 
 /// Dateiname wie im Hauptprozess: Steuerzeichen und Schrägstriche werden zu Leerzeichen.
@@ -206,7 +406,9 @@ pub struct Export {
     page: Option<(Option<Doc>, String, Vec<Sheet>, usize)>,
     waiting: Option<u64>,
     next_id: u64,
-    pub images: Vec<Jpeg>,
+    pub images: Vec<PdfSheet>,
+    /// Vektor-Ebene des Blatts, das gerade gerastert wird.
+    pending: Option<([f32; 2], Vec<VText>, Vec<VInk>)>,
     pub error: Option<String>,
     /// Bilder, in denen noch nachgeladen wurde (PDF-Seiten) — gegen endloses Warten.
     retries: u32,
@@ -223,11 +425,7 @@ impl Export {
     }
 
     pub fn new(scope: Scope, files: Vec<String>) -> Export {
-        Export { scope, files, index: 0, canvas: Canvas::default(), page: None, waiting: None, next_id: 1, images: Vec::new(), error: None, retries: 0 }
-    }
-
-    pub fn page_count(&self) -> usize {
-        self.files.len()
+        Export { scope, files, index: 0, canvas: Canvas::default(), page: None, waiting: None, next_id: 1, images: Vec::new(), pending: None, error: None, retries: 0 }
     }
 
     fn load(&self, st: &State, file: &str) -> Result<Doc, String> {
@@ -249,7 +447,7 @@ impl Export {
             return Step::Running;
         }
         let ppp = ui.ctx().pixels_per_point() as f64;
-        let layer = egui::LayerId::new(egui::Order::Background, egui::Id::new("pdf-export"));
+        let layer = egui::LayerId::new(egui::Order::Background, egui::Id::unique("pdf-export"));
 
         if self.page.is_none() {
             loop {
@@ -269,7 +467,7 @@ impl Export {
                 let section = file.rsplit_once('/').map(|(s, _)| s.to_string()).unwrap_or_default();
                 // Einmal ganz zeichnen, damit die Texthöhen bekannt sind (für den belegten Bereich).
                 let mut slot = Some(doc);
-                let mut probe = Ui::new(ui.ctx().clone(), egui::Id::new("pdf-export-probe"), egui::UiBuilder::new().layer_id(layer).max_rect(Rect::from_min_size(pos2(0.0, 0.0), vec2(4000.0, 4000.0))));
+                let mut probe = Ui::new(ui.ctx().clone(), egui::Id::unique("pdf-export-probe"), egui::UiBuilder::new().layer_id(layer).max_rect(Rect::from_min_size(pos2(0.0, 0.0), vec2(4000.0, 4000.0))));
                 let pr = probe.max_rect();
                 self.canvas.paint_print(&mut probe, st, env, &mut slot, &section, pr, Viewport { tx: 0.0, ty: 0.0, zoom: 1.0 / ppp });
                 ui.ctx().graphics_mut(|g| {
@@ -288,8 +486,11 @@ impl Export {
         let zoom = sheet.scale / ppp;
         let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(sheet.px[0] as f32 / ppp as f32, sheet.px[1] as f32 / ppp as f32));
         let v = Viewport { tx: -sheet.region[0] * zoom, ty: -sheet.region[1] * zoom, zoom };
-        let mut sheet_ui = Ui::new(ui.ctx().clone(), egui::Id::new("pdf-export-sheet"), egui::UiBuilder::new().layer_id(layer).max_rect(rect));
+        let mut sheet_ui = Ui::new(ui.ctx().clone(), egui::Id::unique("pdf-export-sheet"), egui::UiBuilder::new().layer_id(layer).max_rect(rect));
+        // Tinte nicht ins Bild: sie kommt als Vektor-Umriss ins PDF.
+        self.canvas.print_skip_ink = true;
         let busy = self.canvas.paint_print(&mut sheet_ui, st, env, doc, section, rect, v);
+        self.canvas.print_skip_ink = false;
         let shapes: Vec<egui::epaint::ClippedShape> = ui.ctx().graphics_mut(|g| g.get_mut(layer).map(|l| std::mem::take(l).all_entries().cloned().collect()).unwrap_or_default());
         if busy && self.retries < 600 {
             // PDF-Seiten werden noch gerastert: im nächsten Bild noch einmal.
@@ -298,6 +499,27 @@ impl Export {
             return Step::Running;
         }
         self.retries = 0;
+        let (shapes, texts) = split_text(shapes);
+        let ink: Vec<VInk> = doc
+            .as_ref()
+            .map(|d| {
+                d.strokes
+                    .iter()
+                    .map(|s| {
+                        let outline = crate::ink::freehand::stroke_outline(&s.points, s.size, s.tool == pn_core::types::InkTool::Highlighter, true)
+                            .iter()
+                            .map(|p| {
+                                let (x, y) = v.to_screen(p[0], p[1]);
+                                [rect.left() + x as f32, rect.top() + y as f32]
+                            })
+                            .collect();
+                        VInk { outline, rgba: crate::ink::render::stroke_rgba(s) }
+                    })
+                    .filter(|i| i.outline.len() >= 3)
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.pending = Some(([rect.width(), rect.height()], texts, ink));
         let id = self.next_id;
         self.next_id += 1;
         self.waiting = Some(id);
@@ -311,9 +533,9 @@ impl Export {
             return;
         }
         self.waiting = None;
-        match image.as_ref().and_then(encode_jpeg) {
-            Some(j) => self.images.push(j),
-            None => {
+        match (image.as_ref().and_then(encode_jpeg), self.pending.take()) {
+            (Some(jpeg), Some((size, texts, ink))) => self.images.push(PdfSheet { jpeg, size, texts, ink }),
+            _ => {
                 self.error = Some("Eine Seite konnte nicht in ein Bild umgewandelt werden.".into());
                 return;
             }
@@ -343,21 +565,40 @@ mod tests {
         assert!((long[1].region[1] - (-24.0 + 800.0 * std::f64::consts::SQRT_2)).abs() < 1e-9);
     }
 
+    pub fn sample_sheet() -> PdfSheet {
+        let ctx = egui::Context::default();
+        crate::ui::theme::install_fonts(&ctx);
+        let mut galley = None;
+        let mut frame = ctx.run_ui(Default::default(), |ui| {
+            let mut job = egui::text::LayoutJob::default();
+            job.append("Hallo Welt, ", 0.0, egui::TextFormat::simple(egui::FontId::proportional(20.0), egui::Color32::BLACK));
+            job.append("fett ", 0.0, egui::TextFormat::simple(egui::FontId::new(20.0, crate::ui::theme::family(true, false)), egui::Color32::RED));
+            job.append("Zeile zwei", 0.0, egui::TextFormat::simple(egui::FontId::proportional(14.0), egui::Color32::BLACK));
+            job.wrap.max_width = 180.0;
+            galley = Some(ui.fonts_mut(|f| f.layout_job(job)));
+        });
+        frame.textures_delta.clear();
+        let galley = galley.unwrap();
+        let text = egui::epaint::TextShape::new(egui::pos2(40.0, 40.0), galley, egui::Color32::BLACK);
+        let shapes = vec![egui::epaint::ClippedShape { clip_rect: Rect::EVERYTHING, shape: egui::Shape::Text(text), transform_after_tessellation: Default::default() }];
+        let (keep, texts) = split_text(shapes);
+        assert!(keep.is_empty(), "Text sollte als Vektor gehen");
+        let img = egui::ColorImage::new([400, 300], vec![egui::Color32::WHITE; 400 * 300]);
+        let ink = vec![VInk { outline: vec![[50.0, 200.0], [300.0, 210.0], [300.0, 220.0], [50.0, 212.0]], rgba: [20, 60, 200, 255] }];
+        PdfSheet { jpeg: encode_jpeg(&img).unwrap(), size: [400.0, 300.0], texts, ink }
+    }
+
     #[test]
     fn pdf_structure() {
-        let img = egui::ColorImage::new([20, 30], vec![egui::Color32::WHITE; 600]);
-        let j = encode_jpeg(&img).unwrap();
-        let pdf = build_pdf(&[j]);
+        let pdf = build_pdf(&[sample_sheet()]).unwrap();
         let find = |needle: &[u8]| pdf.windows(needle.len()).position(|w| w == needle);
-        assert!(pdf.starts_with(b"%PDF-1.4"));
-        assert!(find(b"/MediaBox [0 0 595.28 892.92]").is_some());
-        // xref-Einträge zeigen auf die Objekte
-        let sx = find(b"startxref\n").unwrap() + 10;
-        let tail = String::from_utf8_lossy(&pdf[sx..]);
-        let xref_at: usize = tail.lines().next().unwrap().parse().unwrap();
-        assert!(pdf[xref_at..].starts_with(b"xref"));
-        let pos = find(b"3 0 obj").unwrap();
-        assert!(find(format!("{pos:010} 00000 n").as_bytes()).is_some());
+        assert!(pdf.starts_with(b"%PDF-"));
+        assert!(find(b"/FontFile2").is_some(), "Schrift eingebettet");
+        assert!(find(b"/ToUnicode").is_some(), "Text durchsuchbar");
+        assert!(find(b"/DCTDecode").is_some(), "Hintergrundbild");
+        if let Ok(dir) = std::env::var("PN_PDF_SAMPLE") {
+            std::fs::write(std::path::Path::new(&dir).join("sample.pdf"), &pdf).unwrap();
+        }
         assert_eq!(file_name("a/b\u{7}"), "a b.pdf");
         assert_eq!(file_name("  "), "Notizen.pdf");
     }

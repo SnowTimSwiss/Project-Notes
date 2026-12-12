@@ -88,10 +88,6 @@ impl Palette {
     pub fn dark_mode(&self) -> bool {
         self.mode == Mode::Dark
     }
-    /// Gespeicherte Papierfarben (Text, Tinte) im dunklen Modus wie per CSS-Filter umkehren.
-    pub fn ink(&self, c: Color32) -> Color32 {
-        if self.dark_mode() { invert_hue(c) } else { c }
-    }
 }
 
 /// CSS `filter: invert(1) hue-rotate(180deg)`.
@@ -153,10 +149,6 @@ pub fn parse_css_color(s: &str) -> Option<Color32> {
     })
 }
 
-pub fn css_hex(c: Color32) -> String {
-    format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b())
-}
-
 /* ---------- Schriften ---------- */
 
 pub const BOLD: &str = "bold";
@@ -212,16 +204,36 @@ fn system_fallbacks() -> Vec<Vec<u8>> {
     out
 }
 
+const INTER_REGULAR: &[u8] = include_bytes!("../../assets/fonts/Inter-Regular.ttf");
+const INTER_BOLD: &[u8] = include_bytes!("../../assets/fonts/Inter-Bold.ttf");
+const INTER_SEMIBOLD: &[u8] = include_bytes!("../../assets/fonts/Inter-SemiBold.ttf");
+const INTER_ITALIC: &[u8] = include_bytes!("../../assets/fonts/Inter-Italic.ttf");
+const INTER_BOLDITALIC: &[u8] = include_bytes!("../../assets/fonts/Inter-BoldItalic.ttf");
+
+/// Die eingebaute Schrift einer Familie (für den PDF-Export); `None` für unbekannte Familien.
+pub fn font_bytes(family: &FontFamily) -> Option<&'static [u8]> {
+    Some(match family {
+        FontFamily::Proportional | FontFamily::Monospace => INTER_REGULAR,
+        FontFamily::Name(n) => match n.as_ref() {
+            BOLD => INTER_BOLD,
+            SEMIBOLD => INTER_SEMIBOLD,
+            ITALIC => INTER_ITALIC,
+            BOLD_ITALIC => INTER_BOLDITALIC,
+            _ => return None,
+        },
+    })
+}
+
 pub fn install_fonts(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::empty();
     let add = |fonts: &mut FontDefinitions, name: &str, bytes: &'static [u8]| {
         fonts.font_data.insert(name.into(), Arc::new(FontData::from_static(bytes)));
     };
-    add(&mut fonts, "inter", include_bytes!("../../assets/fonts/Inter-Regular.ttf"));
-    add(&mut fonts, "inter-bold", include_bytes!("../../assets/fonts/Inter-Bold.ttf"));
-    add(&mut fonts, "inter-semibold", include_bytes!("../../assets/fonts/Inter-SemiBold.ttf"));
-    add(&mut fonts, "inter-italic", include_bytes!("../../assets/fonts/Inter-Italic.ttf"));
-    add(&mut fonts, "inter-bolditalic", include_bytes!("../../assets/fonts/Inter-BoldItalic.ttf"));
+    add(&mut fonts, "inter", INTER_REGULAR);
+    add(&mut fonts, "inter-bold", INTER_BOLD);
+    add(&mut fonts, "inter-semibold", INTER_SEMIBOLD);
+    add(&mut fonts, "inter-italic", INTER_ITALIC);
+    add(&mut fonts, "inter-bolditalic", INTER_BOLDITALIC);
     let mut fallback = Vec::new();
     for (i, b) in system_fallbacks().into_iter().enumerate() {
         let name = format!("sys{i}");
