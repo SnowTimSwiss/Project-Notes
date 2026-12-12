@@ -108,6 +108,8 @@ pub trait ShellApp {
     /// OpenGL wurde neu aufgebaut: eigene Texturen und GL-Objekte sind weg und müssen beim
     /// nächsten Zeichnen neu entstehen.
     fn on_gpu_reset(&mut self) {}
+    /// Die App ist im Haupt-Thread abgestürzt (Panic): so viel wie möglich sichern.
+    fn on_crash(&mut self) {}
 }
 
 struct Gl {
@@ -209,6 +211,30 @@ struct Shell<A: ShellApp> {
     /// Wechselt bei jedem Neuaufbau: egui baut seinen Schriftatlas neu, wenn sich die maximale
     /// Texturgrösse ändert, und schickt ihn dann vollständig an den neuen Kontext.
     atlas_flip: bool,
+    /// Touchpad-Scrollen der letzten Augenblicke (für die Geschwindigkeit beim Loslassen).
+    wheel_hist: std::collections::VecDeque<(Instant, egui::Vec2)>,
+    /// Laufendes Ausrollen nach dem Loslassen: Geschwindigkeit in Punkten/s, letzter Schritt.
+    fling: Option<(egui::Vec2, Instant)>,
+}
+
+/// Ausrollen nach dem Loslassen des Touchpads (wie Chromium und GTK unter Wayland; unter Windows
+/// liefert das System den Schwung selbst, unter X11 meldet es das Loslassen nicht).
+const FLING_WINDOW: std::time::Duration = std::time::Duration::from_millis(80);
+/// Zeitkonstante des Abbremsens: nach `FLING_TAU` Sekunden ist noch 1/e der Geschwindigkeit übrig.
+const FLING_TAU: f32 = 0.42;
+const FLING_MIN_START: f32 = 120.0;
+const FLING_MIN_KEEP: f32 = 18.0;
+
+/// Geschwindigkeit (Punkte/s) aus den Scrollschritten der letzten `FLING_WINDOW`.
+fn fling_velocity(hist: &std::collections::VecDeque<(Instant, egui::Vec2)>, now: Instant) -> egui::Vec2 {
+    let recent: Vec<&(Instant, egui::Vec2)> = hist.iter().filter(|(t, _)| now.duration_since(*t) <= FLING_WINDOW).collect();
+    if recent.len() < 2 {
+        return egui::Vec2::ZERO;
+    }
+    let span = recent.last().unwrap().0.duration_since(recent[0].0).as_secs_f32().max(0.008);
+    // Der erste Schritt gehört zur Zeit davor: nur die folgenden zählen über die Spanne.
+    let sum = recent[1..].iter().fold(egui::Vec2::ZERO, |a, (_, d)| a + *d);
+    sum / span
 }
 
 /// Die Zwischenablage wird erst beim ersten Kopieren oder Einfügen geöffnet: unter X11 kostet das
@@ -249,6 +275,8 @@ pub fn run<A: ShellApp + Send + 'static>(title: &str, make_app: impl FnOnce() ->
         restore_at: Vec::new(),
         resumed: Arc::new(AtomicBool::new(false)),
         atlas_flip: false,
+        wheel_hist: std::collections::VecDeque::new(),
+        fling: None,
     };
     event_loop.run_app(Box::new(shell))?;
     Ok(())
@@ -389,6 +417,7 @@ impl<A: ShellApp> Shell<A> {
             self.pen.extend(events);
         }
 
+        self.step_fling();
         let ppp = native_ppp * self.ctx.zoom_factor();
         let mut viewport = egui::ViewportInfo::default();
         viewport.native_pixels_per_point = Some(native_ppp);
@@ -414,7 +443,17 @@ impl<A: ShellApp> Shell<A> {
         let mut out = FrameOutput::default();
         let app = self.app.get();
         let t_build = Instant::now();
-        let full = self.ctx.run_ui(raw, |ui| app.update(ui, &pen, &mut out));
+        let ctx = self.ctx.clone();
+        let full = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ctx.run_ui(raw, |ui| app.update(ui, &pen, &mut out)))) {
+            Ok(full) => full,
+            Err(_) => {
+                // Der Panic steht schon in crash.log (main::install_crash_log). Offene Änderungen
+                // sichern und beenden – ein halb aktualisierter Zustand soll nicht weiterlaufen.
+                eprintln!("Project Notes ist abgestürzt; offene Änderungen werden gesichert.");
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| app.on_crash()));
+                std::process::exit(101);
+            }
+        };
         let d_build = t_build.elapsed();
         self.frames += 1;
         if self.frames <= 3 {
@@ -505,6 +544,34 @@ impl<A: ShellApp> Shell<A> {
         }
         if out.close {
             self.close_now();
+        }
+    }
+
+    /// Ein Schritt des Ausrollens: Weg seit dem letzten Bild als Scroll-Ereignis an egui.
+    fn step_fling(&mut self) {
+        let Some((v, last)) = self.fling else { return };
+        let now = Instant::now();
+        let dt = now.duration_since(last).as_secs_f32().min(0.05);
+        let decay = (-dt / FLING_TAU).exp();
+        // Weg = Integral der abklingenden Geschwindigkeit über dt.
+        let delta = v * FLING_TAU * (1.0 - decay);
+        let v = v * decay;
+        if v.length() < FLING_MIN_KEEP {
+            self.fling = None;
+        } else {
+            self.fling = Some((v, now));
+        }
+        // Für egui ein eigener Start … Ende-Abschnitt wie die „momentum phase“ unter macOS.
+        let phase = if self.fling.is_none() { egui::TouchPhase::End } else { egui::TouchPhase::Move };
+        self.events.push(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta,
+            phase,
+            source: egui::MouseWheelSource::Momentum,
+            modifiers: self.modifiers,
+        });
+        if self.fling.is_some() {
+            self.request_redraw();
         }
     }
 
@@ -678,7 +745,7 @@ impl<A: ShellApp> ApplicationHandler for Shell<A> {
             let at = self.repaint_at.clone();
             self.ctx.set_request_repaint_callback(move |info| {
                 let when = Instant::now() + info.delay;
-                let mut g = at.lock().unwrap();
+                let mut g = at.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 if g.map(|t| when < t).unwrap_or(true) {
                     *g = Some(when);
                 }
@@ -742,6 +809,7 @@ impl<A: ShellApp> ApplicationHandler for Shell<A> {
                 self.request_redraw();
             }
             WindowEvent::KeyboardInput { event, is_synthetic, .. } => {
+                self.fling = None;
                 if is_synthetic && event.state == ElementState::Pressed {
                     return;
                 }
@@ -831,6 +899,8 @@ impl<A: ShellApp> ApplicationHandler for Shell<A> {
                 self.request_redraw();
             }
             WindowEvent::PointerButton { state, position, button, primary, .. } => {
+                // Ein Klick oder Antippen hält das Ausrollen an.
+                self.fling = None;
                 let pos = self.to_points(position.x, position.y);
                 let pressed = state == ElementState::Pressed;
                 let phase = if pressed { PenPhase::Down } else { PenPhase::Up };
@@ -913,6 +983,42 @@ impl<A: ShellApp> ApplicationHandler for Shell<A> {
                     }
                     _ => return,
                 };
+                let now = Instant::now();
+                let mut fling_start = false;
+                // Jede echte Scrollbewegung beendet ein laufendes Ausrollen.
+                if self.fling.take().is_some() {
+                    self.events.push(egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: egui::Vec2::ZERO,
+                        phase: egui::TouchPhase::End,
+                        source: egui::MouseWheelSource::Momentum,
+                        modifiers: self.modifiers,
+                    });
+                }
+                if unit == egui::MouseWheelUnit::Point {
+                    match phase {
+                        winit::event::TouchPhase::Started => {
+                            self.wheel_hist.clear();
+                            self.wheel_hist.push_back((now, d));
+                        }
+                        winit::event::TouchPhase::Moved => {
+                            self.wheel_hist.push_back((now, d));
+                            while self.wheel_hist.front().is_some_and(|(t, _)| now.duration_since(*t) > FLING_WINDOW * 2) {
+                                self.wheel_hist.pop_front();
+                            }
+                        }
+                        winit::event::TouchPhase::Ended => {
+                            let v = fling_velocity(&self.wheel_hist, now);
+                            self.wheel_hist.clear();
+                            // Mit Strg ist es ein Zoom, kein Scrollen.
+                            if v.length() >= FLING_MIN_START && !self.modifiers.ctrl && !self.modifiers.command {
+                                self.fling = Some((v, now));
+                                fling_start = true;
+                            }
+                        }
+                        _ => self.wheel_hist.clear(),
+                    }
+                }
                 let phase = match phase {
                     winit::event::TouchPhase::Started => egui::TouchPhase::Start,
                     winit::event::TouchPhase::Moved => egui::TouchPhase::Move,
@@ -923,9 +1029,18 @@ impl<A: ShellApp> ApplicationHandler for Shell<A> {
                     unit,
                     delta: d,
                     phase,
-                    source: egui::MouseWheelSource::Unknown,
+                    source: if unit == egui::MouseWheelUnit::Point { egui::MouseWheelSource::Trackpad } else { egui::MouseWheelSource::Wheel },
                     modifiers: self.modifiers,
                 });
+                if fling_start {
+                    self.events.push(egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: egui::Vec2::ZERO,
+                        phase: egui::TouchPhase::Start,
+                        source: egui::MouseWheelSource::Momentum,
+                        modifiers: self.modifiers,
+                    });
+                }
                 self.request_redraw();
             }
             WindowEvent::PinchGesture { delta, .. } => {
@@ -959,7 +1074,7 @@ impl<A: ShellApp> ApplicationHandler for Shell<A> {
                 self.schedule_restore(ms, "Standby beendet");
             }
         }
-        if let Some(t) = self.repaint_at.lock().unwrap().take() {
+        if let Some(t) = self.repaint_at.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() {
             if t <= Instant::now() + std::time::Duration::from_millis(1) {
                 self.request_redraw();
             } else if self.next_repaint.map(|n| t < n).unwrap_or(true) {
@@ -1103,5 +1218,60 @@ unsafe fn render_offscreen(
         gl.delete_framebuffer(fbo);
         gl.delete_texture(tex);
         image
+    }
+}
+
+#[cfg(test)]
+mod fling_tests {
+    use super::*;
+
+    #[test]
+    fn velocity_from_recent_steps_only() {
+        let t0 = Instant::now();
+        let ms = |m: u64| t0 + std::time::Duration::from_millis(m);
+        let mut h = std::collections::VecDeque::new();
+        // alter Schritt ausserhalb des Fensters, dann 5 Schritte à 10 pt alle 10 ms
+        h.push_back((ms(0), egui::vec2(0.0, 500.0)));
+        for i in 0..5 {
+            h.push_back((ms(200 + i * 10), egui::vec2(0.0, 10.0)));
+        }
+        let v = fling_velocity(&h, ms(240));
+        assert!((v.y - 1000.0).abs() < 1.0, "{v:?}");
+        assert_eq!(fling_velocity(&h, ms(1000)), egui::Vec2::ZERO);
+    }
+}
+
+#[cfg(test)]
+mod momentum_tests {
+    /// egui muss das Ausrollen (Quelle `Momentum`) als Scrollen durchreichen.
+    #[test]
+    fn egui_scrolls_on_momentum_events() {
+        let ctx = egui::Context::default();
+        let mut total = egui::Vec2::ZERO;
+        let ev = |phase, dy: f32| egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, dy),
+            phase,
+            source: egui::MouseWheelSource::Momentum,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let frames = [
+            vec![egui::Event::PointerMoved(egui::pos2(50.0, 50.0)), ev(egui::TouchPhase::Start, 0.0)],
+            vec![ev(egui::TouchPhase::Move, 30.0)],
+            vec![ev(egui::TouchPhase::Move, 20.0)],
+            vec![ev(egui::TouchPhase::End, 5.0)],
+            vec![],
+            vec![],
+        ];
+        for (i, events) in frames.into_iter().enumerate() {
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(200.0, 200.0))),
+                time: Some(i as f64 / 60.0),
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run_ui(raw, |ui| total += ui.input(|i| i.smooth_scroll_delta));
+        }
+        assert!(total.y > 40.0, "{total:?}");
     }
 }

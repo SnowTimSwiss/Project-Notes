@@ -90,7 +90,10 @@ fn decode_entities(s: &str) -> String {
     while let Some(i) = rest.find('&') {
         out.push_str(&rest[..i]);
         rest = &rest[i..];
-        if let Some(end) = rest[..rest.len().min(12)].find(';') {
+        // Höchstens 12 Byte weit nach dem `;` suchen – aber nie mitten in einem Zeichen schneiden
+        // („& Söhne“ wäre sonst ein Absturz).
+        let lim = (0..=rest.len().min(12)).rev().find(|&i| rest.is_char_boundary(i)).unwrap_or(0);
+        if let Some(end) = rest[..lim].find(';') {
             let ent = &rest[1..end];
             let rep = match ent {
                 "amp" => Some('&'),
@@ -786,4 +789,16 @@ mod tests {
         assert_eq!(parse_html(&back), d);
         assert_eq!(back, html);
     }
+
+    #[test]
+    fn entities_next_to_umlauts_do_not_panic() {
+        // Byte 12 nach dem `&` liegt mitten im „ü“ – früher ein Absturz.
+        assert_eq!(decode_entities("Müller & Söhne über alles"), "Müller & Söhne über alles");
+        assert_eq!(decode_entities("&amp;äöüäöüäöü"), "&äöüäöüäöü");
+        for n in 0..20 {
+            let s = format!("&{}ü;x", "a".repeat(n));
+            let _ = decode_entities(&s);
+        }
+    }
+
 }

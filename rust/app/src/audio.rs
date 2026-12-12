@@ -196,7 +196,7 @@ impl Player {
 
     pub fn play(&mut self) -> Result<(), String> {
         {
-            let mut s = self.shared.lock().unwrap();
+            let mut s = self.shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if s.ended {
                 s.ended = false;
                 s.seek = Some(0);
@@ -274,7 +274,7 @@ impl Drop for Player {
 
 fn spawn_decoder(shared: Arc<Mutex<PlayShared>>) {
     std::thread::spawn(move || {
-        let clip = shared.lock().unwrap().clip.clone();
+        let clip = shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clip.clone();
         let ch = clip.channels;
         let mut dec = match opus_pure::OpusDecoder::new(RATE as i32, ch) {
             Ok(d) => d,
@@ -288,7 +288,7 @@ fn spawn_decoder(shared: Arc<Mutex<PlayShared>>) {
         let mut stretched: Vec<f32> = Vec::new();
         loop {
             let (seek, room, stop) = {
-                let mut s = shared.lock().unwrap();
+                let mut s = shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 (s.seek.take(), s.buf.len() < AHEAD * ch, s.stop_thread)
             };
             if stop {
@@ -304,7 +304,7 @@ fn spawn_decoder(shared: Arc<Mutex<PlayShared>>) {
                 discard = raw - clip.packets[start].0;
                 flushed = false;
                 {
-                    let mut s = shared.lock().unwrap();
+                    let mut s = shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     s.buf.clear();
                     s.drained = false;
                     stretch = if (s.speed - 1.0).abs() > 1e-9 { Some(Stretch::new(ch, s.speed)) } else { None };
@@ -318,12 +318,12 @@ fn spawn_decoder(shared: Arc<Mutex<PlayShared>>) {
                     st.push(&vec![0.0; (2 * STRETCH_HOP + STRETCH_SEEK) * ch]);
                     stretched.clear();
                     st.process(&mut stretched);
-                    let mut s = shared.lock().unwrap();
+                    let mut s = shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     if s.seek.is_none() {
                         s.buf.extend(stretched.iter().copied());
                     }
                 }
-                shared.lock().unwrap().drained = true;
+                shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner).drained = true;
             }
             if !room || next >= clip.packets.len() {
                 std::thread::sleep(Duration::from_millis(10));
@@ -343,7 +343,7 @@ fn spawn_decoder(shared: Arc<Mutex<PlayShared>>) {
                 st.process(&mut stretched);
                 frames = &stretched;
             }
-            let mut s = shared.lock().unwrap();
+            let mut s = shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if s.seek.is_none() {
                 s.buf.extend(frames.iter().copied());
             }

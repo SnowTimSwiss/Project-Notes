@@ -117,11 +117,11 @@ fn hint(ui: &mut Ui, p: &theme::Palette, s: &str) {
 }
 
 fn ghost(ui: &mut Ui, p: &theme::Palette, label: &str) -> bool {
-    ui.add(egui::Button::new(RichText::new(label).size(12.0).color(p.text)).fill(Color32::TRANSPARENT).stroke(egui::Stroke::new(1.0, p.divider)).min_size(vec2(0.0, 26.0))).clicked()
+    super::widgets::ghost_btn(ui, p, label, 12.0, 26.0, true).clicked()
 }
 
 fn primary(ui: &mut Ui, p: &theme::Palette, label: &str) -> bool {
-    ui.add(egui::Button::new(RichText::new(label).size(13.0).color(Color32::WHITE).strong()).fill(p.accent).min_size(vec2(0.0, 32.0))).clicked()
+    super::widgets::primary_btn(ui, p, label, 13.0, 32.0).clicked()
 }
 
 impl BackstageView {
@@ -137,7 +137,7 @@ impl BackstageView {
             painter.rect_filled(nav, 0.0, p.accent);
             // Zurück
             let back = Rect::from_min_size(pos2(nav.left() + 10.0, nav.top() + 12.0), vec2(40.0, 40.0));
-            let r = hit(ui, back, "bs-back").on_hover_text("Zurück (Esc)");
+            let r = hit(ui, back, "bs-back").tip("Zurück (Esc)");
             if r.hovered() {
                 painter.rect_filled(back, 0.0, Color32::from_white_alpha(46));
             }
@@ -376,7 +376,7 @@ impl BackstageView {
             ui.add_space(10.0);
             ui.horizontal_wrapped(|ui| {
                 for pr in &PRESETS {
-                    if ui.add(egui::Button::new(RichText::new(format!("+ {}", pr.label)).size(12.5)).stroke(egui::Stroke::new(1.0, p.divider)).fill(Color32::TRANSPARENT)).on_hover_text(pr.hint).clicked() {
+                    if super::widgets::ghost_btn(ui, &p, &format!("+ {}", pr.label), 12.5, 26.0, true).tip(pr.hint).clicked() {
                         let mut prof = (pr.profile)();
                         prof.id = format!("{}-{}", pr.id, radix36(chrono::Utc::now().timestamp_millis() as u64));
                         if next.active_id.is_empty() {
@@ -466,7 +466,7 @@ impl BackstageView {
                             });
                         }
                         let probing = self.ai_probe_rx.is_some();
-                        if ui.add_enabled(!probing, egui::Button::new(RichText::new(if probing { "Teste …" } else { "Assistent testen" }).size(12.0).color(p.text)).fill(Color32::TRANSPARENT).stroke(egui::Stroke::new(1.0, p.divider)).min_size(vec2(0.0, 32.0))).clicked() {
+                        if super::widgets::ghost_btn(ui, &p, if probing { "Teste …" } else { "Assistent testen" }, 12.0, 32.0, !probing).clicked() {
                             self.ai_steps = None;
                             let (tx, rx) = std::sync::mpsc::channel();
                             self.ai_probe_rx = Some(rx);

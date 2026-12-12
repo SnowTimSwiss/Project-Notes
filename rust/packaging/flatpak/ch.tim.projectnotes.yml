@@ -1,6 +1,6 @@
 app-id: ch.tim.projectnotes
 runtime: org.freedesktop.Platform
-runtime-version: '24.08'
+runtime-version: '26.08'
 sdk: org.freedesktop.Sdk
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
@@ -35,6 +35,8 @@ modules:
       env:
         CARGO_HOME: /run/build/project-notes/cargo
     build-commands:
+      # egui 0.38 braucht Rust ≥ 1.95: die rust-stable-Erweiterung von 24.08 hört bei 1.89 auf.
+      - rustc --version
       - cd rust && cargo build --release --locked -p project-notes
       - install -Dm755 rust/target/release/project-notes /app/bin/project-notes
       - install -Dm644 ch.tim.projectnotes.desktop /app/share/applications/ch.tim.projectnotes.desktop

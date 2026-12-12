@@ -65,10 +65,67 @@ pub enum Action {
 }
 
 /// Kontextmenü-Eintrag mit egui-Knopf im passenden Stil.
+/// Eintrag eines Kontextmenüs (`.context-menu-item`): beim Überfahren Akzent-Tönung mit dunklem
+/// Akzent als Schrift, bei „gefährlichen“ Einträgen voller Akzent mit weisser Schrift.
 pub fn menu_item(ui: &mut Ui, label: &str, danger: bool, p: &theme::Palette) -> bool {
-    let color = if danger { Color32::from_rgb(0xb4, 0x23, 0x18) } else { p.text };
-    let r = ui.add(egui::Button::new(egui::RichText::new(label).color(color).size(13.0)).frame(false).min_size(egui::vec2(200.0, 26.0)));
-    r.clicked()
+    let w = ui.available_width().max(186.0);
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(w, 30.0), Sense::click());
+    let hovered = resp.hovered();
+    let fg = match (hovered, danger) {
+        (true, true) => {
+            ui.painter().rect_filled(r, 0.0, p.accent);
+            Color32::WHITE
+        }
+        (true, false) => {
+            ui.painter().rect_filled(r, 0.0, p.accent_tint);
+            p.accent700
+        }
+        _ => p.text,
+    };
+    ui.painter().text(egui::pos2(r.left() + 12.0, r.center().y), egui::Align2::LEFT_CENTER, label, theme::body(13.0), fg);
+    if hovered {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp.clicked()
+}
+
+/// Trennlinie im Kontextmenü (`.context-menu-sep`).
+pub fn menu_sep(ui: &mut Ui, p: &theme::Palette) {
+    let w = ui.available_width().max(186.0);
+    let (r, _) = ui.allocate_exact_size(egui::vec2(w, 9.0), Sense::hover());
+    ui.painter().rect_filled(Rect::from_min_max(egui::pos2(r.left(), r.center().y - 0.5), egui::pos2(r.right(), r.center().y + 0.5)), 0.0, p.divider_soft);
+}
+
+/// Kontextmenü wie `ContextMenu.tsx`: Papier, Rand, weicher Schatten, optional eine Titelzeile.
+pub trait PnMenu {
+    fn pn_menu(&self, p: &theme::Palette, title: Option<&str>, add: impl FnOnce(&mut Ui));
+}
+
+impl PnMenu for egui::Response {
+    fn pn_menu(&self, p: &theme::Palette, title: Option<&str>, add: impl FnOnce(&mut Ui)) {
+        let frame = egui::Frame::new()
+            .fill(p.paper)
+            .stroke(egui::Stroke::new(1.0, p.divider))
+            .inner_margin(egui::Margin::symmetric(0, 4))
+            .shadow(egui::Shadow { offset: [0, 10], blur: 26, spread: 0, color: Color32::from_black_alpha(46) });
+        egui::Popup::context_menu(self).frame(frame).show(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.set_min_width(186.0);
+            if let Some(t) = title {
+                let w = ui.available_width().max(186.0);
+                let (r, _) = ui.allocate_exact_size(egui::vec2(w, 26.0), Sense::hover());
+                let g = ui.fonts_mut(|f| {
+                    let mut job = egui::text::LayoutJob::simple_singleline(t.to_string(), theme::bold(12.0), p.dim);
+                    job.wrap = egui::text::TextWrapping::truncate_at_width(w - 24.0);
+                    f.layout_job(job)
+                });
+                ui.painter().galley(egui::pos2(r.left() + 12.0, r.center().y - g.size().y / 2.0), g, p.dim);
+                ui.painter().rect_filled(Rect::from_min_max(egui::pos2(r.left(), r.bottom() - 1.0), r.right_bottom()), 0.0, p.divider_soft);
+                ui.add_space(4.0);
+            }
+            add(ui);
+        });
+    }
 }
 
 pub fn color_menu(ui: &mut Ui, current: Option<&str>, p: &theme::Palette) -> Option<Option<String>> {
@@ -90,7 +147,7 @@ pub fn color_menu(ui: &mut Ui, current: Option<&str>, p: &theme::Palette) -> Opt
             }
         }
     });
-    if ui.add(egui::Button::new(egui::RichText::new("Keine Farbe").size(12.0)).frame(false)).clicked() {
+    if menu_row(ui, p, "Keine Farbe", 0.0, 24.0, 12.0) {
         picked = Some(None);
     }
     picked
@@ -180,7 +237,7 @@ impl Rail {
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r));
             child.label(egui::RichText::new("Noch kein Speicherort eingerichtet.").color(p.dim));
             child.add_space(8.0);
-            if child.add(egui::Button::new(egui::RichText::new("Ordner hinzufügen").color(Color32::WHITE).strong()).fill(p.accent)).clicked() {
+            if super::widgets::primary_btn(&mut child, &p, "Ordner hinzufügen", 13.0, 32.0).clicked() {
                 env.pick_space = true;
             }
             child.add_space(14.0);
@@ -198,7 +255,7 @@ impl Rail {
         let head = Rect::from_min_size(rect.min, egui::vec2(rect.width(), HEADER_H));
         text_spaced(ui, &painter, pos2(head.left() + 12.0, head.center().y - 1.0), Align2::LEFT_CENTER, "NOTIZBÜCHER", theme::bold(10.5), p.dim, 0.1);
         let cb = Rect::from_center_size(pos2(head.right() - 12.0 - 12.0, head.center().y), egui::vec2(24.0, 24.0));
-        let cresp = hit(ui, cb, "rail-collapse").on_hover_text("Notizbücher einklappen");
+        let cresp = hit(ui, cb, "rail-collapse").tip("Notizbücher einklappen");
         if cresp.hovered() {
             painter.rect_filled(cb, 0.0, p.hover_strong);
         }
@@ -226,14 +283,14 @@ impl Rail {
             self.scroll = (self.scroll - d).clamp(0.0, max_scroll);
         }
         self.scroll = self.scroll.clamp(0.0, max_scroll);
-        list_resp.context_menu(|ui| {
+        list_resp.pn_menu(&p, None, |ui| {
             if menu_item(ui, "Neues Notizbuch", false, &p) {
                 actions.push(Action::AddNotebook(None));
                 ui.close();
             }
         });
 
-        if pane_add(ui, &mut env.icons, &p, add, "Notizbuch", "nb-add").on_hover_text("Im ersten erreichbaren Speicherort").clicked() {
+        if pane_add(ui, &mut env.icons, &p, add, "Notizbuch", "nb-add").tip("Im ersten erreichbaren Speicherort").clicked() {
             actions.push(Action::AddNotebook(None));
         }
 
@@ -286,8 +343,8 @@ impl Rail {
             if resp.double_clicked() {
                 self.renaming_space = Some((sp.id.clone(), sp.name.clone()));
             }
-            let resp = resp.on_hover_text(format!("Speicherort „{}“ ({})", sp.name, sp.path));
-            resp.context_menu(|ui| {
+            let resp = resp.tip(format!("Speicherort „{}“ ({})", sp.name, sp.path));
+            resp.pn_menu(&p, Some(&sp.name), |ui| {
                 if sp.available {
                     if menu_item(ui, "Neues Notizbuch hier", false, &p) {
                         actions.push(Action::AddNotebook(Some(sp.id.clone())));
@@ -302,7 +359,7 @@ impl Rail {
                     self.renaming_space = Some((sp.id.clone(), sp.name.clone()));
                     ui.close();
                 }
-                ui.separator();
+                menu_sep(ui, &p);
                 if menu_item(ui, "Aus der Liste entfernen", true, &p) {
                     actions.push(Action::RemoveSpace(sp.id.clone(), sp.name.clone(), sp.path.clone()));
                     ui.close();
@@ -398,11 +455,11 @@ impl Rail {
         if resp.double_clicked() {
             self.renaming = Some((nb.path.clone(), nb.name.clone()));
         }
-        let resp = resp.on_hover_text(format!("Notizbuch „{}“. Rechtsklick für Farbe, Umbenennen und Papierkorb", nb.name));
+        let resp = resp.tip(format!("Notizbuch „{}“. Rechtsklick für Farbe, Umbenennen und Papierkorb", nb.name));
         if resp.secondary_clicked() {
             actions.push(Action::SelectNotebook(nb.path.clone()));
         }
-        resp.context_menu(|ui| {
+        resp.pn_menu(&p, Some(&nb.name), |ui| {
             if menu_item(ui, "Neuer Abschnitt", false, &p) {
                 actions.push(Action::AddSection(nb.path.clone(), nb.path.clone()));
                 ui.close();
@@ -415,7 +472,7 @@ impl Rail {
                 actions.push(Action::Color(nb.path.clone(), c));
                 ui.close();
             }
-            ui.separator();
+            menu_sep(ui, &p);
             if menu_item(ui, "Als PDF exportieren …", false, &p) {
                 actions.push(Action::ExportPdf(nb.path.clone()));
                 ui.close();
@@ -424,7 +481,7 @@ impl Rail {
                 actions.push(Action::ExportArchive(nb.path.clone()));
                 ui.close();
             }
-            ui.separator();
+            menu_sep(ui, &p);
             if menu_item(ui, "In den Papierkorb", true, &p) {
                 actions.push(Action::Trash(nb.path.clone(), nb.name.clone()));
                 ui.close();
@@ -449,11 +506,12 @@ impl Rail {
             let r = Rect::from_min_max(pos2(x0 + RAIL_X1, y + 6.0), pos2(x1 - 12.0, y + 36.0));
             let vis = r.intersect(list);
             let resp = hit(ui, vis, ("sec-add", &nb.path));
-            let c = if resp.hovered() { p.text } else { p.dim };
+            // `.section-add:hover`: Papier-Hintergrund, Akzent-Rand, dunkler Akzent als Schrift.
+            let c = if resp.hovered() { p.accent700 } else { p.dim };
             if resp.hovered() {
-                painter.rect_filled(r, 0.0, p.hover);
+                painter.rect_filled(r, 0.0, p.paper);
             }
-            dashed_rect(painter, r, if resp.hovered() { p.text } else { p.divider });
+            dashed_rect(painter, r, if resp.hovered() { p.accent } else { p.divider });
             env.icons.paint(painter, "Plus", pos2(r.left() + 9.0 + 6.5, r.center().y), 13.0, c);
             text(ui, painter, pos2(r.left() + 9.0 + 13.0 + 6.0, r.center().y), Align2::LEFT_CENTER, "Abschnitt", theme::body(12.0), c);
             if resp.clicked() {
@@ -575,8 +633,8 @@ impl Rail {
             } else {
                 format!("Abschnitt „{}“. Rechtsklick für Farbe, Umbenennen und Papierkorb", sec.name)
             };
-            let resp = resp.on_hover_text(tip);
-            resp.context_menu(|ui| {
+            let resp = resp.tip(tip);
+            resp.pn_menu(&p, Some(&sec.name), |ui| {
                 if menu_item(ui, "Neue Seite", false, &p) {
                     actions.push(Action::AddPage(sec.path.clone()));
                     ui.close();
@@ -593,12 +651,12 @@ impl Rail {
                     actions.push(Action::Color(sec.path.clone(), c));
                     ui.close();
                 }
-                ui.separator();
+                menu_sep(ui, &p);
                 if menu_item(ui, "Als PDF exportieren …", false, &p) {
                     actions.push(Action::ExportPdf(sec.path.clone()));
                     ui.close();
                 }
-                ui.separator();
+                menu_sep(ui, &p);
                 if menu_item(ui, "In den Papierkorb", true, &p) {
                     actions.push(Action::Trash(sec.path.clone(), sec.name.clone()));
                     ui.close();

@@ -153,7 +153,7 @@ impl TagsPanel {
                 ui.painter().rect_filled(cb, 0.0, p.hover);
             }
             text(ui, ui.painter(), cb.center(), Align2::CENTER_CENTER, "✕", theme::body(12.0), p.text);
-            if cr.on_hover_text("Schliessen (Esc)").clicked() {
+            if cr.tip("Schliessen (Esc)").clicked() {
                 close = true;
             }
             hline(ui.painter(), inner.left(), inner.right(), inner.top() + head_h - 0.5, 1.0, p.divider);
@@ -245,7 +245,7 @@ impl TagsPanel {
                                 tag_chip(ui, ui.painter(), chip_c, 16.0, d);
                             }
                             ui.painter().galley(pos2(rr.left() + 24.0 + 16.0 + 9.0, rr.top() + 3.0), gal, p.text);
-                            let rresp = if on_chip { rresp.on_hover_text(if e.found.tag == "todo" { "Abhaken" } else { "Wieder öffnen" }) } else { rresp };
+                            let rresp = if on_chip { rresp.tip(if e.found.tag == "todo" { "Abhaken" } else { "Wieder öffnen" }) } else { rresp };
                             if rresp.clicked() {
                                 if on_chip {
                                     toggle = Some((*e).clone());

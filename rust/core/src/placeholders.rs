@@ -12,7 +12,7 @@ const RETRY_AFTER: Duration = Duration::from_secs(60);
 static REQUESTED: Mutex<Option<HashMap<PathBuf, Instant>>> = Mutex::new(None);
 
 pub fn hydrate(placeholder: &Path) {
-    let mut g = REQUESTED.lock().unwrap();
+    let mut g = REQUESTED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let map = g.get_or_insert_with(HashMap::new);
     if let Some(t) = map.get(placeholder) {
         if t.elapsed() < RETRY_AFTER {

@@ -39,7 +39,7 @@ pub struct Ctx<'a> {
 
 impl Ctx<'_> {
     fn record(&self, c: Change) {
-        self.journal.lock().unwrap().record(c);
+        self.journal.lock().unwrap_or_else(std::sync::PoisonError::into_inner).record(c);
     }
     fn aborted(&self) -> bool {
         self.cancel.load(Ordering::Relaxed)

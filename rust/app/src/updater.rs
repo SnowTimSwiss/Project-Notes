@@ -225,17 +225,17 @@ impl Updater {
     }
 
     pub fn status(&self) -> Option<Status> {
-        self.inner.lock().unwrap().status.clone()
+        self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner).status.clone()
     }
 
     fn set(&self, s: Status) {
-        self.inner.lock().unwrap().status = Some(s);
+        self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner).status = Some(s);
         (self.wake)();
     }
 
     fn check(&self) {
         {
-            let i = self.inner.lock().unwrap();
+            let i = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if i.busy || matches!(i.status, Some(Status::Installed { .. }) | Some(Status::Installing { .. }) | Some(Status::Ready { .. })) {
                 return;
             }
@@ -249,9 +249,9 @@ impl Updater {
             self.set(Status::Available { version, url: html_url, flatpak: self.kind == Kind::Flatpak });
             return;
         }
-        self.inner.lock().unwrap().busy = true;
+        self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner).busy = true;
         let res = self.download(&tag, &version);
-        self.inner.lock().unwrap().busy = false;
+        self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner).busy = false;
         if res.is_err() {
             // Klappt das Selbst-Update nicht, bleibt wenigstens der Hinweis mit Download-Link.
             self.set(Status::Available { version, url: html_url, flatpak: false });
@@ -335,7 +335,7 @@ impl Updater {
         }
         let hex: String = want.iter().map(|b| format!("{b:02x}")).collect();
         {
-            let mut i = self.inner.lock().unwrap();
+            let mut i = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             i.file = Some(target);
             i.sha512_hex = Some(hex);
         }
@@ -347,7 +347,7 @@ impl Updater {
     /// (Windows/AppImage: die neue Version startet von selbst).
     pub fn install_now(&self) -> bool {
         let (status, file) = {
-            let i = self.inner.lock().unwrap();
+            let i = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             (i.status.clone(), i.file.clone())
         };
         let Some(Status::Ready { version, .. }) = status else { return false };
@@ -362,7 +362,7 @@ impl Updater {
                 let ok = self.install_self(&file, true).is_ok();
                 if ok {
                     // Nicht beim Beenden ein zweites Mal einspielen.
-                    self.inner.lock().unwrap().file = None;
+                    self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner).file = None;
                 }
                 ok
             }
@@ -376,7 +376,7 @@ impl Updater {
             return;
         }
         let (status, file) = {
-            let i = self.inner.lock().unwrap();
+            let i = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             (i.status.clone(), i.file.clone())
         };
         if let (Some(Status::Ready { .. }), Some(f)) = (status, file) {
@@ -425,16 +425,16 @@ impl Updater {
 
     fn install_package(&self, version: &str, file: &Path) {
         {
-            let mut i = self.inner.lock().unwrap();
+            let mut i = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if i.busy {
                 return;
             }
             i.busy = true;
         }
         let ready_err = |e: &str| Status::Ready { version: version.into(), needs_password: true, error: Some(e.into()) };
-        let sha = self.inner.lock().unwrap().sha512_hex.clone().filter(|s| s.len() == 128 && s.chars().all(|c| c.is_ascii_hexdigit()));
+        let sha = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner).sha512_hex.clone().filter(|s| s.len() == 128 && s.chars().all(|c| c.is_ascii_hexdigit()));
         let finish = |s: Status| {
-            self.inner.lock().unwrap().busy = false;
+            self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner).busy = false;
             self.set(s);
         };
         let Some(sha) = sha else {
@@ -480,7 +480,7 @@ impl Updater {
                     if n == 0 {
                         break;
                     }
-                    let mut t = tail.lock().unwrap();
+                    let mut t = tail.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     t.push_str(&String::from_utf8_lossy(&buf[..n]));
                     let cut = t.len().saturating_sub(2000);
                     let cut = (cut..t.len()).find(|i| t.is_char_boundary(*i)).unwrap_or(t.len());
@@ -496,14 +496,14 @@ impl Updater {
         for r in readers {
             let _ = r.join();
         }
-        let out = tail.lock().unwrap().clone();
+        let out = tail.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
         match code {
             Some(0) => finish(Status::Installed { version: version.into() }),
             Some(BAD_CHECKSUM) => {
                 let _ = std::fs::remove_file(file);
-                self.inner.lock().unwrap().file = None;
+                self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner).file = None;
                 finish(ready_err("Die heruntergeladene Datei passt nicht zum Release und wurde deshalb nicht installiert. Sie wird neu heruntergeladen."));
-                self.inner.lock().unwrap().status = None;
+                self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner).status = None;
                 let me = self.clone();
                 std::thread::spawn(move || me.check());
             }

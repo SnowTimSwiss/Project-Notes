@@ -1388,4 +1388,104 @@ mod seq_tests {
         for c in "Punkt zwei".chars() { e.type_text(&c.to_string()); }
         assert_eq!(e.html(), "<div>Neuer Block</div><ul><li>Punkt eins</li><li>Punkt zwei</li></ul>");
     }
+
+    /// Zufällige Bearbeitungen mit Umlauten, Emojis, Listen, Formaten, Rückgängig …: darf nie
+    /// abstürzen, Cursor und Auswahl bleiben gültig, das HTML lässt sich wieder einlesen.
+    #[test]
+    fn random_editing_never_panics() {
+        struct Rng(u64);
+        impl Rng {
+            fn next(&mut self) -> u64 {
+                self.0 ^= self.0 << 13;
+                self.0 ^= self.0 >> 7;
+                self.0 ^= self.0 << 17;
+                self.0
+            }
+            fn pick(&mut self, n: usize) -> usize {
+                (self.next() % n as u64) as usize
+            }
+        }
+        let texts = ["a", "ä", "ß", "Müller & Söhne", "😀", "e\u{301}", " ", "#tag", "1. ", "- ", "&amp;", "<b>", "x\ny", "Ünïcødé 中文"];
+        let starts = [
+            "",
+            "<div>Hallo Welt</div>",
+            "<ul><li>eins</li><li>zwei<ul><li>drei</li></ul></li></ul>",
+            "<ol><li>a</li><li>b</li></ol><div data-tag=\"todo\">Aufgabe</div>",
+            "<h2>Titel</h2><p><b>fett</b> <i>kursiv</i> &amp; mehr</p>",
+        ];
+        let keys = [egui::Key::ArrowLeft, egui::Key::ArrowRight, egui::Key::ArrowUp, egui::Key::ArrowDown, egui::Key::Home, egui::Key::End];
+        let seeds: u64 = std::env::var("PN_FUZZ_SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(300);
+        for seed in 1..=seeds {
+            let mut r = Rng(seed * 0x9E37_79B9_7F4A_7C15);
+            let mut e = Editor::new(Target { el_id: "x".into(), cell: None }, starts[r.pick(starts.len())], 16.0);
+            let mut clip: Option<RichDoc> = None;
+            for step in 0..400 {
+                match r.pick(22) {
+                    0..=4 => {
+                        let _ = e.type_text(texts[r.pick(texts.len())]);
+                    }
+                    5 => e.enter(r.pick(2) == 0),
+                    6 | 7 => e.backspace(r.pick(3) == 0),
+                    8 => e.delete_forward(r.pick(3) == 0),
+                    9 | 10 => e.move_caret(keys[r.pick(keys.len())], r.pick(2) == 0, r.pick(3) == 0),
+                    11 => e.select_all(),
+                    12 => {
+                        let b = r.pick(e.doc.blocks.len().max(1));
+                        let c = r.pick(block_len(&e.doc.blocks[b.min(e.doc.blocks.len() - 1)]) + 1);
+                        e.select_word_at(TPos::new(b.min(e.doc.blocks.len() - 1), c));
+                    }
+                    13 => {
+                        let cmds = [
+                            super::super::FormatCmd::Bold,
+                            super::super::FormatCmd::Italic,
+                            super::super::FormatCmd::Underline,
+                            super::super::FormatCmd::Strike,
+                            super::super::FormatCmd::BulletList,
+                            super::super::FormatCmd::NumberList,
+                            super::super::FormatCmd::Indent(1),
+                            super::super::FormatCmd::Indent(-1),
+                            super::super::FormatCmd::Block("H1"),
+                            super::super::FormatCmd::Block("P"),
+                            super::super::FormatCmd::Align("center"),
+                            super::super::FormatCmd::Tag("todo"),
+                            super::super::FormatCmd::ClearFormat,
+                            super::super::FormatCmd::StepSize(1),
+                            super::super::FormatCmd::Color("#dc2626".into()),
+                        ];
+                        e.format(&cmds[r.pick(cmds.len())]);
+                    }
+                    14 => e.indent(if r.pick(2) == 0 { 1 } else { -1 }),
+                    15 => {
+                        clip = e.selected_doc();
+                        e.cut();
+                    }
+                    16 => {
+                        if let Some(c) = &clip {
+                            e.paste_doc(c);
+                        } else {
+                            e.paste_text("eingefügt\nzweite Zeile äöü");
+                        }
+                    }
+                    17 => e.undo(),
+                    18 => e.redo(),
+                    19 => {
+                        let b = r.pick(e.doc.blocks.len().max(1)).min(e.doc.blocks.len().saturating_sub(1));
+                        let _ = e.toggle_todo(b);
+                    }
+                    20 => e.insert_link("Link ä", "note:x", r.pick(2) == 0),
+                    _ => e.apply_tag("todo"),
+                }
+                let n = e.doc.blocks.len();
+                for (what, p) in [("anchor", e.anchor), ("head", e.head)] {
+                    assert!(p.b < n.max(1), "seed {seed} step {step}: {what} {p:?} ausserhalb ({n} Blöcke)");
+                    if n > 0 {
+                        assert!(p.c <= block_len(&e.doc.blocks[p.b]), "seed {seed} step {step}: {what} {p:?} hinter dem Blockende");
+                    }
+                }
+                let html = e.html();
+                let _ = richtext::to_html(&richtext::parse_html(&html));
+            }
+        }
+    }
+
 }

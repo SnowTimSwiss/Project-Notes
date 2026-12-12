@@ -3,6 +3,8 @@ name: Build release artifacts
 on:
   release:
     types: [published]
+  # Von Hand: alles bauen, aber nichts hochladen (zum Ausprobieren vor einem Release).
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -42,6 +44,7 @@ jobs:
         run: rust/packaging/linux/build.sh rust/target/dist
 
       - name: Upload Linux packages to GitHub Release
+        if: github.event_name == 'release'
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "${{ github.event.release.tag_name }}" rust/target/dist/*.rpm rust/target/dist/*.deb rust/target/dist/*.AppImage rust/target/dist/latest-linux.yml --clobber --repo "${{ github.repository }}"
@@ -50,7 +53,7 @@ jobs:
     name: Build Flatpak
     runs-on: ubuntu-24.04
     container:
-      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-24.08
+      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-26.08
       options: --privileged
     steps:
       - name: Check out release
@@ -61,10 +64,11 @@ jobs:
         with:
           bundle: project-notes.flatpak
           manifest-path: rust/packaging/flatpak/ch.tim.projectnotes.yml
-          upload-artifact: false
+          upload-artifact: ${{ github.event_name != 'release' }}
           cache-key: flatpak-builder-${{ github.sha }}
 
       - name: Upload Flatpak to GitHub Release
+        if: github.event_name == 'release'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event.release.tag_name }}
@@ -100,6 +104,7 @@ jobs:
       # Der Installer mit Versionsnummer und latest.yml sind für das Selbst-Update;
       # Project-Notes-Setup.exe bleibt als fester Download-Link.
       - name: Upload Windows installer to GitHub Release
+        if: github.event_name == 'release'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}

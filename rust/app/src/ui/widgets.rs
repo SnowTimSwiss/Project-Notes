@@ -48,6 +48,44 @@ pub fn text_spaced(ui: &Ui, painter: &Painter, pos: Pos2, align: Align2, s: &str
 }
 
 /// Klickfläche ohne eigenes Aussehen.
+/// Tooltip wie in der Electron-Fassung (Chromiums `title`-Tooltip): schwarz, weisser Rand,
+/// weisse Schrift, am Mauszeiger. Ersetzt `on_hover_text`, dessen Popup wie ein Menü aussieht.
+pub trait Tip {
+    fn tip(self, text: impl AsRef<str>) -> Self;
+}
+
+impl Tip for Response {
+    fn tip(self, text: impl AsRef<str>) -> Response {
+        let text = text.as_ref();
+        if text.is_empty() {
+            return self;
+        }
+        let mut t = egui::Tooltip::for_enabled(&self).at_pointer();
+        t.popup = t.popup.frame(
+            egui::Frame::new()
+                .fill(Color32::BLACK)
+                .stroke(Stroke::new(1.0, Color32::WHITE))
+                .inner_margin(egui::Margin::symmetric(8, 4)),
+        );
+        t.show(|ui| {
+            ui.add(egui::Label::new(egui::RichText::new(text).font(theme::body(12.5)).color(Color32::WHITE)).wrap());
+        });
+        self
+    }
+}
+
+/// Zeile in einem Aufklappmenü des Menübands (`.rb-menu-item`): beim Überfahren `surface-2`.
+pub fn menu_row(ui: &mut Ui, p: &theme::Palette, label: &str, min_w: f32, h: f32, size: f32) -> bool {
+    let w = ui.available_width().max(min_w);
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(w, h), Sense::click());
+    if resp.hovered() {
+        ui.painter().rect_filled(r, 0.0, p.surface2);
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    ui.painter().text(egui::pos2(r.left() + 10.0, r.center().y), Align2::LEFT_CENTER, label, theme::body(size), p.text);
+    resp.clicked()
+}
+
 pub fn hit(ui: &mut Ui, rect: Rect, id: impl std::hash::Hash + std::fmt::Debug) -> Response {
     ui.interact(rect, ui.id().with(id), Sense::click())
 }
@@ -129,9 +167,13 @@ pub fn pane_add(ui: &mut Ui, icons: &mut Icons, p: &Palette, rect: Rect, label: 
 pub fn collapsed_strip(ui: &mut Ui, p: &Palette, rect: Rect, label: &str, right: bool, id: &str) -> Response {
     let resp = hit(ui, rect, id);
     let painter = ui.painter();
-    painter.rect_filled(rect, 0.0, if resp.hovered() { theme::mix(p.hover_strong, 1.0, p.surface) } else { p.surface });
+    // `.pane-collapsed:hover { background: var(--hover-tint-strong) }`: die halbdurchsichtige
+    // Tönung ersetzt die Fläche, darunter liegt der Fensterhintergrund.
     if resp.hovered() {
+        painter.rect_filled(rect, 0.0, p.bg);
         painter.rect_filled(rect, 0.0, p.hover_strong);
+    } else {
+        painter.rect_filled(rect, 0.0, p.surface);
     }
     if right {
         vline(painter, rect.left(), rect.top(), rect.bottom(), 2.0, p.divider);
@@ -194,4 +236,32 @@ pub fn galley_wrapped(ui: &Ui, text: &str, font: FontId, color: Color32, max_w: 
     job.wrap.max_width = max_w;
     job.halign = egui::Align::Center;
     ui.fonts_mut(|f| f.layout_job(job))
+}
+
+/// `.ghost` / `.select`-Knopf aus dem Electron-CSS: transparent mit Divider-Rand,
+/// beim Hover `--hover-tint` und Rand in Textfarbe.
+pub fn ghost_btn(ui: &mut Ui, p: &Palette, label: &str, size: f32, h: f32, enabled: bool) -> Response {
+    let g = galley(ui, label, theme::body(size), p.text);
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(g.size().x + 24.0, h), if enabled { Sense::click() } else { Sense::hover() });
+    let hov = enabled && resp.hovered();
+    if hov {
+        ui.painter().rect_filled(r, 0.0, p.hover);
+    }
+    rect_stroke_inside(ui.painter(), r, 1.0, if hov { p.text } else { p.divider });
+    let c = if enabled { p.text } else { p.dim };
+    ui.painter().galley(r.center() - g.size() / 2.0, g, c);
+    if enabled {
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        resp
+    }
+}
+
+/// `.primary`-Knopf: Akzentfläche, beim Hover `--color-accent-600`.
+pub fn primary_btn(ui: &mut Ui, p: &Palette, label: &str, size: f32, h: f32) -> Response {
+    let g = galley(ui, label, theme::bold(size), Color32::WHITE);
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(g.size().x + 28.0, h), Sense::click());
+    ui.painter().rect_filled(r, 0.0, if resp.hovered() { p.accent600 } else { p.accent });
+    ui.painter().galley(r.center() - g.size() / 2.0, g, Color32::WHITE);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }

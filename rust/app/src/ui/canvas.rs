@@ -7,6 +7,7 @@ use super::richtext::{self, LayoutOpts, RichDoc};
 use super::shapes::paint_shape;
 use super::state::{State, Tool, Viewport};
 use super::widgets::*;
+use super::rail::PnMenu;
 use super::{theme, Env};
 use crate::ink::render::{mesh_for_stroke, InkRenderer, MeshCache};
 use crate::shell::{PenButton, PenEvent, PenKind, PenPhase};
@@ -280,7 +281,7 @@ impl Canvas {
         let strokes = self.meshes.meshes(&doc.strokes);
         let ids: HashSet<&str> = doc.strokes.iter().map(|s| s.id.as_str()).collect();
         self.meshes.retain(&ids);
-        let mut scene = r.scene.lock().unwrap();
+        let mut scene = r.scene.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         scene.strokes = strokes;
         scene.version += 1;
     }
@@ -562,7 +563,7 @@ impl Canvas {
         self.sync_ink(st);
         if let Some(r) = &self.renderer {
             {
-                let mut scene = r.scene.lock().unwrap();
+                let mut scene = r.scene.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 scene.tx = (v.tx as f32) + 0.0;
                 scene.ty = v.ty as f32;
                 scene.zoom = v.zoom as f32;
@@ -986,7 +987,7 @@ impl Canvas {
                         rect_stroke_inside(painter, br, 1.0, if hov { p.text } else { p.divider });
                         text(ui, painter, br.center(), Align2::CENTER_CENTER, label, theme::body(12.0 * z), p.text);
                         if hov {
-                            ui.interact(br, egui::Id::new(("tblctl", &t.id, i)), Sense::hover()).on_hover_text(tip);
+                            ui.interact(br, egui::Id::new(("tblctl", &t.id, i)), Sense::hover()).tip(tip);
                         }
                         self.table_ctl.push((br, t.id.clone(), i as u8));
                         bx = br.right() + 4.0 * z;
@@ -2160,8 +2161,8 @@ impl Canvas {
         }
         let p = env.pal.clone();
         let Some((_, has_target, (px, py))) = self.menu_at else { return };
-        resp.context_menu(|ui| {
-            use super::rail::menu_item;
+        resp.pn_menu(&p, None, |ui| {
+            use super::rail::{menu_item, menu_sep};
             if has_target {
                 if menu_item(ui, "Assistent fragen …", false, &p) {
                     env.ai_compose = Some("Zur Auswahl: ".into());
@@ -2171,7 +2172,7 @@ impl Canvas {
                     env.ai_quick = Some("Wandle die ausgewählte Handschrift in getippten Text um und stell ihn daneben.".into());
                     ui.close();
                 }
-                ui.separator();
+                menu_sep(ui, &p);
                 if menu_item(ui, "Duplizieren (Strg+D)", false, &p) {
                     st.duplicate_selected();
                     ui.close();
@@ -2184,7 +2185,7 @@ impl Canvas {
                     st.raise_selected(false);
                     ui.close();
                 }
-                ui.separator();
+                menu_sep(ui, &p);
                 if menu_item(ui, "Löschen", true, &p) {
                     st.remove_selected();
                     ui.close();

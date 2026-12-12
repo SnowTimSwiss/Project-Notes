@@ -178,7 +178,7 @@ impl X11Pen {
                     if run(window, tx, pending, wake).is_none() {
                         eprintln!("Stift (XInput2): nicht verfügbar");
                     }
-                    *alive.lock().unwrap() = false;
+                    *alive.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = false;
                 })
                 .ok()?;
         }
@@ -242,7 +242,7 @@ impl X11Pen {
 
     /// Stift auf der Fläche oder kürzlich in der Nähe.
     pub fn active(&self) -> bool {
-        if !*self.alive.lock().unwrap() {
+        if !*self.alive.lock().unwrap_or_else(std::sync::PoisonError::into_inner) {
             return false;
         }
         self.down || self.last_seen.map(|t| t.elapsed().as_secs_f64() < PROXIMITY_SECS).unwrap_or(false)
