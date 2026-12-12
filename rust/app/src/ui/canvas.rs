@@ -154,6 +154,8 @@ pub struct Canvas {
     pub editor: Option<Editor>,
     /// `paint_print` zeichnet nur die Tinte (Transkription einzelner Handschriftblöcke).
     pub print_ink_only: bool,
+    /// PDF-Export: Tinte nicht zeichnen (sie kommt als Vektor ins PDF).
+    pub print_skip_ink: bool,
     pub clip: Clip,
     /// Lage aller gezeichneten Texte (Schlüssel: Element-ID bzw. „ID:Zeile:Spalte“) — nur für
     /// Trefferprüfungen, gezeichnet wird jedes Bild neu.
@@ -691,7 +693,7 @@ impl Canvas {
             busy = pdf.busy();
         }
         // Tinte zuoberst, wie auf dem Bildschirm.
-        if let Some(d) = st.doc.as_ref() {
+        if let Some(d) = st.doc.as_ref().filter(|_| !self.print_skip_ink) {
             for s in &d.strokes {
                 let m = mesh_for_stroke(s, true);
                 if m.indices.is_empty() {

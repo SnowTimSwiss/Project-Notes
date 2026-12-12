@@ -879,7 +879,8 @@ impl App {
                     self.jobs.push(Job::Pdf(crate::dialogs::spawn(
                         move || {
                             let Some(dest) = crate::dialogs::save_file("Als PDF exportieren", &name, Some(("PDF", "pdf"))) else { return Ok(None) };
-                            std::fs::write(&dest, export_pdf::build_pdf(&images)).map(|_| Some(dest)).map_err(|e| e.to_string())
+                            let bytes = export_pdf::build_pdf(&images)?;
+                            std::fs::write(&dest, bytes).map(|_| Some(dest)).map_err(|e| e.to_string())
                         },
                         move || ctx.request_repaint(),
                     )));
