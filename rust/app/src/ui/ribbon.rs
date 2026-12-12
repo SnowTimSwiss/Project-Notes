@@ -330,6 +330,11 @@ impl Ribbon {
             st.ribbon_collapsed = !st.ribbon_collapsed;
             st.save_layout();
         }
+        let (r, resp) = quick_btn(ui, &mut qx, "focus", "Tablet-Modus: Vollbild nur mit Seite und Stiftleiste (F11)", st.doc.is_some());
+        env.icons.paint(ui.painter(), "Expand", r.center(), 16.0, if resp.hovered() { p.text } else { p.dim });
+        if resp.clicked() {
+            st.focus_toggle = true;
+        }
         let (r, resp) = quick_btn(ui, &mut qx, "theme", if st.dark { "Zum hellen Modus wechseln" } else { "Zum dunklen Modus wechseln" }, true);
         env.icons.paint(ui.painter(), if st.dark { "Sun" } else { "Moon" }, r.center(), 16.0, if resp.hovered() { p.text } else { p.dim });
         if resp.clicked() {

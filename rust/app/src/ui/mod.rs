@@ -6,6 +6,7 @@ pub mod chatmd;
 pub mod canvas;
 pub mod doc;
 pub mod dnd;
+pub mod island;
 pub mod mathlayout;
 pub mod editor;
 pub mod icons;
@@ -243,6 +244,7 @@ impl App {
                 Key::K if ctrl => st.link_picker = Some(false),
                 Key::D if ctrl && !typing && st.editing_id.is_none() => st.duplicate_selected(),
                 Key::A if ctrl && !typing && st.backstage.is_none() && st.editing_id.is_none() => st.select_all(),
+                Key::F11 => st.focus_toggle = true,
                 Key::F1 if ctrl => {
                     st.ribbon_collapsed = !st.ribbon_collapsed;
                     st.save_layout();
@@ -957,20 +959,29 @@ impl ShellApp for App {
         let p = self.env.pal.clone();
         ui.painter().rect_filled(full, 0.0, p.bg);
 
+        // Tablet-Modus an/aus (Knopf oben rechts, F11, Leiste)
+        if std::mem::take(&mut self.st.focus_toggle) {
+            self.st.focus = !self.st.focus;
+            out.fullscreen = Some(self.st.focus);
+        }
+        let focus = self.st.focus && self.st.doc.is_some();
+
         // Menüband
-        let ribbon_h = if self.st.ribbon_collapsed { ribbon::TABS_H + 1.0 } else { ribbon::TABS_H + ribbon::BAR_H + 2.0 };
+        let ribbon_h = if focus {
+            0.0
+        } else if self.st.ribbon_collapsed { ribbon::TABS_H + 1.0 } else { ribbon::TABS_H + ribbon::BAR_H + 2.0 };
         let ribbon_r = Rect::from_min_size(full.min, vec2(full.width(), ribbon_h));
         let body = Rect::from_min_max(pos2(full.left(), ribbon_r.bottom()), full.max);
 
         // Spalten
         let mut x = body.left();
-        let nb_w = if self.st.nb_collapsed { 26.0 } else { self.st.nb_width };
+        let nb_w = if focus { 0.0 } else if self.st.nb_collapsed { 26.0 } else { self.st.nb_width };
         let nb_r = Rect::from_min_max(pos2(x, body.top()), pos2(x + nb_w, body.bottom()));
-        x = nb_r.right() + if self.st.nb_collapsed { 0.0 } else { 2.0 };
-        let pg_w = if self.st.pages_collapsed { 26.0 } else { self.st.pages_width };
+        x = nb_r.right() + if self.st.nb_collapsed || focus { 0.0 } else { 2.0 };
+        let pg_w = if focus { 0.0 } else if self.st.pages_collapsed { 26.0 } else { self.st.pages_width };
         let pg_r = Rect::from_min_max(pos2(x, body.top()), pos2(x + pg_w, body.bottom()));
-        x = pg_r.right() + if self.st.pages_collapsed { 0.0 } else { 2.0 };
-        let ai_w = if self.st.ai_open { self.st.ai_width } else { 26.0 };
+        x = pg_r.right() + if self.st.pages_collapsed || focus { 0.0 } else { 2.0 };
+        let ai_w = if self.st.ai_open { self.st.ai_width } else if focus { 0.0 } else { 26.0 };
         let ai_r = Rect::from_min_max(pos2(body.right() - ai_w, body.top()), body.max);
         let main_r = Rect::from_min_max(pos2(x, body.top()), pos2(ai_r.left() - if self.st.ai_open { 2.0 } else { 0.0 }, body.bottom()));
 
@@ -988,7 +999,9 @@ impl ShellApp for App {
         }
 
         // Notizbücher
-        if self.st.nb_collapsed {
+        if focus {
+            // ausgeblendet
+        } else if self.st.nb_collapsed {
             if collapsed_strip(ui, &p, nb_r, "Notizbücher", false, "nb-strip").clicked() {
                 self.st.nb_collapsed = false;
                 self.st.save_layout();
@@ -1009,7 +1022,9 @@ impl ShellApp for App {
             }
         }
         // Seiten
-        if self.st.pages_collapsed {
+        if focus {
+            // ausgeblendet
+        } else if self.st.pages_collapsed {
             if collapsed_strip(ui, &p, pg_r, "Seiten", false, "pages-strip").clicked() {
                 self.st.pages_collapsed = false;
                 self.st.save_layout();
@@ -1050,14 +1065,21 @@ impl ShellApp for App {
             }
         } else if {
             self.ai.hidden();
-            collapsed_strip(ui, &p, ai_r, "Assistent", true, "ai-strip").clicked()
+            !focus && collapsed_strip(ui, &p, ai_r, "Assistent", true, "ai-strip").clicked()
         } {
             self.st.ai_open = true;
             self.st.save_layout();
         }
 
-        // Menüband zuletzt (Popups liegen darüber)
-        self.ribbon.show(ui, &mut self.st, &mut self.env, ribbon_r);
+        // Menüband zuletzt (Popups liegen darüber); im Tablet-Modus die schwebende Leiste
+        if focus {
+            if island::show(ui, &mut self.st, &mut self.env, main_r).exit {
+                self.st.focus = false;
+                out.fullscreen = Some(false);
+            }
+        } else {
+            self.ribbon.show(ui, &mut self.st, &mut self.env, ribbon_r);
+        }
 
         if self.st.backstage.is_some() {
             self.backstage.show(ui, &mut self.st, &mut self.env, body);

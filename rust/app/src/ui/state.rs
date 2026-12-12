@@ -156,6 +156,10 @@ pub struct State {
     pub pages_collapsed: bool,
     pub ai_width: f32,
     pub ai_open: bool,
+    /// Tablet-Modus: Vollbild, nur Zeichenfläche und schwebende Leiste.
+    pub focus: bool,
+    /// Umschalten angefordert (vom Menüband oder per Taste).
+    pub focus_toggle: bool,
 }
 
 fn s(v: Option<&Value>, fallback: &str) -> String {
@@ -249,6 +253,8 @@ impl State {
             pages_collapsed: uib(&settings, "pagesCollapsed"),
             ai_width: uif(&settings, "aiWidth", 340.0),
             ai_open: uib(&settings, "aiOpen"),
+            focus: false,
+            focus_toggle: false,
             settings,
             vault,
         };
