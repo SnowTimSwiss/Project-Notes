@@ -6,6 +6,7 @@ pub mod chatmd;
 pub mod canvas;
 pub mod doc;
 pub mod dnd;
+pub mod mathlayout;
 pub mod editor;
 pub mod icons;
 mod icons_data;

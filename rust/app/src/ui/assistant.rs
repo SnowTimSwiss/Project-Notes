@@ -848,6 +848,15 @@ fn prose(ui: &mut Ui, p: &Palette, text_: &str) {
                         ui.label(egui::RichText::new(lines.join("\n")).font(mono(12.0)).color(p.text));
                     });
                 }
+                Block::Math(tex) => {
+                    if !super::mathlayout::show(ui, p.text, &tex, 15.0, w) {
+                        // Nicht setzbar (z. B. Matrix): wie bisher als Unicode.
+                        let mut job = egui::text::LayoutJob::default();
+                        append_inline(&mut job, p, &format!("$${tex}$$"), 13.0, p.text, false);
+                        job.wrap.max_width = w;
+                        ui.label(job);
+                    }
+                }
                 Block::Hr => {
                     let (r, _) = ui.allocate_exact_size(vec2(w, 4.0), Sense::hover());
                     hline(ui.painter(), r.left(), r.right(), r.center().y, 1.0, p.divider);
