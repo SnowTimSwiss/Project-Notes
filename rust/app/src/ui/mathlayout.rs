@@ -659,7 +659,7 @@ mod tests {
         let ctx = egui::Context::default();
         theme::install_fonts(&ctx);
         let mut out = None;
-        let _ = ctx.run_ui(Default::default(), |ui| {
+        let mut frame = ctx.run_ui(Default::default(), |ui| {
             let n = parse(r"\frac{1}{2}").unwrap();
             let flat = parse("12").unwrap();
             ui.fonts_mut(|f| {
@@ -667,6 +667,7 @@ mod tests {
                 out = Some((layout(&n, 16.0, &mut lay), layout(&flat, 16.0, &mut lay)));
             });
         });
+        frame.textures_delta.clear();
         let (frac, flat) = out.unwrap();
         // gestapelt: deutlich höher als eine Zeile, Bruchstrich vorhanden
         assert!(frac.asc + frac.desc > (flat.asc + flat.desc) * 1.6);

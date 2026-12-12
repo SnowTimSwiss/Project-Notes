@@ -569,7 +569,7 @@ mod tests {
         let ctx = egui::Context::default();
         crate::ui::theme::install_fonts(&ctx);
         let mut galley = None;
-        let _ = ctx.run_ui(Default::default(), |ui| {
+        let mut frame = ctx.run_ui(Default::default(), |ui| {
             let mut job = egui::text::LayoutJob::default();
             job.append("Hallo Welt, ", 0.0, egui::TextFormat::simple(egui::FontId::proportional(20.0), egui::Color32::BLACK));
             job.append("fett ", 0.0, egui::TextFormat::simple(egui::FontId::new(20.0, crate::ui::theme::family(true, false)), egui::Color32::RED));
@@ -577,6 +577,7 @@ mod tests {
             job.wrap.max_width = 180.0;
             galley = Some(ui.fonts_mut(|f| f.layout_job(job)));
         });
+        frame.textures_delta.clear();
         let galley = galley.unwrap();
         let text = egui::epaint::TextShape::new(egui::pos2(40.0, 40.0), galley, egui::Color32::BLACK);
         let shapes = vec![egui::epaint::ClippedShape { clip_rect: Rect::EVERYTHING, shape: egui::Shape::Text(text), transform_after_tessellation: Default::default() }];
