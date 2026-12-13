@@ -2,6 +2,9 @@
 //! stroke 1.5, runde Enden — wie in der Electron-Fassung.
 
 pub const ICONS: &[(&str, &str)] = &[
+    ("Expand", r#"<path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10" />"#),
+    ("Shrink", r#"<path d="M6 2.5V6H2.5M10 2.5V6h3.5M13.5 10H10v3.5M2.5 10H6v3.5" />"#),
+    ("Cursor", r#"<path d="M4 2.5l8.5 5.2-3.7.9 2.2 4-1.7.9-2.2-4-2.9 2.4z" />"#),
     ("Notebook", r#"<path d="M4 2.5h7.5v11H4z" /> <path d="M4 2.5a1.5 1.5 0 0 0-1.5 1.5v8A1.5 1.5 0 0 0 4 13.5" /> <path d="M2.5 5.5H4M2.5 8H4M2.5 10.5H4" />"#),
     ("Section", r#"<path d="M3 3.5h10v9H3z" /> <path d="M6 3.5v9" />"#),
     ("Page", r#"<path d="M4 2.5h5l3 3v8H4z" /> <path d="M9 2.5v3h3" />"#),

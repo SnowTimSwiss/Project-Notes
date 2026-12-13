@@ -76,6 +76,8 @@ pub struct BackstageView {
     mem: Option<(std::time::Instant, Option<u64>)>,
     /// Zeigegeräte für die Stiftwahl (`Some(None)` = System liefert den Stift selbst).
     pen_devices: Option<Option<Vec<String>>>,
+    /// Papierkorb je Speicherort (Einträge, Bytes), alle paar Sekunden neu gezählt.
+    trash: Option<(std::time::Instant, std::collections::HashMap<String, (usize, u64)>)>,
 }
 
 fn card<R>(ui: &mut Ui, p: &theme::Palette, add: impl FnOnce(&mut Ui) -> R) -> R {
@@ -332,6 +334,12 @@ impl BackstageView {
         let p = env.pal.clone();
         let spaces = st.spaces.clone();
         let mut action: Option<Box<dyn FnOnce(&mut State, &mut Env)>> = None;
+        if self.trash.as_ref().is_none_or(|(t, _)| t.elapsed() > std::time::Duration::from_secs(2)) {
+            let map = spaces.iter().filter(|s| s.available).map(|s| (s.id.clone(), st.vault.trash_info(&s.id))).collect();
+            self.trash = Some((std::time::Instant::now(), map));
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs(2));
+        }
+        let trash = self.trash.as_ref().map(|(_, m)| m.clone()).unwrap_or_default();
         card(ui, &p, |ui| {
             card_head(ui, env, "Folder", "Eingerichtete Ordner");
             if spaces.is_empty() {
@@ -365,6 +373,36 @@ impl BackstageView {
                         }
                         ui.add_space(4.0);
                         ui.add(egui::Label::new(RichText::new(&sp.path).size(12.0).color(p.text)).wrap());
+                        if sp.available {
+                            ui.add_space(8.0);
+                            ui.horizontal(|ui| {
+                                if ghost(ui, &p, "Sichern …") {
+                                    env.archive = Some(super::ArchiveReq::Backup(sp.id.clone(), sp.name.clone()));
+                                }
+                                if ghost(ui, &p, "Importieren …") {
+                                    env.archive = Some(super::ArchiveReq::Import(sp.id.clone()));
+                                }
+                                let (n, bytes) = trash.get(&sp.id).copied().unwrap_or((0, 0));
+                                if n > 0 {
+                                    let label = format!("Papierkorb leeren ({}, {})", if n == 1 { "1 Eintrag".to_string() } else { format!("{n} Einträge") }, human_bytes(bytes));
+                                    if ghost(ui, &p, &label) {
+                                        let (id, name) = (sp.id.clone(), sp.name.clone());
+                                        action = Some(Box::new(move |_, env| {
+                                            env.confirm = Some(super::Confirm {
+                                                text: format!("Papierkorb von „{name}“ endgültig leeren?\n\n{n} gelöschte Seiten und Ordner sind danach weg."),
+                                                ok: "Leeren".into(),
+                                                action: Box::new(move |st: &mut State| match st.vault.empty_trash(&id) {
+                                                    Ok(()) => st.set_notice("Papierkorb geleert.", None),
+                                                    Err(e) => st.set_notice(&format!("Leeren fehlgeschlagen: {e}"), None),
+                                                }),
+                                            });
+                                        }));
+                                    }
+                                } else {
+                                    ui.label(RichText::new("Papierkorb leer").size(12.0).color(p.dim));
+                                }
+                            });
+                        }
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
                         if ghost(ui, &p, "Entfernen") {
@@ -393,7 +431,7 @@ impl BackstageView {
             hint(
                 ui,
                 &p,
-                "Jeder Ordner ist ein Speicherort. Die Notizbücher aller Speicherorte stehen zusammen in einer Liste, jeweils unter dem Namen ihres Speicherorts. Am besten nimmst du Ordner in der Nextcloud oder auf dem Firmenserver, dann wird alles automatisch synchronisiert.",
+                "Jeder Ordner ist ein Speicherort. Die Notizbücher aller Speicherorte stehen zusammen in einer Liste, jeweils unter dem Namen ihres Speicherorts. Am besten nimmst du Ordner in der Nextcloud oder auf dem Firmenserver, dann wird alles automatisch synchronisiert.\n\n„Sichern“ schreibt alle Notizbücher eines Speicherorts in eine .projectnotes-Datei. „Importieren“ holt eine solche Datei zurück, egal ob einzelnes Notizbuch oder ganze Sicherung; jedes Notizbuch darin kommt neu dazu, nichts wird überschrieben.",
             );
         });
         if let Some(a) = action {
@@ -407,6 +445,15 @@ impl BackstageView {
         let selected = self.ai_selected.clone().or_else(|| Some(cfg.active_id.clone()));
         let mut next = cfg.clone();
         let mut changed = false;
+        card(ui, &p, |ui| {
+            card_head(ui, env, "Spark", "Verhalten");
+            let mut ask = st.settings.ui("aiConfirmEdits").and_then(|v| v.as_bool()).unwrap_or(true);
+            if ui.checkbox(&mut ask, RichText::new("Vor Änderungen an Seiten fragen").size(13.0).color(p.text)).changed() {
+                st.settings.set_ui("aiConfirmEdits", serde_json::json!(ask));
+            }
+            hint(ui, &p, "Aus: Der Assistent ändert Seiten direkt. Rückgängig geht immer mit Strg+Z. Im Chat zeigt „/“ die Befehle für die aktuelle Seite.");
+        });
+        ui.add_space(18.0);
         card(ui, &p, |ui| {
             card_head(ui, env, "Spark", "Eingerichtete Modelle");
             for prof in &cfg.profiles {
@@ -606,4 +653,15 @@ fn radix36(mut n: u64) -> String {
     }
     s.reverse();
     String::from_utf8(s).unwrap_or_default()
+}
+
+fn human_bytes(b: u64) -> String {
+    let b = b as f64;
+    if b < 1024.0 * 1024.0 {
+        format!("{:.0} KB", (b / 1024.0).max(1.0))
+    } else if b < 1024.0 * 1024.0 * 1024.0 {
+        format!("{:.1} MB", b / 1024.0 / 1024.0).replace('.', ",")
+    } else {
+        format!("{:.1} GB", b / 1024.0 / 1024.0 / 1024.0).replace('.', ",")
+    }
 }

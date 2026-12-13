@@ -593,6 +593,40 @@ impl Vault {
         self.rel(&target)
     }
 
+    /// Papierkorb eines Speicherorts: wie viele Seiten/Ordner darin liegen und wie viele Bytes.
+    pub fn trash_info(&self, space_id: &str) -> (usize, u64) {
+        fn size(p: &Path) -> u64 {
+            match std::fs::symlink_metadata(p) {
+                Ok(m) if m.is_dir() => std::fs::read_dir(p).map(|rd| rd.flatten().map(|e| size(&e.path())).sum()).unwrap_or(0),
+                Ok(m) => m.len(),
+                Err(_) => 0,
+            }
+        }
+        let Ok((space, _)) = self.locate(space_id) else { return (0, 0) };
+        let trash = space.path.join(TRASH_DIR);
+        let mut count = 0;
+        for stamp in std::fs::read_dir(&trash).into_iter().flatten().flatten() {
+            count += std::fs::read_dir(stamp.path())
+                .map(|rd| rd.flatten().filter(|e| {
+                    let n = e.file_name().to_string_lossy().to_string();
+                    n.ends_with(PAGE_SUFFIX) || (!n.starts_with('.') && e.path().is_dir())
+                })
+                .count())
+                .unwrap_or(1);
+        }
+        (count, size(&trash))
+    }
+
+    /// Leert den Papierkorb eines Speicherorts endgültig.
+    pub fn empty_trash(&self, space_id: &str) -> Result<()> {
+        let (space, _) = self.locate(space_id)?;
+        let trash = space.path.join(TRASH_DIR);
+        if trash.exists() {
+            std::fs::remove_dir_all(&trash)?;
+        }
+        Ok(())
+    }
+
     pub fn restore_entry(&self, trash_rel: &str, original_rel: &str) -> Result<String> {
         let from = self.abs(trash_rel)?;
         let wanted = self.abs(original_rel)?;

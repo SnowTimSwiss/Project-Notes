@@ -106,6 +106,8 @@ pub struct FrameOutput {
     pub close: bool,
     /// Fenster nach vorne holen (zweiter Start).
     pub focus: bool,
+    /// Vollbild an (true) oder aus (false).
+    pub fullscreen: Option<bool>,
     /// Formen, die statt auf den Bildschirm in ein unsichtbares Bild gezeichnet werden sollen
     /// (PDF-Export). Das Ergebnis kommt über `ShellApp::on_offscreen` zurück.
     pub offscreen: Vec<OffscreenReq>,
@@ -566,6 +568,9 @@ impl<A: ShellApp> Shell<A> {
             self.next_repaint = Some(Instant::now() + delay);
         } else {
             self.next_repaint = None;
+        }
+        if let (Some(on), Some(w)) = (out.fullscreen, &self.window) {
+            w.set_fullscreen(on.then_some(winit::monitor::Fullscreen::Borderless(None)));
         }
         if out.focus {
             if let Some(w) = &self.window {

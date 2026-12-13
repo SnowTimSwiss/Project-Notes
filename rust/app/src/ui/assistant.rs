@@ -25,12 +25,6 @@ const HEADER_H: f32 = 59.0;
 const PADDING: f64 = 24.0;
 const MAX_EDGE: f64 = 1024.0;
 
-const STARTERS: [(&str, &str); 4] = [
-    ("?", "Worum geht es auf dieser Seite?"),
-    ("⌕", "Wo habe ich etwas über … notiert?"),
-    ("✍", "Schreib unten auf die Seite eine kurze Zusammenfassung."),
-    ("✏", "Lies die Handschrift auf dieser Seite vor."),
-];
 
 fn quick_actions(has_selection: bool, has_ink: bool) -> Vec<(&'static str, String)> {
     let target = if has_selection { "die Auswahl" } else { "diese Seite" };
@@ -111,7 +105,6 @@ pub struct Assistant {
     busy: bool,
     error: Option<String>,
     pending: Option<Pending>,
-    confirm_edits: bool,
     draft: String,
     focus_input: bool,
     was_open: bool,
@@ -128,6 +121,8 @@ pub struct Assistant {
     next_id: u64,
     open_tools: HashSet<String>,
     compose_h: f32,
+    /// Markierter Eintrag im „/“-Befehlsmenü.
+    cmd_sel: usize,
     stage: Rect,
 }
 
@@ -136,7 +131,7 @@ impl Assistant {
         self.canvas.gpu_lost();
     }
 
-    pub fn new(st: &State) -> Assistant {
+    pub fn new(_st: &State) -> Assistant {
         let (bridge_tx, bridge_rx) = channel();
         // Änderungen aus einer früheren Sitzung lassen sich weiter zurücknehmen.
         let journal = crate::ai::journal::Journal::load();
@@ -154,7 +149,6 @@ impl Assistant {
             busy: false,
             error: None,
             pending: None,
-            confirm_edits: st.settings.ui("aiConfirmEdits").and_then(|v| v.as_bool()).unwrap_or(true),
             draft: String::new(),
             focus_input: false,
             was_open: false,
@@ -171,6 +165,7 @@ impl Assistant {
             next_id: 1 << 40,
             open_tools: HashSet::new(),
             compose_h: 150.0,
+            cmd_sel: 0,
             stage: Rect::NOTHING,
         }
     }
@@ -389,7 +384,7 @@ impl Assistant {
                     let _ = reply.send(true);
                 }
                 BridgeReq::Confirm { file, title, items, ids, reply } => {
-                    if !self.confirm_edits {
+                    if !st.settings.ui("aiConfirmEdits").and_then(|v| v.as_bool()).unwrap_or(true) {
                         let _ = reply.send(true);
                         continue;
                     }
@@ -542,7 +537,7 @@ impl Assistant {
                 ui.set_width(log.width() - 22.0 - 8.0);
                 ui.spacing_mut().item_spacing = vec2(0.0, 12.0);
                 if self.messages.is_empty() {
-                    self.empty_state(ui, &p, page_title.as_deref(), &mut actions);
+                    self.empty_state(ui, &p, page_title.as_deref());
                 }
                 let n = self.messages.len();
                 for (i, m) in self.messages.iter().enumerate() {
@@ -573,28 +568,51 @@ impl Assistant {
         let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(compose.shrink2(vec2(10.0, 8.0))).layout(egui::Layout::top_down(egui::Align::Min)));
         cui.spacing_mut().item_spacing = vec2(6.0, 6.0);
         let has_page = st.doc.is_some();
-        if !self.busy && has_page {
-            let has_sel = !st.selection.is_empty() || !st.selected_strokes.is_empty();
-            let has_ink = st.doc.as_ref().map(|d| !d.strokes.is_empty()).unwrap_or(false);
-            cui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
-                for (label, prompt) in quick_actions(has_sel, has_ink) {
-                    if chip(ui, &p, label).tip(&prompt).clicked() {
-                        actions.push(Action::Quick(prompt));
-                    }
-                }
-            });
-        }
+        // „/“-Befehle: die Schnellaktionen, nur sichtbar, wenn man sie sucht.
+        let has_sel = !st.selection.is_empty() || !st.selected_strokes.is_empty();
+        let has_ink = st.doc.as_ref().map(|d| !d.strokes.is_empty()).unwrap_or(false);
+        let commands: Vec<(&'static str, String)> = quick_actions(has_sel, has_ink).into_iter().filter(|(l, _)| has_page || *l == "Offene Aufgaben").collect();
+        let matches: Vec<(&'static str, String)> = match self.draft.strip_prefix('/').filter(|f| !f.contains('\n') && !self.busy) {
+            Some(f) => {
+                let f = f.trim().to_lowercase();
+                commands.into_iter().filter(|(l, _)| l.to_lowercase().contains(&f)).collect()
+            }
+            None => Vec::new(),
+        };
         let input_id = egui::Id::unique("ai-input");
         let focused = cui.memory(|m| m.has_focus(input_id));
+        let menu_open = focused && !matches.is_empty();
+        if menu_open {
+            self.cmd_sel = self.cmd_sel.min(matches.len() - 1);
+            if cui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)) {
+                self.cmd_sel = (self.cmd_sel + 1) % matches.len();
+            }
+            if cui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp)) {
+                self.cmd_sel = (self.cmd_sel + matches.len() - 1) % matches.len();
+            }
+            if cui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+                self.draft.clear();
+            }
+        } else {
+            self.cmd_sel = 0;
+        }
         if focused && cui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
-            actions.push(Action::Submit);
+            if menu_open {
+                actions.push(Action::Command(matches[self.cmd_sel].1.clone()));
+            } else {
+                actions.push(Action::Submit);
+            }
+        }
+        if menu_open {
+            if let Some(i) = command_menu(ui, &p, &matches, self.cmd_sel, pos2(compose.left() + 10.0, compose.top() - 4.0), compose.width() - 20.0) {
+                actions.push(Action::Command(matches[i].1.clone()));
+            }
         }
         let te = egui::TextEdit::multiline(&mut self.draft)
             .id(input_id)
             .desired_rows(3)
             .desired_width(f32::INFINITY)
-            .hint_text("Frag etwas über deine Notizen …")
+            .hint_text("Frag etwas … oder / für Befehle")
             .font(theme::body(13.0))
             .margin(egui::Margin::symmetric(8, 6))
             .background_color(p.paper);
@@ -675,12 +693,6 @@ impl Assistant {
                 actions.push(Action::SetActive(id));
             }
         }
-        let mut on = self.confirm_edits;
-        let cresp = cui.checkbox(&mut on, egui::RichText::new("vorher fragen").size(11.5).color(p.dim));
-        let cresp = cresp.tip("Bevor der Assistent etwas überschreibt oder löscht, zeigt er dir die Änderung und wartet auf dein OK.");
-        if cresp.changed() {
-            actions.push(Action::ConfirmEdits(on));
-        }
         let used = cui.min_rect().height() + 16.0;
         if (used - self.compose_h).abs() > 0.5 {
             self.compose_h = used.clamp(80.0, rect.height() * 0.6);
@@ -695,10 +707,12 @@ impl Assistant {
                         self.send(st, &ctx, d);
                     }
                 }
-                Action::Quick(prompt) => self.send(st, &ctx, prompt),
-                Action::Starter(t) => {
-                    self.draft = t;
-                    self.focus_input = true;
+                Action::Command(prompt) => {
+                    self.draft.clear();
+                    self.cmd_sel = 0;
+                    if !self.busy {
+                        self.send(st, &ctx, prompt);
+                    }
                 }
                 Action::ToggleTool(id) => {
                     if !self.open_tools.remove(&id) {
@@ -714,69 +728,39 @@ impl Assistant {
                     ai.active_id = id;
                     crate::secrets::save_ai(&mut st.settings, &ai);
                 }
-                Action::ConfirmEdits(on) => {
-                    self.confirm_edits = on;
-                    st.settings.set_ui("aiConfirmEdits", serde_json::json!(on));
-                }
             }
         }
     }
 
-    fn empty_state(&self, ui: &mut Ui, p: &Palette, page_title: Option<&str>, actions: &mut Vec<Action>) {
+    fn empty_state(&self, ui: &mut Ui, p: &Palette, page_title: Option<&str>) {
         let mut job = egui::text::LayoutJob::default();
         let f = |font: FontId, color: Color32| egui::TextFormat { font_id: font, color, line_height: Some(19.4), ..Default::default() };
-        job.append("Fragen zu ", 0.0, f(theme::body(12.5), p.dim));
         match page_title {
-            Some(t) => job.append(t, 0.0, f(theme::bold(12.5), p.dim)),
-            None => job.append("deinen Notizen", 0.0, f(theme::body(12.5), p.dim)),
+            Some(t) => {
+                job.append("Frag etwas zu ", 0.0, f(theme::body(12.5), p.dim));
+                job.append(t, 0.0, f(theme::bold(12.5), p.dim));
+                job.append(" oder zu all deinen Notizen.", 0.0, f(theme::body(12.5), p.dim));
+            }
+            None => job.append("Frag etwas zu deinen Notizen.", 0.0, f(theme::body(12.5), p.dim)),
         }
-        job.append(".\nDer Assistent durchsucht den ganzen Vault, liest Seiten und schaut sich bei Bedarf Handschrift und Skizzen an. Was er dabei öffnet oder ändert, siehst du im Verlauf.", 0.0, f(theme::body(12.5), p.dim));
         job.wrap.max_width = ui.available_width();
         ui.label(job);
-        ui.scope(|ui| {
-            ui.spacing_mut().item_spacing.y = 5.0;
-            for (icon, t) in STARTERS {
-                let w = ui.available_width();
-                let g = ui.fonts_mut(|fo| fo.layout(t.to_string(), theme::body(12.5), p.text, w - 18.0 - 22.0));
-                let h = g.size().y + 14.0;
-                let (r, resp) = ui.allocate_exact_size(vec2(w, h), Sense::click());
-                let hov = resp.hovered();
-                ui.painter().rect_filled(r, 0.0, if hov { p.accent_tint } else { p.paper });
-                rect_stroke_inside(ui.painter(), r, 1.0, if hov { p.accent } else { p.divider });
-                text(ui, ui.painter(), pos2(r.left() + 9.0, r.top() + 7.0), Align2::LEFT_TOP, icon, theme::body(12.5), p.text);
-                ui.painter().galley(pos2(r.left() + 9.0 + 20.0, r.top() + 7.0), g, p.text);
-                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                    actions.push(Action::Starter(t.to_string()));
-                }
-            }
-        });
     }
 }
 
 enum Action {
     Submit,
-    Quick(String),
-    Starter(String),
+    Command(String),
     ToggleTool(String),
     Undo,
     Confirm(bool),
     Stop,
     Clear,
     SetActive(String),
-    ConfirmEdits(bool),
 }
 
 fn mono(size: f32) -> FontId {
     FontId::new(size, FontFamily::Monospace)
-}
-
-fn chip(ui: &mut Ui, p: &Palette, label: &str) -> egui::Response {
-    let g = ui.fonts_mut(|f| f.layout_no_wrap(label.to_string(), theme::body(12.0), p.text));
-    let size = vec2(g.size().x + 16.0, g.size().y + 6.0);
-    let (r, resp) = ui.allocate_exact_size(size, Sense::click());
-    ui.painter().rect(r, 12.0, p.surface2, egui::Stroke::new(1.0, if resp.hovered() { p.accent } else { p.divider }), egui::StrokeKind::Inside);
-    ui.painter().galley(r.min + vec2(8.0, 3.0), g, p.text);
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 fn small_btn(ui: &mut Ui, p: &Palette, label: &str, primary: bool, enabled: bool) -> bool {
@@ -1169,4 +1153,34 @@ mod tests {
         assert_eq!(t.len(), 4);
         assert_eq!(t[3].0[3], 3000.0);
     }
+}
+
+/// Das „/“-Menü über dem Eingabefeld. Gibt den angeklickten Eintrag zurück.
+fn command_menu(ui: &mut Ui, p: &Palette, items: &[(&'static str, String)], sel: usize, bottom_left: egui::Pos2, w: f32) -> Option<usize> {
+    let mut clicked = None;
+    egui::Area::new(egui::Id::unique("ai-commands"))
+        .order(egui::Order::Foreground)
+        .pivot(Align2::LEFT_BOTTOM)
+        .fixed_pos(bottom_left)
+        .constrain(false)
+        .show(ui.ctx(), |ui| {
+            egui::Frame::new().fill(p.paper).stroke(egui::Stroke::new(1.0, p.divider)).inner_margin(egui::Margin::same(4)).show(ui, |ui| {
+                ui.set_width(w - 8.0);
+                ui.spacing_mut().item_spacing.y = 0.0;
+                for (i, (label, prompt)) in items.iter().enumerate() {
+                    let (r, resp) = ui.allocate_exact_size(vec2(w - 8.0, 40.0), Sense::click());
+                    let active = i == sel || resp.hovered();
+                    if active {
+                        ui.painter().rect_filled(r, 0.0, p.accent_tint);
+                    }
+                    text(ui, ui.painter(), pos2(r.left() + 10.0, r.top() + 12.0), Align2::LEFT_CENTER, &format!("/{}", label.to_lowercase()), theme::semibold(12.5), if active { p.accent700 } else { p.text });
+                    let g = galley_elided(ui, prompt, theme::body(11.0), p.dim, r.width() - 20.0);
+                    put(ui.painter(), g, pos2(r.left() + 10.0, r.top() + 28.0), Align2::LEFT_CENTER);
+                    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        clicked = Some(i);
+                    }
+                }
+            });
+        });
+    clicked
 }
