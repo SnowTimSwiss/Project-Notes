@@ -657,7 +657,7 @@ mod tests {
     #[test]
     fn fraction_is_stacked() {
         let ctx = egui::Context::default();
-        theme::install_fonts(&ctx);
+        theme::install_fonts_now(&ctx);
         let mut out = None;
         let mut frame = ctx.run_ui(Default::default(), |ui| {
             let n = parse(r"\frac{1}{2}").unwrap();

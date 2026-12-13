@@ -176,28 +176,48 @@ pub fn semibold(size: f32) -> FontId {
 }
 
 /// Systemschriften als Rückfall für Zeichen, die Inter nicht hat (Symbole, CJK, Emoji).
-fn system_fallbacks() -> Vec<Vec<u8>> {
+/// Die Dateien werden eingeblendet statt gelesen: Eine CJK-Schrift hat schnell 20 MB, davon
+/// braucht man meist nur ein paar Seiten.
+fn system_fallbacks() -> Vec<&'static [u8]> {
+    fn load(path: &std::path::Path) -> Option<&'static [u8]> {
+        let file = std::fs::File::open(path).ok()?;
+        // SAFETY: Schriftdateien werden beim Aktualisieren ersetzt, nicht überschrieben; die
+        // Einblendung lebt bis zum Programmende (absichtlich geleakt).
+        match unsafe { memmap2::Mmap::map(&file) } {
+            Ok(m) => Some(&**Box::leak(Box::new(m))),
+            Err(_) => std::fs::read(path).ok().map(|b| &*Box::leak(b.into_boxed_slice())),
+        }
+    }
     let mut out = Vec::new();
     #[cfg(target_os = "windows")]
     {
         for f in ["seguisym.ttf", "segoeui.ttf", "msyh.ttc", "seguiemj.ttf"] {
-            if let Ok(b) = std::fs::read(format!("C:\\Windows\\Fonts\\{f}")) {
+            if let Some(b) = load(std::path::Path::new(&format!("C:\\Windows\\Fonts\\{f}"))) {
                 out.push(b);
             }
         }
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        for pattern in ["DejaVu Sans", "Noto Sans Symbols2", "Noto Sans CJK SC"] {
-            if let Ok(o) = std::process::Command::new("fc-match").arg("-f").arg("%{file}").arg(pattern).output() {
-                let path = String::from_utf8_lossy(&o.stdout).to_string();
-                let lower = path.to_lowercase();
-                let wanted = pattern.split(' ').next().unwrap_or("").to_lowercase();
-                if lower.contains(&wanted) && (lower.ends_with(".ttf") || lower.ends_with(".otf") || lower.ends_with(".ttc")) {
-                    if let Ok(b) = std::fs::read(&path) {
-                        out.push(b);
-                    }
-                }
+        // Die drei Abfragen laufen gleichzeitig; jede startet fc-match einzeln.
+        let found: Vec<Option<String>> = std::thread::scope(|s| {
+            let hs: Vec<_> = ["DejaVu Sans", "Noto Sans Symbols2", "Noto Sans CJK SC"]
+                .into_iter()
+                .map(|pattern| {
+                    s.spawn(move || {
+                        let o = std::process::Command::new("fc-match").arg("-f").arg("%{file}").arg(pattern).output().ok()?;
+                        let path = String::from_utf8_lossy(&o.stdout).to_string();
+                        let lower = path.to_lowercase();
+                        let wanted = pattern.split(' ').next().unwrap_or("").to_lowercase();
+                        (lower.contains(&wanted) && (lower.ends_with(".ttf") || lower.ends_with(".otf") || lower.ends_with(".ttc"))).then_some(path)
+                    })
+                })
+                .collect();
+            hs.into_iter().map(|h| h.join().ok().flatten()).collect()
+        });
+        for path in found.into_iter().flatten() {
+            if let Some(b) = load(std::path::Path::new(&path)) {
+                out.push(b);
             }
         }
     }
@@ -224,7 +244,27 @@ pub fn font_bytes(family: &FontFamily) -> Option<&'static [u8]> {
     })
 }
 
+/// Inter sofort, die Systemschriften für seltene Zeichen kommen im Hintergrund dazu: Das Suchen
+/// (fc-match) und Laden soll den Start nicht aufhalten.
 pub fn install_fonts(ctx: &egui::Context) {
+    ctx.set_fonts(font_definitions(&[]));
+    let c = ctx.clone();
+    let _ = std::thread::Builder::new().name("schriften".into()).spawn(move || {
+        let fallbacks = system_fallbacks();
+        if !fallbacks.is_empty() {
+            c.set_fonts(font_definitions(&fallbacks));
+            c.request_repaint();
+        }
+    });
+}
+
+/// Wie [`install_fonts`], aber alles sofort (für Tests, die feste Schriften brauchen).
+#[cfg(test)]
+pub fn install_fonts_now(ctx: &egui::Context) {
+    ctx.set_fonts(font_definitions(&system_fallbacks()));
+}
+
+fn font_definitions(fallbacks: &[&'static [u8]]) -> FontDefinitions {
     let mut fonts = FontDefinitions::empty();
     let add = |fonts: &mut FontDefinitions, name: &str, bytes: &'static [u8]| {
         fonts.font_data.insert(name.into(), Arc::new(FontData::from_static(bytes)));
@@ -235,9 +275,9 @@ pub fn install_fonts(ctx: &egui::Context) {
     add(&mut fonts, "inter-italic", INTER_ITALIC);
     add(&mut fonts, "inter-bolditalic", INTER_BOLDITALIC);
     let mut fallback = Vec::new();
-    for (i, b) in system_fallbacks().into_iter().enumerate() {
+    for (i, b) in fallbacks.iter().enumerate() {
         let name = format!("sys{i}");
-        fonts.font_data.insert(name.clone(), Arc::new(FontData::from_owned(b)));
+        fonts.font_data.insert(name.clone(), Arc::new(FontData::from_static(b)));
         fallback.push(name);
     }
     let chain = |first: &str| {
@@ -251,7 +291,7 @@ pub fn install_fonts(ctx: &egui::Context) {
     fonts.families.insert(FontFamily::Name(SEMIBOLD.into()), chain("inter-semibold"));
     fonts.families.insert(FontFamily::Name(ITALIC.into()), chain("inter-italic"));
     fonts.families.insert(FontFamily::Name(BOLD_ITALIC.into()), chain("inter-bolditalic"));
-    ctx.set_fonts(fonts);
+    fonts
 }
 
 pub fn apply_style(ctx: &egui::Context, p: &Palette) {
