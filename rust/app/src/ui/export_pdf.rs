@@ -567,7 +567,7 @@ mod tests {
 
     pub fn sample_sheet() -> PdfSheet {
         let ctx = egui::Context::default();
-        crate::ui::theme::install_fonts(&ctx);
+        crate::ui::theme::install_fonts_now(&ctx);
         let mut galley = None;
         let mut frame = ctx.run_ui(Default::default(), |ui| {
             let mut job = egui::text::LayoutJob::default();
