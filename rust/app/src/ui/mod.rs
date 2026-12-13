@@ -64,7 +64,7 @@ enum Job {
     Folder(std::sync::mpsc::Receiver<Option<PathBuf>>),
     Files(std::sync::mpsc::Receiver<Vec<PathBuf>>),
     Export(std::sync::mpsc::Receiver<Result<Option<PathBuf>, String>>),
-    Import(std::sync::mpsc::Receiver<Result<Option<String>, String>>),
+    Import(std::sync::mpsc::Receiver<Result<Option<Vec<String>>, String>>),
     Pdf(std::sync::mpsc::Receiver<Result<Option<PathBuf>, String>>),
 }
 
@@ -72,6 +72,8 @@ enum Job {
 pub enum ArchiveReq {
     Export(String),
     Import(String),
+    /// Sicherung eines ganzen Speicherorts (Id, Name).
+    Backup(String, String),
     /// Eine von aussen geöffnete .projectnotes-Datei.
     External(PathBuf),
 }
@@ -797,11 +799,17 @@ impl App {
                     Err(_) => {}
                 },
                 Job::Import(rx) => match rx.try_recv() {
-                    Ok(Ok(Some(nb))) => {
+                    Ok(Ok(Some(nbs))) => {
                         self.st.refresh_tree();
-                        self.st.set_active_notebook(Some(nb.clone()));
-                        let name = nb.rsplit('/').next().unwrap_or("").to_string();
-                        self.st.set_notice(&format!("Notizbuch „{name}“ importiert."), None);
+                        if let Some(nb) = nbs.first() {
+                            self.st.set_active_notebook(Some(nb.clone()));
+                        }
+                        if nbs.len() == 1 {
+                            let name = nbs[0].rsplit('/').next().unwrap_or("").to_string();
+                            self.st.set_notice(&format!("Notizbuch „{name}“ importiert."), None);
+                        } else {
+                            self.st.set_notice(&format!("{} Notizbücher importiert.", nbs.len()), None);
+                        }
                     }
                     Ok(Ok(None)) => {}
                     Ok(Err(e)) => self.st.set_notice(&format!("Import fehlgeschlagen: {e}"), None),
@@ -825,11 +833,22 @@ impl App {
                         move || ctx.request_repaint(),
                     )));
                 }
+                ArchiveReq::Backup(space, name) => {
+                    self.st.set_notice("Sicherung wird geschrieben …", None);
+                    let file = format!("{name} {}.projectnotes", chrono::Local::now().format("%Y-%m-%d"));
+                    self.jobs.push(Job::Export(crate::dialogs::spawn(
+                        move || {
+                            let Some(dest) = crate::dialogs::save_file("Speicherort sichern", &file, Some(("Project-Notes-Sicherung", "projectnotes"))) else { return Ok(None) };
+                            pn_core::archive::export_space(&vault, &space, &name, &dest).map(|_| Some(dest)).map_err(|e| e.to_string())
+                        },
+                        move || ctx.request_repaint(),
+                    )));
+                }
                 ArchiveReq::Import(space) => {
                     self.jobs.push(Job::Import(crate::dialogs::spawn(
                         move || {
                             let Some(file) = crate::dialogs::open_files("Notizbuch importieren", Some(("Project-Notes-Notizbuch", "projectnotes")), false).into_iter().next() else { return Ok(None) };
-                            pn_core::archive::import_notebook(&vault, &file, &space).map(Some).map_err(|e| e.to_string())
+                            pn_core::archive::import_archive(&vault, &file, &space).map(Some).map_err(|e| e.to_string())
                         },
                         move || ctx.request_repaint(),
                     )));
@@ -841,7 +860,7 @@ impl App {
                         return;
                     };
                     self.jobs.push(Job::Import(crate::dialogs::spawn(
-                        move || pn_core::archive::import_notebook(&vault, &file, &space).map(Some).map_err(|e| e.to_string()),
+                        move || pn_core::archive::import_archive(&vault, &file, &space).map(Some).map_err(|e| e.to_string()),
                         move || ctx.request_repaint(),
                     )));
                 }
