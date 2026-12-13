@@ -408,6 +408,15 @@ impl BackstageView {
         let mut next = cfg.clone();
         let mut changed = false;
         card(ui, &p, |ui| {
+            card_head(ui, env, "Spark", "Verhalten");
+            let mut ask = st.settings.ui("aiConfirmEdits").and_then(|v| v.as_bool()).unwrap_or(true);
+            if ui.checkbox(&mut ask, RichText::new("Vor Änderungen an Seiten fragen").size(13.0).color(p.text)).changed() {
+                st.settings.set_ui("aiConfirmEdits", serde_json::json!(ask));
+            }
+            hint(ui, &p, "Aus: Der Assistent ändert Seiten direkt. Rückgängig geht immer mit Strg+Z. Im Chat zeigt „/“ die Befehle für die aktuelle Seite.");
+        });
+        ui.add_space(18.0);
+        card(ui, &p, |ui| {
             card_head(ui, env, "Spark", "Eingerichtete Modelle");
             for prof in &cfg.profiles {
                 ui.horizontal(|ui| {
