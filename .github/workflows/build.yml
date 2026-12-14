@@ -1,0 +1,108 @@
+name: Testbuild (von Hand)
+
+# Baut die App aus einem beliebigen Branch, ohne etwas zu veröffentlichen. Die Pakete liegen
+# danach unter „Actions → dieser Lauf → Artifacts“ zum Herunterladen (90 Tage).
+# Starten: Actions → „Testbuild (von Hand)“ → „Run workflow“, Branch eintragen (Standard: main).
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: "Branch, Tag oder Commit, der gebaut wird"
+        required: true
+        default: main
+      target:
+        description: "Was bauen"
+        type: choice
+        default: alle
+        options: [alle, linux, windows]
+
+permissions:
+  contents: read
+
+run-name: "Testbuild ${{ inputs.branch }} (${{ inputs.target }})"
+
+jobs:
+  linux:
+    name: Linux (deb, rpm, AppImage)
+    if: ${{ inputs.target == 'alle' || inputs.target == 'linux' }}
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch }}
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libxkbcommon-dev libwayland-dev pkg-config rpm
+
+      - name: Install appimagetool
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/appimagetool" https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x "$RUNNER_TEMP/appimagetool"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+
+      - name: Build deb/rpm/AppImage
+        env:
+          APPIMAGETOOL: ${{ runner.temp }}/appimagetool
+        run: rust/packaging/linux/build.sh rust/target/dist
+
+      - name: Name for the download
+        id: name
+        env:
+          BRANCH: ${{ inputs.branch }}
+        run: echo "slug=$(printf '%s' "$BRANCH" | tr -c 'A-Za-z0-9._-' '-')-$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: project-notes-linux-${{ steps.name.outputs.slug }}
+          path: |
+            rust/target/dist/*.deb
+            rust/target/dist/*.rpm
+            rust/target/dist/*.AppImage
+          if-no-files-found: error
+
+  windows:
+    name: Windows (Installer)
+    if: ${{ inputs.target == 'alle' || inputs.target == 'windows' }}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch }}
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+
+      - name: Install NSIS
+        shell: pwsh
+        run: |
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) {
+            choco install nsis -y --no-progress
+          }
+
+      - name: Build NSIS installer
+        shell: pwsh
+        working-directory: rust
+        run: ./packaging/windows/build.ps1 -OutDir target\dist
+
+      - name: Name for the download
+        id: name
+        shell: bash
+        env:
+          BRANCH: ${{ inputs.branch }}
+        run: echo "slug=$(printf '%s' "$BRANCH" | tr -c 'A-Za-z0-9._-' '-')-$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: project-notes-windows-${{ steps.name.outputs.slug }}
+          path: rust/target/dist/Project-Notes-Setup.exe
+          if-no-files-found: error
