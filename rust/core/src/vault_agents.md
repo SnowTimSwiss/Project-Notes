@@ -1,34 +1,30 @@
 <!-- project-notes:agents v1 -->
 # Project Notes – Anleitung für KI-Agenten
 
-> Diese Datei hat die App **Project Notes** automatisch angelegt. Sie erklärt Agenten
-> (z. B. Claude Code, Codex, Cursor), wie dieser Ordner aufgebaut ist.
-> Die App aktualisiert sie bei neuen Versionen. Willst du sie selbst ändern, lösch die erste
-> Zeile (`<!-- project-notes:agents … -->`). Dann lässt die App die Datei in Ruhe.
+> **Für Menschen:** Diese Datei hat die App Project Notes angelegt. Sie richtet sich an
+> KI-Agenten wie Claude Code. Startest du einen solchen Agenten in diesem Ordner, kann er deine
+> Notizen lesen und bearbeiten, über dein normales Abo und ohne API-Schlüssel in der App.
+> Die App aktualisiert die Datei bei neuen Versionen. Lösch die erste Zeile, wenn du sie selbst
+> anpassen willst; dann lässt die App sie in Ruhe.
 
-## Was ist das hier?
+## Für dich als Agent: Worum geht es?
 
-Dieser Ordner ist ein **Speicherort** (Vault) der Notiz-App Project Notes. Das ist ein digitales
-Notizbuch ähnlich wie OneNote, mit Text, Stift-Strichen, Bildern, PDFs, Tabellen und Audio auf
-unendlich grossen Seiten. Alles liegt als einfache JSON-Dateien auf der Platte, oft
-synchronisiert über Nextcloud oder einen ähnlichen Dienst. Es gibt keine Datenbank und keinen
-Server.
+Du arbeitest in einem **Speicherort** (Vault) der Notiz-App **Project Notes**. Das ist ein
+digitales Notizbuch ähnlich wie OneNote: unendlich grosse Seiten mit Text, Stift-Strichen,
+Bildern, PDFs, Tabellen, Formen und Audio. Es gibt keine Datenbank und keinen Server: Alles
+liegt als JSON-Dateien in diesem Ordner, oft über Nextcloud oder Ähnliches synchronisiert.
 
-**Wozu diese Datei?** Die App hat einen eingebauten Assistenten, der einen API-Schlüssel braucht.
-Stattdessen kannst du einen Agenten wie Claude Code einfach **in diesem Ordner starten**. Der
-Agent liest und schreibt die Notizen dann direkt, und das läuft über dein normales Abo.
+Der Mensch, der dich hier gestartet hat, will meist eines davon:
 
-So geht's:
+- Fragen zu den Notizen beantworten („Was steht in meinen Analysis-Notizen über Ableitungen?“).
+- Zusammenfassungen, Lernkarten oder Übersichten erstellen, oft als **neue Seite** in einem Abschnitt.
+- Offene Aufgaben (`data-tag="todo"`) oder andere Tags über alle Notizbücher sammeln.
+- Bestehende Seiten ergänzen, ordnen oder Notizbücher und Abschnitte anlegen.
 
-1. Ein Terminal in diesem Ordner öffnen (dort, wo diese `AGENTS.md` liegt).
-2. Den Agenten starten, z. B. `claude`.
-3. Fragen oder Aufträge geben, z. B.:
-   - „Fasse alle Seiten im Abschnitt Mathe/Analysis zusammen.“
-   - „Welche offenen Aufgaben (todo) habe ich in allen Notizbüchern?“
-   - „Leg im Abschnitt Physik eine neue Seite ‚Formeln‘ mit den wichtigsten Formeln aus meinen Notizen an.“
-   - „Erstell mir Lernkarten aus der Seite ‚Kapitel 3‘.“
-
-Die App bemerkt Änderungen an den Dateien von selbst und zeigt sie an.
+Die App läuft dabei vielleicht gerade. Sie bemerkt deine Dateiänderungen von selbst und zeigt
+sie an. Du musst nichts neu laden oder starten. Lies zuerst die Ordnerstruktur (Notizbücher und
+Abschnitte sind einfach Ordner), dann die passenden `.page.json`-Dateien. Inhalt steht vor
+allem in `elements[].html` der Textelemente.
 
 ## Ordnerstruktur
 
