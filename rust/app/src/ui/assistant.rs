@@ -506,7 +506,7 @@ impl Assistant {
         }
         self.was_open = true;
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 0.0, theme::mix(p.paper, 0.55, p.bg));
+        painter.rect_filled(rect, 0.0, theme::list_bg(&p));
 
         // Kopf: ✦ Assistent … Schliessen
         let head = Rect::from_min_size(rect.min, vec2(rect.width(), HEADER_H));

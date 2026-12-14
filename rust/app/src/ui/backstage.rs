@@ -78,6 +78,8 @@ pub struct BackstageView {
     pen_devices: Option<Option<Vec<String>>>,
     /// Papierkorb je Speicherort (Einträge, Bytes), alle paar Sekunden neu gezählt.
     trash: Option<(std::time::Instant, std::collections::HashMap<String, (usize, u64)>)>,
+    /// Aktivität je Tag (Änderungen), alle paar Minuten neu gezählt.
+    activity: Option<(std::time::Instant, std::collections::HashMap<chrono::NaiveDate, u32>)>,
 }
 
 fn card<R>(ui: &mut Ui, p: &theme::Palette, add: impl FnOnce(&mut Ui) -> R) -> R {
@@ -141,7 +143,7 @@ impl BackstageView {
             let painter = ui.painter().clone();
             painter.rect_filled(rect, 0.0, p.bg);
             let nav = Rect::from_min_size(rect.min, vec2(236.0, rect.height()));
-            painter.rect_filled(nav, 0.0, theme::mix(p.paper, 0.55, p.bg));
+            painter.rect_filled(nav, 0.0, theme::side_bg(&p));
             super::widgets::vline(&painter, nav.right(), nav.top(), nav.bottom(), 1.0, p.divider_soft);
             // Zurück
             let back = Rect::from_min_size(pos2(nav.left() + 10.0, nav.top() + 14.0), vec2(nav.width() - 20.0, 34.0));
@@ -269,7 +271,19 @@ impl BackstageView {
             facts(ui, &p, &rows, false);
         });
 
-        // Diese App: Version und Speicher (zeigt den Unterschied zur Electron-Fassung).
+        // Aktivität wie bei GitHub: ein Kästchen je Tag, je dunkler, desto mehr geändert.
+        if self.activity.as_ref().map(|(t, _)| t.elapsed() > std::time::Duration::from_secs(120)).unwrap_or(true) {
+            self.activity = Some((std::time::Instant::now(), activity_days(&st.vault.reachable_spaces())));
+        }
+        let days = self.activity.as_ref().map(|(_, d)| d.clone()).unwrap_or_default();
+        ui.add_space(18.0);
+        card(ui, &p, |ui| {
+            card_head(ui, env, "Pen", "Aktivität");
+            ui.add_space(10.0);
+            activity_chart(ui, &p, &days);
+        });
+
+        // Diese App: Version und Speicher.
         if self.mem.map(|(t, _)| t.elapsed() > std::time::Duration::from_secs(2)).unwrap_or(true) {
             self.mem = Some((std::time::Instant::now(), crate::memstat::process_memory()));
         }
@@ -278,14 +292,12 @@ impl BackstageView {
         let rows = vec![
             ("Version".to_string(), env!("CARGO_PKG_VERSION").to_string()),
             ("Arbeitsspeicher".to_string(), mem),
-            ("Prozesse".to_string(), "1".to_string()),
         ];
         ui.add_space(18.0);
         card(ui, &p, |ui| {
             card_head(ui, env, "Info", "Project Notes");
             facts(ui, &p, &rows, false);
         });
-        hint(ui, &p, "Ohne Grafikspeicher. Zum Vergleich: Die Electron-Fassung brauchte mit derselben Seite rund doppelt so viel Arbeitsspeicher, verteilt auf sechs Prozesse.");
     }
 
     fn pen(&mut self, ui: &mut Ui, st: &mut State, env: &mut Env) {
@@ -671,4 +683,139 @@ fn human_bytes(b: u64) -> String {
     } else {
         format!("{:.1} GB", b / 1024.0 / 1024.0 / 1024.0).replace('.', ",")
     }
+}
+
+/// Änderungen je Tag aus den Dateien der Speicherorte: Seitendateien (Änderungszeit),
+/// Strich-Häppchen (ULID = Anlegezeit, dazu Änderungszeit) und eingefügte Dateien.
+/// Je Datei zählt ein Tag höchstens einmal.
+fn activity_days(spaces: &[(String, std::path::PathBuf)]) -> std::collections::HashMap<chrono::NaiveDate, u32> {
+    use chrono::TimeZone;
+    let mut out = std::collections::HashMap::new();
+    let day = |ms: f64| chrono::Local.timestamp_millis_opt(ms as i64).single().map(|d| d.date_naive());
+    let mtime = |p: &std::path::Path| {
+        std::fs::metadata(p).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as f64)
+    };
+    let mut stack: Vec<(std::path::PathBuf, usize)> = spaces.iter().map(|(_, p)| (p.clone(), 0)).collect();
+    let mut seen = 0usize;
+    while let Some((dir, depth)) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        for e in rd.flatten() {
+            seen += 1;
+            if seen > 200_000 {
+                return out;
+            }
+            let path = e.path();
+            let name = e.file_name().to_string_lossy().to_string();
+            let is_dir = e.file_type().map(|t| t.is_dir()).unwrap_or(false);
+            if is_dir {
+                if name != ".trash" && depth < 8 {
+                    stack.push((path, depth + 1));
+                }
+                continue;
+            }
+            let mut ds = Vec::new();
+            let in_strokes = dir.parent().and_then(|p| p.file_name()).map(|n| n == ".strokes").unwrap_or(false);
+            let in_assets = dir.file_name().map(|n| n == "assets").unwrap_or(false);
+            if name.ends_with(".page.json") || in_assets {
+                ds.extend(mtime(&path).and_then(day));
+            } else if in_strokes && name.ends_with(".json") {
+                if let Some(u) = name.get(..26).and_then(|u| ulid::Ulid::from_string(u).ok()) {
+                    ds.extend(day(u.timestamp_ms() as f64));
+                }
+                ds.extend(mtime(&path).and_then(day));
+            }
+            ds.sort();
+            ds.dedup();
+            for d in ds {
+                *out.entry(d).or_insert(0) += 1;
+            }
+        }
+    }
+    out
+}
+
+/// Kästchen-Raster der letzten Wochen (Spalten = Wochen ab Montag, Zeilen = Wochentage).
+fn activity_chart(ui: &mut Ui, p: &theme::Palette, days: &std::collections::HashMap<chrono::NaiveDate, u32>) {
+    use chrono::{Datelike, Duration};
+    const CELL: f32 = 11.0;
+    const GAP: f32 = 3.0;
+    const LEFT: f32 = 26.0;
+    const TOP: f32 = 16.0;
+    let w = ui.available_width();
+    let weeks = (((w - LEFT) / (CELL + GAP)).floor() as i64).clamp(10, 53);
+    let today = chrono::Local::now().date_naive();
+    let this_monday = today - Duration::days(today.weekday().num_days_from_monday() as i64);
+    let start = this_monday - Duration::weeks(weeks - 1);
+    let max = (start.iter_days().take_while(|d| *d <= today).filter_map(|d| days.get(&d)).copied().max().unwrap_or(0)).max(1);
+    let total: u32 = start.iter_days().take_while(|d| *d <= today).filter_map(|d| days.get(&d)).sum();
+    let active = start.iter_days().take_while(|d| *d <= today).filter(|d| days.get(d).copied().unwrap_or(0) > 0).count();
+
+    let h = TOP + 7.0 * (CELL + GAP);
+    let (r, resp) = ui.allocate_exact_size(vec2(w, h), egui::Sense::hover());
+    let painter = ui.painter_at(r);
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
+    for (row, label) in [(0, "Mo"), (2, "Mi"), (4, "Fr")] {
+        painter.text(pos2(r.left(), r.top() + TOP + row as f32 * (CELL + GAP) + CELL / 2.0), Align2::LEFT_CENTER, label, theme::body(10.5), p.dim);
+    }
+    let empty = p.hover_strong;
+    let level = |n: u32| -> Color32 {
+        if n == 0 {
+            return empty;
+        }
+        let f = n as f32 / max as f32;
+        let a = if f <= 0.25 { 0.3 } else if f <= 0.5 { 0.5 } else if f <= 0.75 { 0.75 } else { 1.0 };
+        p.accent.gamma_multiply(a)
+    };
+    let hover = resp.hover_pos();
+    let mut tip = None;
+    let mut last_month = None;
+    for wk in 0..weeks {
+        let monday = start + Duration::weeks(wk);
+        let x = r.left() + LEFT + wk as f32 * (CELL + GAP);
+        if last_month != Some(monday.month()) {
+            if last_month.is_some() || monday.day() <= 7 {
+                painter.text(pos2(x, r.top()), Align2::LEFT_TOP, MONTHS[monday.month0() as usize], theme::body(10.5), p.dim);
+            }
+            last_month = Some(monday.month());
+        }
+        for dow in 0..7 {
+            let d = monday + Duration::days(dow);
+            if d > today {
+                break;
+            }
+            let cell = Rect::from_min_size(pos2(x, r.top() + TOP + dow as f32 * (CELL + GAP)), vec2(CELL, CELL));
+            let n = days.get(&d).copied().unwrap_or(0);
+            painter.rect_filled(cell, 2.5, level(n));
+            if d == today {
+                painter.rect_stroke(cell, 2.5, egui::Stroke::new(1.0, p.text.gamma_multiply(0.5)), egui::StrokeKind::Outside);
+            }
+            if hover.is_some_and(|h| cell.expand(GAP / 2.0).contains(h)) {
+                let what = match n {
+                    0 => "Keine Änderungen".to_string(),
+                    1 => "1 Änderung".to_string(),
+                    n => format!("{n} Änderungen"),
+                };
+                tip = Some(format!("{what} am {}", d.format("%d.%m.%Y")));
+            }
+        }
+    }
+    if let Some(t) = tip {
+        resp.on_hover_text(t);
+    }
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        let tage = if active == 1 { "Tag" } else { "Tagen" };
+        ui.label(RichText::new(format!("{total} Änderungen an {active} {tage} in den letzten {weeks} Wochen")).size(12.0).color(p.dim));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 3.0;
+            ui.label(RichText::new("mehr").size(11.0).color(p.dim));
+            for a in [1.0, 0.75, 0.5, 0.3] {
+                let (c, _) = ui.allocate_exact_size(vec2(CELL, CELL), egui::Sense::hover());
+                ui.painter().rect_filled(c, 2.5, p.accent.gamma_multiply(a));
+            }
+            let (c, _) = ui.allocate_exact_size(vec2(CELL, CELL), egui::Sense::hover());
+            ui.painter().rect_filled(c, 2.5, empty);
+            ui.label(RichText::new("weniger").size(11.0).color(p.dim));
+        });
+    });
 }

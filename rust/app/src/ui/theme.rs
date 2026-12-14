@@ -40,6 +40,16 @@ pub fn mix(a: Color32, p: f32, b: Color32) -> Color32 {
     Color32::from_rgb(l(a.r(), b.r()), l(a.g(), b.g()), l(a.b(), b.b()))
 }
 
+/// Hintergrund der Notizbuch-Leiste: hell deutlich grauer als die Seite.
+pub fn side_bg(p: &Palette) -> Color32 {
+    if p.paper.r() > 128 { mix(p.surface2, 0.75, p.bg) } else { p.bg }
+}
+
+/// Hintergrund der Seitenliste, des Assistenten und der Datei-Navigation: zwischen Leiste und Seite.
+pub fn list_bg(p: &Palette) -> Color32 {
+    if p.paper.r() > 128 { mix(p.surface, 0.8, p.paper) } else { mix(p.paper, 0.6, p.bg) }
+}
+
 pub const fn hex(v: u32) -> Color32 {
     Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
 }

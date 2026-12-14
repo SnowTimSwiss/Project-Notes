@@ -161,6 +161,8 @@ fn recognized_ink(points: &[[f64; 3]]) -> Option<Vec<f64>> {
 
 #[derive(Default)]
 pub struct Canvas {
+    /// Bildschirmbereich, der Klicks nicht an die Seite gibt (Seitenkopf).
+    pub blocked: Option<Rect>,
     gesture: Option<Gesture>,
     /// Welches Zeigergerät die laufende Geste führt (Touch-ID, Stift oder Maus).
     gesture_device: Option<PenKind>,
@@ -1437,7 +1439,7 @@ impl Canvas {
                     continue;
                 }
                 PenPhase::Down => {
-                    let on_canvas = rect.contains(e.pos) && ui.ctx().layer_id_at(e.pos) == Some(layer) && env.popup_closed_this_frame == false;
+                    let on_canvas = rect.contains(e.pos) && !self.blocked.is_some_and(|b| b.contains(e.pos)) && ui.ctx().layer_id_at(e.pos) == Some(layer) && env.popup_closed_this_frame == false;
                     if !on_canvas {
                         continue;
                     }

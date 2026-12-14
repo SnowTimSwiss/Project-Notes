@@ -41,7 +41,7 @@ impl PageList {
     pub fn show(&mut self, ui: &mut Ui, st: &mut State, env: &mut Env, rect: Rect, collapse: &mut bool) {
         let p = env.pal.clone();
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 0.0, theme::mix(p.paper, 0.55, p.bg));
+        painter.rect_filled(rect, 0.0, theme::list_bg(&p));
         let section = st.active_section.as_ref().and_then(|s| st.tree.find_section(s)).cloned();
 
         // Kopf

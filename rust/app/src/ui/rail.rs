@@ -282,7 +282,7 @@ impl Rail {
         self.sync(st);
         let p = env.pal.clone();
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 0.0, p.bg);
+        painter.rect_filled(rect, 0.0, theme::side_bg(&p));
 
         if st.spaces.is_empty() {
             let r = rect.shrink2(egui::vec2(RAIL_X0, 18.0));
