@@ -83,6 +83,7 @@ pub struct BackstageView {
 fn card<R>(ui: &mut Ui, p: &theme::Palette, add: impl FnOnce(&mut Ui) -> R) -> R {
     egui::Frame::new()
         .fill(p.paper)
+        .corner_radius(12)
         .stroke(egui::Stroke::new(1.0, p.divider_soft))
         .inner_margin(egui::Margin { left: 18, right: 18, top: 16, bottom: 16 })
         .show(ui, |ui| {
@@ -139,15 +140,18 @@ impl BackstageView {
             let (rect, _) = ui.allocate_exact_size(full.size(), egui::Sense::click());
             let painter = ui.painter().clone();
             painter.rect_filled(rect, 0.0, p.bg);
-            let nav = Rect::from_min_size(rect.min, vec2(230.0, rect.height()));
-            painter.rect_filled(nav, 0.0, p.accent);
+            let nav = Rect::from_min_size(rect.min, vec2(236.0, rect.height()));
+            painter.rect_filled(nav, 0.0, theme::mix(p.paper, 0.55, p.bg));
+            super::widgets::vline(&painter, nav.right(), nav.top(), nav.bottom(), 1.0, p.divider_soft);
             // Zurück
-            let back = Rect::from_min_size(pos2(nav.left() + 10.0, nav.top() + 12.0), vec2(40.0, 40.0));
+            let back = Rect::from_min_size(pos2(nav.left() + 10.0, nav.top() + 14.0), vec2(nav.width() - 20.0, 34.0));
             let r = hit(ui, back, "bs-back").tip("Zurück (Esc)");
             if r.hovered() {
-                painter.rect_filled(back, 0.0, Color32::from_white_alpha(46));
+                painter.rect_filled(back, 7.0, p.hover);
             }
-            env.icons.paint(&painter, "ArrowLeft", back.center(), 18.0, Color32::WHITE);
+            let bc = if r.hovered() { p.text } else { p.dim };
+            env.icons.paint(&painter, "ArrowLeft", pos2(back.left() + 10.0 + 8.0, back.center().y), 16.0, bc);
+            text(ui, &painter, pos2(back.left() + 36.0, back.center().y), Align2::LEFT_CENTER, "Zurück zur Seite", theme::body(13.0), bc);
             if r.clicked() {
                 st.backstage = None;
             }
@@ -159,18 +163,18 @@ impl BackstageView {
                 (Backstage::Pen, "Pen", "Stift"),
                 (Backstage::Shortcuts, "BulletList", "Tastenkürzel"),
             ] {
-                let row = Rect::from_min_size(pos2(nav.left(), y), vec2(nav.width(), 40.0));
+                let row = Rect::from_min_size(pos2(nav.left() + 10.0, y), vec2(nav.width() - 20.0, 36.0));
                 let resp = hit(ui, row, ("bs-nav", label));
                 let active = panel == b;
-                let fg = if active { p.text } else { Color32::WHITE };
+                let fg = if active { p.accent } else { p.text };
                 if active {
-                    painter.rect_filled(row, 0.0, p.bg);
+                    painter.rect_filled(row, 7.0, p.accent_tint);
                 } else if resp.hovered() {
-                    painter.rect_filled(row, 0.0, Color32::from_white_alpha(41));
+                    painter.rect_filled(row, 7.0, p.hover);
                 }
-                env.icons.paint(&painter, icon, pos2(row.left() + 18.0 + 8.0, row.center().y), 16.0, fg);
+                env.icons.paint(&painter, icon, pos2(row.left() + 10.0 + 8.0, row.center().y), 16.0, fg);
                 let font = if active { theme::semibold(13.5) } else { theme::body(13.5) };
-                text(ui, &painter, pos2(row.left() + 44.0, row.center().y), Align2::LEFT_CENTER, label, font, fg);
+                text(ui, &painter, pos2(row.left() + 36.0, row.center().y), Align2::LEFT_CENTER, label, font, fg);
                 if resp.clicked() {
                     st.backstage = Some(b);
                 }
@@ -180,14 +184,14 @@ impl BackstageView {
             let save = Rect::from_min_max(pos2(nav.left(), nav.bottom() - 12.0 - 40.0), pos2(nav.right(), nav.bottom() - 12.0));
             let sresp = hit(ui, save, "bs-save");
             if st.dirty && sresp.hovered() {
-                painter.rect_filled(save, 0.0, Color32::from_white_alpha(41));
+                painter.rect_filled(save.shrink2(vec2(10.0, 0.0)), 7.0, p.hover);
             }
-            let sc = if st.dirty { Color32::WHITE } else { Color32::from_white_alpha(110) };
+            let sc = if st.dirty { p.text } else { p.dim };
             text(ui, &painter, pos2(save.left() + 20.0, save.center().y), Align2::LEFT_CENTER, if st.dirty { "Jetzt speichern" } else { "Gespeichert" }, theme::body(13.5), sc);
             if sresp.clicked() && st.dirty {
                 st.save();
             }
-            text_spaced(ui, &painter, pos2(nav.left() + 20.0, save.top() - 12.0 - 8.0), Align2::LEFT_CENTER, concat!("Project Notes v", env!("CARGO_PKG_VERSION")), theme::body(11.5), Color32::from_white_alpha(199), 0.02);
+            text_spaced(ui, &painter, pos2(nav.left() + 20.0, save.top() - 12.0 - 8.0), Align2::LEFT_CENTER, concat!("Project Notes v", env!("CARGO_PKG_VERSION")), theme::body(11.5), p.dim, 0.02);
 
             // Inhalt
             let body = Rect::from_min_max(pos2(nav.right(), rect.top()), rect.max);

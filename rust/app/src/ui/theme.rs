@@ -46,42 +46,42 @@ pub const fn hex(v: u32) -> Color32 {
 
 impl Palette {
     pub fn light() -> Palette {
-        let text = hex(0x201e1d);
+        let text = hex(0x1f1f22);
         Palette {
             mode: Mode::Light,
-            bg: hex(0xf2f1f0),
-            surface: hex(0xe8e6e5),
-            surface2: hex(0xdedbd9),
+            bg: hex(0xf7f6f4),
+            surface: hex(0xf0efec),
+            surface2: hex(0xe7e5e1),
             paper: hex(0xffffff),
             text,
-            accent: hex(0xec3013),
-            accent600: hex(0xc92a10),
-            accent700: hex(0xa3220c),
-            accent_tint: hex(0xfce8e3),
-            divider: mix_t(text, 0.35),
-            divider_soft: mix_t(text, 0.14),
-            hover: mix_t(text, 0.06),
-            hover_strong: mix_t(text, 0.11),
-            dim: mix_t(text, 0.55),
+            accent: hex(0xe8371f),
+            accent600: hex(0xcf2f19),
+            accent700: hex(0xb9281a),
+            accent_tint: hex(0xfdecea),
+            divider: mix_t(text, 0.22),
+            divider_soft: mix_t(text, 0.09),
+            hover: mix_t(text, 0.05),
+            hover_strong: mix_t(text, 0.09),
+            dim: mix_t(text, 0.58),
         }
     }
     pub fn dark() -> Palette {
-        let text = hex(0xf1efec);
+        let text = hex(0xececef);
         Palette {
             mode: Mode::Dark,
-            bg: hex(0x1b1b1c),
-            surface: hex(0x222123),
-            surface2: hex(0x2b2a2c),
-            paper: hex(0x131314),
+            bg: hex(0x141518),
+            surface: hex(0x24252a),
+            surface2: hex(0x2c2d33),
+            paper: hex(0x1b1c20),
             text,
             accent: hex(0xff5a3c),
             accent600: hex(0xff755c),
             accent700: hex(0xff9d89),
-            accent_tint: hex(0x3a1d17),
-            divider: mix_t(text, 0.35),
-            divider_soft: mix_t(text, 0.14),
-            hover: mix_t(text, 0.06),
-            hover_strong: mix_t(text, 0.11),
+            accent_tint: hex(0x3a1d19),
+            divider: mix_t(text, 0.22),
+            divider_soft: mix_t(text, 0.09),
+            hover: mix_t(text, 0.05),
+            hover_strong: mix_t(text, 0.09),
             dim: mix_t(text, 0.55),
         }
     }

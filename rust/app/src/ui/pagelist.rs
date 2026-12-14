@@ -6,7 +6,7 @@ use super::widgets::*;
 use super::{theme, Env};
 use egui::{pos2, Align2, Rect, Sense, Ui};
 
-pub const HEADER_H: f32 = 59.0;
+pub const HEADER_H: f32 = 44.0;
 const ROW_H: f32 = 61.0;
 
 #[derive(Default)]
@@ -41,25 +41,35 @@ impl PageList {
     pub fn show(&mut self, ui: &mut Ui, st: &mut State, env: &mut Env, rect: Rect, collapse: &mut bool) {
         let p = env.pal.clone();
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 0.0, p.surface);
+        painter.rect_filled(rect, 0.0, theme::mix(p.paper, 0.55, p.bg));
         let section = st.active_section.as_ref().and_then(|s| st.tree.find_section(s)).cloned();
 
         // Kopf
         let head = Rect::from_min_size(rect.min, egui::vec2(rect.width(), HEADER_H));
-        text_spaced(ui, &painter, pos2(head.left() + 12.0, head.top() + 17.0), Align2::LEFT_CENTER, "SEITEN", theme::bold(10.5), p.dim, 0.1);
-        let title = section.as_ref().map(|s| s.name.as_str()).unwrap_or("—");
-        let g = galley_elided(ui, title, egui::FontId::new(15.0, egui::FontFamily::Name(theme::BOLD.into())), p.text, head.width() - 60.0);
-        put(&painter, g, pos2(head.left() + 12.0, head.top() + 37.0), Align2::LEFT_CENTER);
+        // Kopf: Farbpunkt, Abschnitt, Anzahl Seiten
+        let title = section.as_ref().map(|s| s.name.as_str()).unwrap_or("Seiten");
+        let color = section.as_ref().and_then(|s| s.color.as_deref()).and_then(theme::parse_css_color).unwrap_or(p.accent);
+        let count = section.as_ref().map(|s| s.pages.len()).unwrap_or(0);
+        let count_s = if section.is_some() { format!("{count} {}", if count == 1 { "Seite" } else { "Seiten" }) } else { String::new() };
+        let cw = text_width(ui, &count_s, theme::body(12.0));
+        let mut tx = head.left() + 16.0;
+        if section.is_some() {
+            painter.circle_filled(pos2(tx + 4.0, head.center().y), 4.0, color);
+            tx += 16.0;
+        }
+        let g = galley_elided(ui, title, theme::semibold(13.5), p.text, head.right() - 44.0 - cw - 10.0 - tx);
+        put(&painter, g, pos2(tx, head.center().y), Align2::LEFT_CENTER);
+        text(ui, &painter, pos2(head.right() - 44.0, head.center().y), Align2::RIGHT_CENTER, &count_s, theme::body(12.0), p.dim);
         let cb = Rect::from_center_size(pos2(head.right() - 24.0, head.center().y), egui::vec2(24.0, 24.0));
         let cresp = hit(ui, cb, "pages-collapse").tip("Seiten einklappen");
         if cresp.hovered() {
-            painter.rect_filled(cb, 0.0, p.hover_strong);
+            painter.rect_filled(cb, 6.0, p.hover_strong);
         }
         double_chevron(&painter, cb.center(), true, if cresp.hovered() { p.text } else { p.dim });
         if cresp.clicked() {
             *collapse = true;
         }
-        hline(&painter, rect.left(), rect.right(), head.bottom() - 1.0, 1.0, p.divider);
+        hline(&painter, rect.left(), rect.right(), head.bottom() - 1.0, 1.0, p.divider_soft);
 
         let Some(section) = section else {
             text(ui, &painter, pos2(rect.left() + 12.0, head.bottom() + 14.0), Align2::LEFT_TOP, "Kein Abschnitt ausgewählt.", theme::body(13.0), p.dim);
@@ -67,7 +77,6 @@ impl PageList {
         };
 
         let foot = Rect::from_min_max(pos2(rect.left(), rect.bottom() - super::rail::FOOTER_H), rect.max);
-        hline(&painter, rect.left(), rect.right(), foot.top(), 1.0, p.divider);
         let list = Rect::from_min_max(pos2(rect.left(), head.bottom()), pos2(rect.right(), foot.top()));
         let lp = ui.painter_at(list);
         let mut actions = Vec::new();
@@ -125,7 +134,7 @@ impl PageList {
             let current = st.current_file.as_deref() == Some(pg.file.as_str());
             let resp = ui.interact(vis, ui.scope_id().with(("page", &pg.file)), Sense::click_and_drag());
             if current {
-                lp.rect_filled(row, 0.0, p.accent_tint);
+                lp.rect_filled(row, 0.0, p.paper);
                 lp.rect_filled(Rect::from_min_max(row.min, pos2(row.left() + 3.0, row.bottom())), 0.0, p.accent);
             } else if resp.hovered() {
                 lp.rect_filled(row, 0.0, p.hover);
@@ -145,10 +154,9 @@ impl PageList {
                     self.renaming = None;
                 }
             } else {
-                let color = if current { p.accent700 } else { p.text };
-                let g = galley_elided(ui, &pg.title, theme::bold(13.5), color, row.width() - 24.0);
-                let tr = put(&lp, g, pos2(row.left() + 12.0, row.top() + 10.0), Align2::LEFT_TOP);
-                text(ui, &lp, pos2(row.left() + 12.0, tr.bottom() + 5.0), Align2::LEFT_TOP, &format_date(pg.modified), theme::body(11.0), p.dim);
+                let g = galley_elided(ui, &pg.title, theme::semibold(13.5), p.text, row.width() - 32.0);
+                let tr = put(&lp, g, pos2(row.left() + 16.0, row.top() + 12.0), Align2::LEFT_TOP);
+                text(ui, &lp, pos2(row.left() + 16.0, tr.bottom() + 4.0), Align2::LEFT_TOP, &format_date(pg.modified), theme::body(12.0), p.dim);
             }
             if resp.drag_started() && !renaming {
                 env.drag_page = Some(pg.file.clone());

@@ -7,8 +7,8 @@ use super::{theme, Env, FormatCmd};
 use egui::{pos2, vec2, Align2, Color32, Rect, Response, Sense, Ui};
 use pn_core::types::{PageBackground, ShapeKind};
 
-pub const TABS_H: f32 = 41.0;
-pub const BAR_H: f32 = 62.0;
+pub const TABS_H: f32 = 45.0;
+pub const BAR_H: f32 = 46.0;
 
 pub const PEN_COLORS: [&str; 6] = ["#1b1d22", "#1d4ed8", "#dc2626", "#15803d", "#7c3aed", "#b45309"];
 pub const HIGHLIGHT_COLORS: [&str; 5] = ["#ffe066", "#a7f3d0", "#bfdbfe", "#fbcfe8", "#fed7aa"];
@@ -70,8 +70,6 @@ pub fn tag_chip(ui: &Ui, painter: &egui::Painter, center: egui::Pos2, size: f32,
 struct Bar {
     x: f32,
     cy: f32,
-    top: f32,
-    bottom: f32,
     group_x: f32,
     first: bool,
     enabled: bool,
@@ -84,63 +82,57 @@ impl Bar {
         }
         self.group_x = self.x;
     }
-    fn end(&mut self, ui: &Ui, p: &theme::Palette, label: &str) {
-        let painter = ui.painter();
-        let g = galley_spaced(ui, &label.to_uppercase(), theme::body(10.0), p.dim, 0.08);
-        let w = (self.x - self.group_x).max(g.size().x);
-        put(painter, g, pos2(self.group_x + w / 2.0, self.bottom - 12.0), Align2::CENTER_CENTER);
-        self.x = self.group_x + w + 12.0;
-        vline(painter, self.x, self.top, self.bottom - 4.0, 1.0, p.divider_soft);
+    /// Gruppe abschliessen: nur ein feiner Trenner, keine Beschriftung (Name bleibt für den Code).
+    fn end(&mut self, ui: &Ui, p: &theme::Palette, _label: &str) {
+        self.x += 6.0;
+        vline(ui.painter(), self.x, self.cy - 10.0, self.cy + 10.0, 1.0, p.divider_soft);
         self.x += 1.0;
         self.first = false;
     }
     /// Fläche für einen Knopf; zeichnet Hover/Aktiv und liefert die Antwort.
     fn btn(&mut self, ui: &mut Ui, p: &theme::Palette, id: &str, w: f32, active: bool, tip: &str) -> (Rect, Response) {
-        let r = Rect::from_min_size(pos2(self.x, self.cy - 15.0), vec2(w, 30.0));
+        let r = Rect::from_min_size(pos2(self.x, self.cy - 16.0), vec2(w, 32.0));
         self.x += w + 4.0;
         let resp = if self.enabled { ui.interact(r, ui.scope_id().with(("rb", id)), Sense::click()) } else { ui.interact(r, ui.scope_id().with(("rb", id)), Sense::hover()) };
         let painter = ui.painter();
         if active {
-            painter.rect_filled(r, 0.0, p.accent_tint);
-            rect_stroke_inside(painter, r, 1.0, p.accent);
+            painter.rect_filled(r, 7.0, p.accent_tint);
         } else if resp.hovered() && self.enabled {
-            painter.rect_filled(r, 0.0, p.hover_strong);
+            painter.rect_filled(r, 7.0, p.hover);
         }
         let resp = if tip.is_empty() { resp } else { resp.tip(tip) };
         (r, resp)
     }
     fn sep(&mut self, ui: &Ui, p: &theme::Palette) {
-        vline(ui.painter(), self.x, self.cy - 13.0, self.cy + 13.0, 1.0, p.divider_soft);
-        self.x += 1.0 + 8.0 - 4.0;
+        let _ = (ui, p);
+        self.x += 6.0;
     }
 }
 
 fn select_box(ui: &mut Ui, p: &theme::Palette, bar: &mut Bar, id: &str, w: f32, label: &str, tip: &str) -> Response {
-    let r = Rect::from_min_size(pos2(bar.x, bar.cy - 15.0), vec2(w, 30.0));
+    let r = Rect::from_min_size(pos2(bar.x, bar.cy - 16.0), vec2(w, 32.0));
     bar.x += w + 4.0;
     let resp = ui.interact(r, ui.scope_id().with(("sel", id)), if bar.enabled { Sense::click() } else { Sense::hover() });
     let painter = ui.painter();
-    painter.rect_filled(r, 0.0, p.paper);
-    rect_stroke_inside(painter, r, 1.0, if resp.hovered() && bar.enabled { p.text } else { p.divider });
-    text(ui, painter, pos2(r.left() + 7.0, r.center().y), Align2::LEFT_CENTER, label, theme::body(12.5), p.text);
+    painter.rect_filled(r, 7.0, if resp.hovered() && bar.enabled { p.surface2 } else { p.surface });
+    text(ui, painter, pos2(r.left() + 10.0, r.center().y), Align2::LEFT_CENTER, label, theme::semibold(12.5), p.text);
     chevron(painter, pos2(r.right() - 11.0, r.center().y + 1.0), vec2(0.0, 1.0), 3.5, p.text);
     resp.tip(tip)
 }
 
 fn swatch(ui: &mut Ui, p: &theme::Palette, bar: &mut Bar, color: &str, active: bool, tip: &str) -> Response {
-    let r = Rect::from_min_size(pos2(bar.x, bar.cy - 10.0), vec2(20.0, 20.0));
-    bar.x += 24.0;
-    let resp = ui.interact(r, ui.scope_id().with(("sw", color, tip)), if bar.enabled { Sense::click() } else { Sense::hover() });
+    let r = Rect::from_min_size(pos2(bar.x + 3.0, bar.cy - 10.0), vec2(20.0, 20.0));
+    bar.x += 28.0;
+    let resp = ui.interact(r.expand(2.0), ui.scope_id().with(("sw", color, tip)), if bar.enabled { Sense::click() } else { Sense::hover() });
     let painter = ui.painter();
     let c = theme::parse_css_color(color).unwrap_or(Color32::GRAY);
+    let c = if p.dark_mode() && color == PEN_COLORS[0] { p.text } else { c };
     if active {
-        painter.rect_filled(r.expand(2.0), 0.0, p.accent);
-        painter.rect_filled(r, 0.0, Color32::WHITE);
-        painter.rect_filled(r.shrink(2.0), 0.0, c);
-    } else {
-        painter.rect_filled(r.expand(1.0), 0.0, p.divider);
-        painter.rect_filled(r, 0.0, c);
+        painter.circle_stroke(r.center(), 12.5, egui::Stroke::new(2.0, p.text));
+    } else if resp.hovered() && bar.enabled {
+        painter.circle_stroke(r.center(), 12.0, egui::Stroke::new(1.0, p.divider));
     }
+    painter.circle_filled(r.center(), 9.0, c);
     resp.tip(tip)
 }
 
@@ -271,118 +263,110 @@ impl Ribbon {
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, p.bg);
 
-        // ---------- Registerzeile ----------
+        // ---------- Kopfzeile: Register als Segment, Suche in der Mitte ----------
+        painter.rect_filled(rect, 0.0, p.paper);
         let tabs = Rect::from_min_size(rect.min, vec2(rect.width(), TABS_H - 1.0));
-        let mut x = tabs.left();
-        let file_w = text_width(ui, "DATEI", theme::bold(12.0)) + 12.0 * 0.04 * 5.0 + 32.0;
-        let fr = Rect::from_min_size(pos2(x, tabs.top()), vec2(file_w, tabs.height()));
-        let fresp = hit(ui, fr, "file-tab");
-        painter.rect_filled(fr, 0.0, if fresp.hovered() { p.accent600 } else { p.accent });
-        text_spaced(ui, &painter, fr.center(), Align2::CENTER_CENTER, "DATEI", theme::bold(12.0), Color32::WHITE, 0.04);
-        if fresp.clicked() {
-            st.backstage = Some(Backstage::Info);
-        }
-        x = fr.right() + 6.0;
-        for (tab, label) in [(RibbonTab::Start, "START"), (RibbonTab::Draw, "ZEICHNEN"), (RibbonTab::Insert, "EINFÜGEN"), (RibbonTab::View, "ANSICHT")] {
-            let g = galley_spaced(ui, label, theme::bold(12.0), Color32::WHITE, 0.03);
-            let w = g.size().x + 28.0;
-            let r = Rect::from_min_size(pos2(x, tabs.top()), vec2(w, tabs.height()));
-            let resp = hit(ui, r, ("tab", label));
-            let active = st.ribbon_tab == tab && !st.ribbon_collapsed;
-            let color = if active {
-                p.accent
-            } else if resp.hovered() {
-                p.text
-            } else {
-                p.dim
-            };
-            if resp.hovered() && !active {
-                painter.rect_filled(r, 0.0, p.hover);
-            }
-            text_spaced(ui, &painter, r.center(), Align2::CENTER_CENTER, label, theme::bold(12.0), color, 0.03);
+        let cy = tabs.center().y;
+        let font = theme::body(12.5);
+        let items: [(Option<RibbonTab>, &str); 5] = [(None, "Datei"), (Some(RibbonTab::Start), "Start"), (Some(RibbonTab::Draw), "Zeichnen"), (Some(RibbonTab::Insert), "Einfügen"), (Some(RibbonTab::View), "Ansicht")];
+        let widths: Vec<f32> = items.iter().map(|(_, l)| text_width(ui, l, theme::semibold(12.5)) + 24.0).collect();
+        let seg = Rect::from_min_size(pos2(tabs.left() + 12.0, cy - 16.0), vec2(widths.iter().sum::<f32>() + 6.0 + 2.0 * (items.len() - 1) as f32, 32.0));
+        painter.rect_filled(seg, 8.0, p.surface);
+        let mut x = seg.left() + 3.0;
+        for ((tab, label), w) in items.iter().zip(widths) {
+            let r = Rect::from_min_size(pos2(x, seg.top() + 3.0), vec2(w, seg.height() - 6.0));
+            let resp = hit(ui, r, ("tab", *label));
+            let active = matches!(tab, Some(t) if st.ribbon_tab == *t && !st.ribbon_collapsed);
             if active {
-                hline(&painter, r.left(), r.right(), r.bottom() - 2.0, 2.0, p.accent);
+                painter.rect_filled(r.translate(vec2(0.0, 1.0)), 6.0, p.divider_soft);
+                painter.rect_filled(r, 6.0, p.paper);
+            } else if resp.hovered() && tab.is_none() {
+                painter.rect_filled(r, 6.0, p.accent_tint);
             }
+            let (f, c) = match tab {
+                None => (theme::semibold(12.5), p.accent),
+                Some(_) if active => (theme::semibold(12.5), p.text),
+                Some(_) => (font.clone(), if resp.hovered() { p.text } else { p.dim }),
+            };
+            text(ui, &painter, r.center(), Align2::CENTER_CENTER, label, f, c);
             if resp.clicked() {
-                if st.ribbon_tab == tab {
-                    st.ribbon_collapsed = !st.ribbon_collapsed;
-                    st.save_layout();
-                } else {
-                    st.set_ribbon_tab(tab);
-                    st.ribbon_collapsed = false;
-                    st.save_layout();
+                match tab {
+                    None => st.backstage = Some(Backstage::Info),
+                    Some(t) if st.ribbon_tab == *t => {
+                        st.ribbon_collapsed = !st.ribbon_collapsed;
+                        st.save_layout();
+                    }
+                    Some(t) => {
+                        st.set_ribbon_tab(*t);
+                        st.ribbon_collapsed = false;
+                        st.save_layout();
+                    }
                 }
             }
             x = r.right() + 2.0;
         }
+        x = seg.right();
         let tabs_end = x;
 
-        // Schnellzugriff rechts
+        // Rechts: Thema, Tablet-Modus, Speicherstand
         let mut qx = tabs.right() - 12.0;
-        let cy = tabs.center().y;
         let quick_btn = |ui: &mut Ui, qx: &mut f32, id: &str, tip: &str, enabled: bool| -> (Rect, Response) {
-            let r = Rect::from_min_size(pos2(*qx - 30.0, cy - 14.0), vec2(30.0, 28.0));
-            *qx -= 36.0;
+            let r = Rect::from_min_size(pos2(*qx - 30.0, cy - 15.0), vec2(30.0, 30.0));
+            *qx -= 34.0;
             let resp = ui.interact(r, ui.scope_id().with(("q", id)), if enabled { Sense::click() } else { Sense::hover() });
             if resp.hovered() && enabled {
-                ui.painter().rect_filled(r, 0.0, p.hover_strong);
+                ui.painter().rect_filled(r, 7.0, p.hover);
             }
             (r, resp.tip(tip))
         };
-        let (r, resp) = quick_btn(ui, &mut qx, "collapse", if st.ribbon_collapsed { "Menüband anzeigen (Strg+F1)" } else { "Menüband einklappen (Strg+F1)" }, true);
-        chevron(ui.painter(), r.center(), vec2(0.0, if st.ribbon_collapsed { 1.0 } else { -1.0 }), 3.5, if resp.hovered() { p.text } else { p.dim });
-        if resp.clicked() {
-            st.ribbon_collapsed = !st.ribbon_collapsed;
-            st.save_layout();
-        }
-        let (r, resp) = quick_btn(ui, &mut qx, "focus", "Tablet-Modus: Vollbild nur mit Seite und Stiftleiste (F11)", st.doc.is_some());
-        env.icons.paint(ui.painter(), "Expand", r.center(), 16.0, if resp.hovered() { p.text } else { p.dim });
-        if resp.clicked() {
-            st.focus_toggle = true;
-        }
         let (r, resp) = quick_btn(ui, &mut qx, "theme", if st.dark { "Zum hellen Modus wechseln" } else { "Zum dunklen Modus wechseln" }, true);
         env.icons.paint(ui.painter(), if st.dark { "Sun" } else { "Moon" }, r.center(), 16.0, if resp.hovered() { p.text } else { p.dim });
         if resp.clicked() {
             let d = !st.dark;
             st.set_theme(d);
         }
+        let (r, resp) = quick_btn(ui, &mut qx, "focus", "Tablet-Modus: Vollbild nur mit Seite und Stiftleiste (F11)", st.doc.is_some());
+        env.icons.paint(ui.painter(), "Expand", r.center(), 16.0, if resp.hovered() { p.text } else { p.dim });
+        if resp.clicked() {
+            st.focus_toggle = true;
+        }
         // Status
-        let sr = Rect::from_min_size(pos2(qx - 138.0 + 6.0, cy - 10.0), vec2(138.0, 20.0));
+        let sr = Rect::from_min_size(pos2(qx - 138.0 + 2.0, cy - 10.0), vec2(138.0, 20.0));
         qx = sr.left() - 6.0;
         let status = if st.doc.is_none() {
             None
         } else if st.dirty {
             Some("speichert …".to_string())
-        } else if let Some(m) = st.mtime_ms {
-            Some(format!("gespeichert · {}", super::pagelist::format_date(m).replace('.', ":").trim_end_matches(':').to_string()))
         } else {
-            Some("gespeichert".to_string())
+            use chrono::TimeZone;
+            Some(match st.mtime_ms.and_then(|m| chrono::Local.timestamp_millis_opt(m as i64).single()) {
+                Some(d) => format!("gespeichert · {}", d.format("%H:%M")),
+                None => "gespeichert".to_string(),
+            })
         };
-        let status = status.map(|s| {
-            // Uhrzeit immer als HH:MM (nicht Datum), wie formatTime in der Electron-Fassung.
-            if let (Some(m), false) = (st.mtime_ms, st.dirty) {
-                use chrono::TimeZone;
-                if let Some(d) = chrono::Local.timestamp_millis_opt(m as i64).single() {
-                    return format!("gespeichert · {}", d.format("%H:%M"));
-                }
-            }
-            s
-        });
         if let Some(s) = &status {
-            let g = galley_elided(ui, s, theme::body(11.5), p.dim, sr.width() - 16.0);
+            let g = galley_elided(ui, s, theme::body(12.0), p.dim, sr.width() - 16.0);
             let tr = put(ui.painter(), g, pos2(sr.right() - 4.0, sr.center().y), Align2::RIGHT_CENTER);
-            ui.painter().rect_filled(Rect::from_center_size(pos2(tr.left() - 9.0, sr.center().y), vec2(6.0, 6.0)), 0.0, if st.dirty { p.accent } else { p.accent700 });
+            let dot = if st.dirty { theme::hex(0xf5a524) } else { theme::hex(0x3ecf8e) };
+            ui.painter().circle_filled(pos2(tr.left() - 8.0, sr.center().y), 3.5, dot);
         }
         let has_page = st.doc.is_some();
-        let (r, resp) = quick_btn(ui, &mut qx, "redo", "Wiederholen (Strg+Shift+Z)", has_page);
-        env.icons.paint(ui.painter(), "Redo", r.center(), 16.0, if has_page { p.dim } else { p.dim.gamma_multiply(0.5) });
-        if resp.clicked() {
-            st.redo();
-        }
-        let (r, resp) = quick_btn(ui, &mut qx, "undo", "Rückgängig (Strg+Z)", has_page);
-        env.icons.paint(ui.painter(), "Undo", r.center(), 16.0, if has_page { p.dim } else { p.dim.gamma_multiply(0.5) });
-        if resp.clicked() {
-            st.undo();
+        // Assistent: immer sichtbar in der Kopfzeile
+        {
+            let open = st.ai_open;
+            let label = "Assistent";
+            let w = text_width(ui, label, theme::semibold(12.5)) + 12.0 + 16.0 + 6.0 + 12.0;
+            let ar = Rect::from_min_size(pos2(qx - w, cy - 15.0), vec2(w, 30.0));
+            qx = ar.left() - 10.0;
+            let resp = hit(ui, ar, "ai-toggle").tip("Stell Fragen zu deinen Notizen. Der Assistent sucht, liest Seiten und schaut sich Handschrift und Skizzen an.");
+            let (bg, fg) = if open { (p.accent_tint, p.accent) } else { (if resp.hovered() { p.text.gamma_multiply(0.85) } else { p.text }, p.paper) };
+            ui.painter().rect_filled(ar, 7.0, bg);
+            env.icons.paint(ui.painter(), "Spark", pos2(ar.left() + 12.0 + 8.0, ar.center().y), 15.0, fg);
+            text(ui, ui.painter(), pos2(ar.left() + 12.0 + 16.0 + 6.0, ar.center().y), Align2::LEFT_CENTER, label, theme::semibold(12.5), fg);
+            if resp.clicked() {
+                st.ai_open = !open;
+                st.save_layout();
+            }
         }
         let mut quick_start = qx;
 
@@ -410,12 +394,15 @@ impl Ribbon {
             quick_start = br.left();
         }
 
-        // Suchfeld in der Mitte des freien Raums
-        let free_l = tabs_end + 8.0;
-        let free_r = quick_start - 8.0;
-        let sw = (free_r - free_l).clamp(120.0, 420.0);
-        let sx = free_l + ((free_r - free_l) - sw).max(0.0) / 2.0;
-        let srect = Rect::from_min_size(pos2(sx, tabs.top() + 4.0), vec2(sw, 31.0));
+        // Suchfeld in der Mitte des Fensters (wenn Platz), sonst mittig im freien Raum
+        let free_l = tabs_end + 16.0;
+        let free_r = quick_start - 16.0;
+        let sw = (rect.width() * 0.32).clamp(200.0, 440.0).min((free_r - free_l).max(120.0));
+        let mut sx = rect.center().x - sw / 2.0;
+        if sx < free_l || sx + sw > free_r {
+            sx = free_l + ((free_r - free_l) - sw).max(0.0) / 2.0;
+        }
+        let srect = Rect::from_min_size(pos2(sx, cy - 15.0), vec2(sw, 30.0));
         self.search_box(ui, st, env, srect);
 
         hline(&painter, rect.left(), rect.right(), tabs.bottom(), 1.0, p.divider_soft);
@@ -426,7 +413,17 @@ impl Ribbon {
             return;
         }
         let bar_r = Rect::from_min_max(pos2(rect.left(), tabs.bottom() + 1.0), pos2(rect.right(), rect.bottom() - 2.0));
-        let mut bar = Bar { x: bar_r.left() + 12.0, cy: bar_r.top() + 6.0 + 15.0, top: bar_r.top() + 6.0, bottom: bar_r.bottom(), group_x: 0.0, first: true, enabled: has_page };
+        let mut bar = Bar { x: bar_r.left() + 12.0, cy: bar_r.center().y, group_x: 0.0, first: true, enabled: has_page };
+        // Rückgängig / Wiederholen vorne in jeder Zeile
+        bar.begin();
+        if icon_btn(ui, env, &mut bar, "undo", "Undo", "Rückgängig (Strg+Z)").clicked() {
+            st.undo();
+        }
+        if icon_btn(ui, env, &mut bar, "redo", "Redo", "Wiederholen (Strg+Shift+Z)").clicked() {
+            st.redo();
+        }
+        bar.x -= 4.0;
+        bar.end(ui, &p, "Verlauf");
         match st.ribbon_tab {
             RibbonTab::Start => self.start_tab(ui, st, env, &mut bar),
             RibbonTab::Draw => self.draw_tab(ui, st, env, &mut bar),
@@ -435,9 +432,9 @@ impl Ribbon {
         }
         if !has_page {
             // .ribbon-bar.is-disabled { opacity: 0.55 }
-            ui.painter().rect_filled(bar_r, 0.0, p.bg.gamma_multiply(0.45));
+            ui.painter().rect_filled(bar_r, 0.0, p.paper.gamma_multiply(0.45));
         }
-        hline(ui.painter(), rect.left(), rect.right(), rect.bottom() - 2.0, 2.0, p.divider);
+        hline(ui.painter(), rect.left(), rect.right(), rect.bottom() - 2.0, 1.0, p.divider_soft);
     }
 
     fn search_box(&mut self, ui: &mut Ui, st: &mut State, env: &mut Env, r: Rect) {
@@ -446,17 +443,24 @@ impl Ribbon {
         let focused = ui.memory(|m| m.has_focus(id));
         let hovered = ui.rect_contains_pointer(r);
         let painter = ui.painter();
-        painter.rect_filled(r, 0.0, if focused || hovered { p.paper } else { p.surface });
-        rect_stroke_inside(painter, r, 1.0, if focused || hovered { p.text } else { p.divider_soft });
-        env.icons.paint(painter, "Search", pos2(r.left() + 10.0 + 7.0, r.center().y), 14.0, p.dim);
-        let te_rect = Rect::from_min_max(pos2(r.left() + 33.0, r.top() + 4.0), pos2(r.right() - 24.0, r.bottom() - 4.0));
+        painter.rect_filled(r, 8.0, if focused { p.paper } else if hovered { p.surface2 } else { p.surface });
+        if focused {
+            painter.rect_stroke(r, 8.0, egui::Stroke::new(1.0, p.divider), egui::StrokeKind::Inside);
+        }
+        env.icons.paint(painter, "Search", pos2(r.left() + 12.0 + 7.0, r.center().y), 14.0, p.dim);
+        if self.search.is_empty() && !focused {
+            let kr = Rect::from_min_size(pos2(r.right() - 8.0 - 46.0, r.center().y - 9.0), vec2(46.0, 18.0));
+            painter.rect_filled(kr, 4.0, p.paper);
+            text(ui, painter, kr.center(), Align2::CENTER_CENTER, "Strg F", theme::body(10.5), p.dim);
+        }
+        let te_rect = Rect::from_min_max(pos2(r.left() + 35.0, r.top() + 4.0), pos2(r.right() - 60.0, r.bottom() - 4.0));
         let resp = ui.put(
             te_rect,
             egui::TextEdit::singleline(&mut self.search)
                 .id(id)
                 .frame(egui::Frame::NONE)
                 .font(theme::body(13.0))
-                .hint_text(egui::RichText::new("Notizen durchsuchen …").color(p.dim))
+                .hint_text(egui::RichText::new("Suchen …").color(p.dim))
                 .margin(egui::Margin::ZERO)
                 .align(egui::Align2::LEFT_CENTER),
         );
@@ -633,14 +637,6 @@ impl Ribbon {
         bar.x -= 4.0;
         bar.end(ui, &p, "Stift");
 
-        bar.begin();
-        let open = st.ai_open;
-        if wide_btn(ui, env, bar, "ai", Some("Spark"), if open { "Assistent zu" } else { "Assistent" }, open, "Stell Fragen zu deinen Notizen. Der Assistent sucht, liest Seiten und schaut sich Handschrift und Skizzen an.").clicked() {
-            st.ai_open = !open;
-            st.save_layout();
-        }
-        bar.x -= 4.0;
-        bar.end(ui, &p, "Assistent");
     }
 
     fn draw_tab(&mut self, ui: &mut Ui, st: &mut State, env: &mut Env, bar: &mut Bar) {

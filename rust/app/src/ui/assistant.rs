@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
-const HEADER_H: f32 = 59.0;
+const HEADER_H: f32 = 44.0;
 const PADDING: f64 = 24.0;
 const MAX_EDGE: f64 = 1024.0;
 
@@ -506,24 +506,26 @@ impl Assistant {
         }
         self.was_open = true;
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 0.0, p.surface);
+        painter.rect_filled(rect, 0.0, theme::mix(p.paper, 0.55, p.bg));
 
-        // Kopf
+        // Kopf: ✦ Assistent … Schliessen
         let head = Rect::from_min_size(rect.min, vec2(rect.width(), HEADER_H));
-        text_spaced(ui, &painter, pos2(head.left() + 12.0, head.top() + 17.0), Align2::LEFT_CENTER, "ASSISTENT", theme::bold(10.5), p.dim, 0.1);
         let page_title = st.doc.as_ref().map(|d| d.page.title.clone());
-        let g = galley_elided(ui, page_title.as_deref().unwrap_or("Notizen"), FontId::new(15.0, FontFamily::Name(theme::BOLD.into())), p.text, head.width() - 60.0);
-        put(&painter, g, pos2(head.left() + 12.0, head.top() + 37.0), Align2::LEFT_CENTER);
-        let cb = Rect::from_center_size(pos2(head.right() - 24.0, head.center().y), vec2(24.0, 24.0));
-        let cresp = hit(ui, cb, "ai-collapse").tip("Assistent einklappen");
+        env.icons.paint(&painter, "Spark", pos2(head.left() + 16.0 + 8.0, head.center().y), 16.0, p.text);
+        text(ui, &painter, pos2(head.left() + 16.0 + 16.0 + 8.0, head.center().y), Align2::LEFT_CENTER, "Assistent", theme::semibold(13.5), p.text);
+        let cb = Rect::from_center_size(pos2(head.right() - 24.0, head.center().y), vec2(26.0, 26.0));
+        let cresp = hit(ui, cb, "ai-collapse").tip("Assistent schliessen");
         if cresp.hovered() {
-            painter.rect_filled(cb, 0.0, p.hover_strong);
+            painter.rect_filled(cb, 6.0, p.hover_strong);
         }
-        double_chevron(&painter, cb.center(), false, if cresp.hovered() { p.text } else { p.dim });
+        let (c, d) = (cb.center(), 4.5);
+        let xs = egui::Stroke::new(1.5, if cresp.hovered() { p.text } else { p.dim });
+        painter.line_segment([c + vec2(-d, -d), c + vec2(d, d)], xs);
+        painter.line_segment([c + vec2(d, -d), c + vec2(-d, d)], xs);
         if cresp.clicked() {
             *collapse = true;
         }
-        hline(&painter, rect.left(), rect.right(), head.bottom() - 1.0, 1.0, p.divider);
+        hline(&painter, rect.left(), rect.right(), head.bottom() - 1.0, 1.0, p.divider_soft);
 
         // Eingabe unten (Höhe vom letzten Bild)
         let compose = Rect::from_min_max(pos2(rect.left(), rect.bottom() - self.compose_h), rect.max);

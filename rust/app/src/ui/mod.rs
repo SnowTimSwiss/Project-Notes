@@ -1000,7 +1000,7 @@ impl ShellApp for App {
         let pg_w = if focus { 0.0 } else if self.st.pages_collapsed { 26.0 } else { self.st.pages_width };
         let pg_r = Rect::from_min_max(pos2(x, body.top()), pos2(x + pg_w, body.bottom()));
         x = pg_r.right() + if self.st.pages_collapsed || focus { 0.0 } else { 2.0 };
-        let ai_w = if self.st.ai_open { self.st.ai_width } else if focus { 0.0 } else { 26.0 };
+        let ai_w = if self.st.ai_open { self.st.ai_width } else { 0.0 };
         let ai_r = Rect::from_min_max(pos2(body.right() - ai_w, body.top()), body.max);
         let main_r = Rect::from_min_max(pos2(x, body.top()), pos2(ai_r.left() - if self.st.ai_open { 2.0 } else { 0.0 }, body.bottom()));
 
@@ -1028,7 +1028,7 @@ impl ShellApp for App {
         } else {
             let mut collapse = false;
             self.rail.show(ui, &mut self.st, &mut self.env, nb_r, &mut collapse);
-            vline(ui.painter(), nb_r.right(), body.top(), body.bottom(), 2.0, p.divider);
+            vline(ui.painter(), nb_r.right(), body.top(), body.bottom(), 1.0, p.divider_soft);
             if let Some(w) = pane_handle(ui, &p, nb_r.right() + 1.0, body.top(), body.bottom(), self.st.nb_width, 170.0, 420.0, false, "nb-handle") {
                 self.st.nb_width = w;
             }
@@ -1051,7 +1051,7 @@ impl ShellApp for App {
         } else {
             let mut collapse = false;
             self.pages.show(ui, &mut self.st, &mut self.env, pg_r, &mut collapse);
-            vline(ui.painter(), pg_r.right(), body.top(), body.bottom(), 2.0, p.divider);
+            vline(ui.painter(), pg_r.right(), body.top(), body.bottom(), 1.0, p.divider_soft);
             if let Some(w) = pane_handle(ui, &p, pg_r.right() + 1.0, body.top(), body.bottom(), self.st.pages_width, 190.0, 420.0, false, "pg-handle") {
                 self.st.pages_width = w;
             }
@@ -1072,7 +1072,7 @@ impl ShellApp for App {
             self.ai.quick(&mut self.st, ui.ctx(), &t);
         }
         if self.st.ai_open {
-            vline(ui.painter(), ai_r.left() - 2.0, body.top(), body.bottom(), 2.0, p.divider);
+            vline(ui.painter(), ai_r.left() - 2.0, body.top(), body.bottom(), 1.0, p.divider_soft);
             let mut collapse = false;
             self.ai.show(ui, &mut self.st, &mut self.env, ai_r, &mut collapse);
             if collapse {
@@ -1082,12 +1082,9 @@ impl ShellApp for App {
             if let Some(w) = pane_handle(ui, &p, ai_r.left() - 1.0, body.top(), body.bottom(), self.st.ai_width, 260.0, 620.0, true, "ai-handle") {
                 self.st.ai_width = w;
             }
-        } else if {
+        } else {
+            // Geöffnet wird der Assistent über den Knopf rechts in der Werkzeugzeile.
             self.ai.hidden();
-            !focus && collapsed_strip(ui, &p, ai_r, "Assistent", true, "ai-strip").clicked()
-        } {
-            self.st.ai_open = true;
-            self.st.save_layout();
         }
 
         // Menüband zuletzt (Popups liegen darüber); im Tablet-Modus die schwebende Leiste

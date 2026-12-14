@@ -147,12 +147,9 @@ pub fn pane_add(ui: &mut Ui, icons: &mut Icons, p: &Palette, rect: Rect, label: 
     let resp = hit(ui, rect, id);
     let painter = ui.painter();
     let hovered = resp.hovered();
-    let (bg, fg) = if hovered { (p.accent, Color32::WHITE) } else { (p.paper, p.text) };
-    painter.rect_filled(rect, 0.0, bg);
-    if !hovered {
-        rect_stroke_inside(painter, rect, 1.0, p.divider);
-    }
-    let g = galley(ui, label, theme::bold(12.5), fg);
+    let fg = if hovered { p.accent } else { p.dim };
+    painter.rect_stroke(rect, 8.0, egui::Stroke::new(1.0, if hovered { p.accent } else { p.divider_soft }), egui::StrokeKind::Inside);
+    let g = galley(ui, label, theme::body(12.5), fg);
     let total = 15.0 + 7.0 + g.size().x;
     let x0 = rect.center().x - total / 2.0;
     icons.paint(painter, "Plus", egui::pos2(x0 + 7.5, rect.center().y), 15.0, fg);
@@ -244,10 +241,8 @@ pub fn ghost_btn(ui: &mut Ui, p: &Palette, label: &str, size: f32, h: f32, enabl
     let g = galley(ui, label, theme::body(size), p.text);
     let (r, resp) = ui.allocate_exact_size(egui::vec2(g.size().x + 24.0, h), if enabled { Sense::click() } else { Sense::hover() });
     let hov = enabled && resp.hovered();
-    if hov {
-        ui.painter().rect_filled(r, 0.0, p.hover);
-    }
-    rect_stroke_inside(ui.painter(), r, 1.0, if hov { p.text } else { p.divider });
+    ui.painter().rect_filled(r, 7.0, if hov { p.hover } else { p.paper });
+    ui.painter().rect_stroke(r, 7.0, Stroke::new(1.0, if hov { p.divider } else { p.divider_soft }), egui::StrokeKind::Inside);
     let c = if enabled { p.text } else { p.dim };
     ui.painter().galley(r.center() - g.size() / 2.0, g, c);
     if enabled {
@@ -261,7 +256,7 @@ pub fn ghost_btn(ui: &mut Ui, p: &Palette, label: &str, size: f32, h: f32, enabl
 pub fn primary_btn(ui: &mut Ui, p: &Palette, label: &str, size: f32, h: f32) -> Response {
     let g = galley(ui, label, theme::bold(size), Color32::WHITE);
     let (r, resp) = ui.allocate_exact_size(egui::vec2(g.size().x + 28.0, h), Sense::click());
-    ui.painter().rect_filled(r, 0.0, if resp.hovered() { p.accent600 } else { p.accent });
+    ui.painter().rect_filled(r, 7.0, if resp.hovered() { p.accent600 } else { p.accent });
     ui.painter().galley(r.center() - g.size() / 2.0, g, Color32::WHITE);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }

@@ -281,7 +281,7 @@ impl Rail {
         self.sync(st);
         let p = env.pal.clone();
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 0.0, p.surface);
+        painter.rect_filled(rect, 0.0, p.bg);
 
         if st.spaces.is_empty() {
             let r = rect.shrink2(egui::vec2(RAIL_X0, 18.0));
@@ -304,21 +304,19 @@ impl Rail {
 
         // Kopf
         let head = Rect::from_min_size(rect.min, egui::vec2(rect.width(), HEADER_H));
-        text_spaced(ui, &painter, pos2(head.left() + 12.0, head.center().y - 1.0), Align2::LEFT_CENTER, "NOTIZBÜCHER", theme::bold(10.5), p.dim, 0.1);
+        text_spaced(ui, &painter, pos2(head.left() + 18.0, head.center().y), Align2::LEFT_CENTER, "NOTIZBÜCHER", theme::body(10.5), p.dim, 0.08);
         let cb = Rect::from_center_size(pos2(head.right() - 12.0 - 12.0, head.center().y), egui::vec2(24.0, 24.0));
         let cresp = hit(ui, cb, "rail-collapse").tip("Notizbücher einklappen");
         if cresp.hovered() {
-            painter.rect_filled(cb, 0.0, p.hover_strong);
+            painter.rect_filled(cb, 6.0, p.hover_strong);
         }
         double_chevron(&painter, cb.center(), true, if cresp.hovered() { p.text } else { p.dim });
         if cresp.clicked() {
             *collapse = true;
         }
-        hline(&painter, rect.left(), rect.right(), head.bottom() - 1.0, 1.0, p.divider);
 
         // Fusszeile
         let foot = Rect::from_min_max(pos2(rect.left(), rect.bottom() - FOOTER_H), rect.max);
-        hline(&painter, rect.left(), rect.right(), foot.top(), 1.0, p.divider);
         let add = Rect::from_min_max(pos2(foot.left() + 12.0, foot.top() + 9.0), pos2(foot.right() - 12.0, foot.bottom() - 8.0));
 
         // Liste
@@ -381,8 +379,8 @@ impl Rail {
             let drop_ok = sp.available
                 && self.drag_nb.as_ref().map(|n| st.tree.find_notebook(n).map(|nb| nb.space_id != sp.id).unwrap_or(false)).unwrap_or(false);
             let renaming_this = self.renaming_space.as_ref().map(|r| r.0 == sp.id).unwrap_or(false);
-            twisty(&painter, pos2(x0 + RAIL_X0 + 6.0, row.center().y), open, dim);
-            env.icons.paint(&painter, "Folder", pos2(x0 + 37.0, row.center().y), 14.0, dim);
+            twisty(&painter, pos2(x0 + RAIL_X0 + 8.0, row.center().y), open, dim);
+            env.icons.paint(&painter, "Folder", pos2(x0 + 37.0, row.center().y), 13.0, dim);
             if renaming_this {
                 let r = Rect::from_min_max(pos2(x0 + 50.0, row.top() + 3.0), pos2(x1 - 12.0, row.bottom() - 3.0));
                 let (_, buf) = self.renaming_space.as_mut().unwrap();
@@ -393,7 +391,7 @@ impl Rail {
                     self.renaming_space = None;
                 }
             } else {
-                let g = galley_spaced(ui, &sp.name.to_uppercase(), theme::bold(10.5), dim, 0.08);
+                let g = galley_spaced(ui, &sp.name.to_uppercase(), theme::body(10.5), dim, 0.08);
                 let r = put(&painter, g, pos2(x0 + 50.0, row.center().y), Align2::LEFT_CENTER);
                 if !sp.available {
                     text(ui, &painter, pos2(r.right() + 6.0, row.center().y), Align2::LEFT_CENTER, "nicht erreichbar", egui::FontId::new(11.0, egui::FontFamily::Name(theme::ITALIC.into())), Color32::from_rgb(0xb4, 0x53, 0x09));
@@ -469,8 +467,7 @@ impl Rail {
                     }
                 }
             }
-            hline(&painter, x0, x1, y, 1.0, p.divider);
-            y += 1.0;
+            y += 6.0;
         }
         if pointer_up {
             self.drag_nb = None;
@@ -491,15 +488,18 @@ impl Rail {
         let row = Rect::from_min_max(pos2(x0, y), pos2(x1, y + 41.0));
         let vis = row.intersect(list);
         let resp = ui.interact(vis, ui.scope_id().with(("nb", &nb.path)), Sense::click_and_drag());
+        let pill = Rect::from_min_max(pos2(x0 + 8.0, row.top() + 3.0), pos2(x1 - 8.0, row.bottom() - 3.0));
         if active {
-            painter.rect_filled(row, 0.0, p.accent_tint);
+            painter.rect_filled(pill.translate(egui::vec2(0.0, 1.0)), 8.0, p.divider_soft);
+            painter.rect_filled(pill, 8.0, p.paper);
         } else if resp.hovered() {
-            painter.rect_filled(row, 0.0, p.hover);
+            painter.rect_filled(pill, 8.0, p.hover);
         }
-        painter.rect_filled(Rect::from_min_max(pos2(x0, row.top() + 4.0), pos2(x0 + 4.0, row.bottom() - 4.0)), 0.0, color);
-        let tw = Rect::from_center_size(pos2(x0 + RAIL_X0 + 6.0, row.center().y), egui::vec2(14.0, 20.0));
-        twisty(painter, tw.center(), open, p.dim);
-        env.icons.paint(painter, "Notebook", pos2(x0 + 39.5, row.center().y), 17.0, color);
+        let tw = Rect::from_center_size(pos2(x0 + RAIL_X0 + 8.0, row.center().y), egui::vec2(14.0, 20.0));
+        if resp.hovered() || !open {
+            twisty(painter, tw.center(), open, p.dim);
+        }
+        painter.rect_filled(Rect::from_center_size(pos2(x0 + 39.0, row.center().y), egui::vec2(11.0, 11.0)), 3.0, color);
         let renaming = self.renaming.as_ref().map(|r| r.0 == nb.path).unwrap_or(false);
         if renaming {
             let r = Rect::from_min_max(pos2(x0 + 52.0, row.top() + 8.0), pos2(x1 - 10.0, row.bottom() - 8.0));
@@ -513,8 +513,9 @@ impl Rail {
                 }
             }
         } else {
-            let g = galley_elided(ui, &nb.name, theme::bold(13.5), p.text, x1 - 12.0 - (x0 + 55.0));
-            put(painter, g, pos2(x0 + 55.0, row.center().y), Align2::LEFT_CENTER);
+            let font = if active { theme::semibold(13.5) } else { theme::body(13.5) };
+            let g = galley_elided(ui, &nb.name, font, p.text, x1 - 16.0 - (x0 + 53.0));
+            put(painter, g, pos2(x0 + 53.0, row.center().y), Align2::LEFT_CENTER);
         }
         if resp.drag_started() {
             self.drag_nb = Some(nb.path.clone());
@@ -568,7 +569,6 @@ impl Rail {
             let top = y;
             // Hintergrund erst nach dem Messen malen: Höhe vorab berechnen.
             let h = self.sections_height(&nb.sections, 0) + 4.0 + 6.0 + 30.0 + 6.0 + if nb.sections.is_empty() { 22.0 } else { 0.0 };
-            painter.rect_filled(Rect::from_min_max(pos2(x0, top), pos2(x1, top + h)), 0.0, p.surface2);
             y += 4.0;
             if nb.sections.is_empty() {
                 let it = egui::FontId::new(12.0, egui::FontFamily::Name(theme::ITALIC.into()));
@@ -582,13 +582,8 @@ impl Rail {
             let vis = r.intersect(list);
             let resp = hit(ui, vis, ("sec-add", &nb.path));
             // `.section-add:hover`: Papier-Hintergrund, Akzent-Rand, dunkler Akzent als Schrift.
-            let c = if resp.hovered() { p.accent700 } else { p.dim };
-            if resp.hovered() {
-                painter.rect_filled(r, 0.0, p.paper);
-            }
-            dashed_rect(painter, r, if resp.hovered() { p.accent } else { p.divider });
-            env.icons.paint(painter, "Plus", pos2(r.left() + 9.0 + 6.5, r.center().y), 13.0, c);
-            text(ui, painter, pos2(r.left() + 9.0 + 13.0 + 6.0, r.center().y), Align2::LEFT_CENTER, "Abschnitt", theme::body(12.0), c);
+            let c = if resp.hovered() { p.accent } else { p.dim };
+            text(ui, painter, pos2(x0 + 53.0, r.center().y), Align2::LEFT_CENTER, "+ Abschnitt", theme::body(12.5), c);
             if resp.clicked() {
                 actions.push(Action::AddSection(nb.path.clone(), nb.path.clone()));
             }
@@ -596,7 +591,6 @@ impl Rail {
             debug_assert!((y - top - h).abs() < 1.0);
             y = top + h;
         }
-        hline(painter, x0, x1, y, 1.0, p.divider_soft);
         y + 1.0
     }
 
@@ -653,11 +647,9 @@ impl Rail {
             let row = Rect::from_min_max(pos2(x0, y), pos2(x1, y + 31.0));
             let vis = row.intersect(list);
             let resp = ui.interact(vis, ui.scope_id().with(("sec", &sec.path)), Sense::click_and_drag());
-            if current {
-                painter.rect_filled(row, 0.0, p.paper);
-                painter.rect_filled(Rect::from_min_max(row.min, pos2(x0 + 3.0, row.bottom())), 0.0, p.accent);
-            } else if resp.hovered() {
-                painter.rect_filled(row, 0.0, p.hover);
+            let pill = Rect::from_min_max(pos2(x0 + 8.0, row.top() + 1.0), pos2(x1 - 8.0, row.bottom() - 1.0));
+            if resp.hovered() && !current {
+                painter.rect_filled(pill, 7.0, p.hover);
             }
             // Seite aus der Seitenliste hierher ziehen: Abschnitt als Ziel hervorheben.
             if env.drag_page.is_some() && ui.rect_contains_pointer(vis) && !current {
@@ -670,15 +662,15 @@ impl Rail {
                 }
             }
             let indent = depth as f32 * INDENT_PER_LEVEL;
-            let bx = x0 + RAIL_X1 + indent;
-            painter.rect_filled(Rect::from_center_size(pos2(bx + 2.5, row.center().y), egui::vec2(5.0, 16.0)), 0.0, color);
-            let tw = Rect::from_center_size(pos2(bx + 12.0 + 6.0, row.center().y), egui::vec2(14.0, 20.0));
+            let bx = x0 + 53.0 + indent;
+            // Farbpunkt: kräftig beim aktuellen Abschnitt, sonst leise
+            painter.circle_filled(pos2(bx - 11.0, row.center().y), 3.0, if current { color } else { color.gamma_multiply(0.45) });
+            let tw = Rect::from_center_size(pos2(bx - 26.0, row.center().y), egui::vec2(14.0, 20.0));
             if has_children {
                 twisty(painter, tw.center(), open, p.dim);
             }
-            env.icons.paint(painter, if has_children { "Folder" } else { "Section" }, pos2(bx + 31.0 + 7.5, row.center().y), 15.0, p.dim);
             let renaming = self.renaming.as_ref().map(|r| r.0 == sec.path).unwrap_or(false);
-            let nx = bx + 53.0;
+            let nx = bx;
             if renaming {
                 let r = Rect::from_min_max(pos2(nx - 4.0, row.top() + 4.0), pos2(x1 - 10.0, row.bottom() - 4.0));
                 let (_, buf) = self.renaming.as_mut().unwrap();
