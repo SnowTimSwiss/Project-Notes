@@ -29,6 +29,10 @@ pub struct Rail {
     drag_nb: Option<String>,
     drag_sec: Option<(String, Vec<String>)>,
     dnd: super::dnd::Dnd,
+    /// Auf- und Zugeklapptes aus den Einstellungen geladen (einmal beim Start).
+    restored: bool,
+    /// Zuletzt gespeicherter Stand (aufgeklappte Pfade, zugeklappte Speicherorte).
+    saved: Option<(Vec<String>, Vec<String>)>,
 }
 
 fn ancestors(path: &str) -> Vec<String> {
@@ -277,7 +281,37 @@ impl Rail {
         }
     }
 
+    /// Auf- und Zugeklapptes über einen Neustart hinweg behalten.
+    fn persist_folding(&mut self, st: &mut State) {
+        let strings = |v: Option<&serde_json::Value>| -> Option<HashSet<String>> {
+            v.and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+        };
+        if !self.restored {
+            self.restored = true;
+            if let Some(open) = strings(st.settings.ui("railExpanded")) {
+                self.expanded = open;
+                // Die zuletzt offene Stelle nicht wieder aufklappen: der gespeicherte Stand gilt.
+                self.last_active_nb = st.active_notebook.clone();
+                self.last_active_sec = st.active_section.clone();
+            }
+            if let Some(closed) = strings(st.settings.ui("collapsedSpaces")) {
+                st.collapsed_spaces = closed;
+            }
+        }
+        let mut open: Vec<String> = self.expanded.iter().cloned().collect();
+        open.sort();
+        let mut closed: Vec<String> = st.collapsed_spaces.iter().cloned().collect();
+        closed.sort();
+        let now = (open, closed);
+        if self.saved.as_ref() != Some(&now) {
+            st.settings.set_ui("railExpanded", serde_json::json!(now.0));
+            st.settings.set_ui("collapsedSpaces", serde_json::json!(now.1));
+            self.saved = Some(now);
+        }
+    }
+
     pub fn show(&mut self, ui: &mut Ui, st: &mut State, env: &mut Env, rect: Rect, collapse: &mut bool) {
+        self.persist_folding(st);
         self.sync(st);
         let p = env.pal.clone();
         let painter = ui.painter_at(rect);
