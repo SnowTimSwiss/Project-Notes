@@ -149,7 +149,7 @@ fn swatch(ui: &mut Ui, p: &theme::Palette, bar: &mut Bar, color: &str, active: b
 fn color_menu(ui: &mut Ui, p: &theme::Palette, bar: &mut Bar, id: &str, label: &str, wide: bool, underline: Option<Color32>, colors: &[&str], none_label: Option<&str>, tip: &str) -> Option<Option<String>> {
     let font = if wide { theme::semibold(12.5) } else { theme::bold(13.0) };
     let tw = text_width(ui, label, font.clone());
-    let w = if wide { tw + 24.0 } else { tw.max(15.0) + 12.0 };
+    let w = if wide { tw + 30.0 } else { tw.max(15.0) + 12.0 };
     let (r, resp) = bar.btn(ui, p, id, w, false, tip);
     let painter = ui.painter();
     let cx = if wide { r.left() + 8.0 + tw / 2.0 } else { r.center().x };
@@ -162,7 +162,12 @@ fn color_menu(ui: &mut Ui, p: &theme::Palette, bar: &mut Bar, id: &str, label: &
         }
         None => rect_stroke_inside(painter, bar_r, 1.0, p.divider),
     }
-    text(ui, painter, pos2(r.right() - 1.0, r.bottom()), Align2::RIGHT_BOTTOM, "▾", theme::body(8.0), p.dim);
+    if wide {
+        // Breite Knöpfe: Pfeil neben der Beschriftung, nicht in der Ecke.
+        text(ui, painter, pos2(r.right() - 8.0, r.center().y - 2.0), Align2::RIGHT_CENTER, "▾", theme::body(9.0), p.dim);
+    } else {
+        text(ui, painter, pos2(r.right() - 1.0, r.bottom()), Align2::RIGHT_BOTTOM, "▾", theme::body(8.0), p.dim);
+    }
     let mut picked = None;
     egui::Popup::menu(&resp).show(|ui| {
         if let Some(n) = none_label {
@@ -651,7 +656,7 @@ impl Ribbon {
                 st.set_tool(tool);
             }
         }
-        if wide_btn(ui, env, bar, "Zeiger", None, "Zeiger", st.tool == Tool::Select, "Zurück zum Auswählen und Schreiben").clicked() {
+        if wide_btn(ui, env, bar, "Zeiger", Some("Cursor"), "Zeiger", st.tool == Tool::Select, "Zurück zum Auswählen und Schreiben").clicked() {
             st.set_tool(Tool::Select);
         }
         bar.x -= 4.0;
