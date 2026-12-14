@@ -14,6 +14,10 @@ use std::path::{Component, Path, PathBuf};
 
 const TRASH_DIR: &str = ".trash";
 const MAX_SECTION_DEPTH: usize = 3;
+/// Anleitung für KI-Agenten in jedem Speicherort; die erste Zeile trägt die Fassung.
+const AGENTS_MD: &str = include_str!("vault_agents.md");
+const AGENTS_MARK: &str = "<!-- project-notes:agents ";
+const CLAUDE_MD: &str = "<!-- Von Project Notes angelegt. Die Anleitung steht in AGENTS.md. -->\n@AGENTS.md\n";
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SpaceEntry {
@@ -230,6 +234,26 @@ impl Vault {
         let meta = path.join("vault.json");
         if !meta.exists() {
             write_atomic(&meta, &pretty(&serde_json::json!({"v": SCHEMA_VERSION, "notebookOrder": []})))?;
+        }
+        let _ = Self::write_agent_guide(path);
+        Ok(())
+    }
+
+    /// Legt `AGENTS.md` (und ein `CLAUDE.md`, das darauf verweist) an, damit KI-Agenten wie
+    /// Claude Code direkt im Speicherort arbeiten können. Eine von der App stammende, ältere
+    /// Fassung wird ersetzt; eine Datei ohne die Kennzeile (selbst geschrieben oder bearbeitet)
+    /// bleibt unangetastet.
+    pub fn write_agent_guide(path: &Path) -> Result<()> {
+        let agents = path.join("AGENTS.md");
+        let current = std::fs::read_to_string(&agents).ok();
+        let ours = current.as_deref().map(|c| c.starts_with(AGENTS_MARK));
+        let outdated = current.as_deref().map(|c| c.lines().next() != AGENTS_MD.lines().next()).unwrap_or(true);
+        if current.is_none() || (ours == Some(true) && outdated) {
+            write_atomic(&agents, AGENTS_MD)?;
+        }
+        let claude = path.join("CLAUDE.md");
+        if !claude.exists() {
+            write_atomic(&claude, CLAUDE_MD)?;
         }
         Ok(())
     }
@@ -807,6 +831,27 @@ mod tests {
             bbox: [0.0, 0.0, 10.0, 10.0],
             extra: Default::default(),
         }
+    }
+
+    #[test]
+    fn agent_guide() {
+        let root = tmp();
+        Vault::init_space(&root).unwrap();
+        let a = std::fs::read_to_string(root.join("AGENTS.md")).unwrap();
+        assert!(a.starts_with(AGENTS_MARK) && a.contains(".page.json"));
+        assert!(std::fs::read_to_string(root.join("CLAUDE.md")).unwrap().contains("@AGENTS.md"));
+        // Ältere Fassung der App wird ersetzt …
+        std::fs::write(root.join("AGENTS.md"), "<!-- project-notes:agents v0 -->\nalt").unwrap();
+        Vault::init_space(&root).unwrap();
+        assert_eq!(std::fs::read_to_string(root.join("AGENTS.md")).unwrap(), AGENTS_MD);
+        // … eine eigene Datei nicht.
+        std::fs::write(root.join("AGENTS.md"), "meins").unwrap();
+        Vault::init_space(&root).unwrap();
+        assert_eq!(std::fs::read_to_string(root.join("AGENTS.md")).unwrap(), "meins");
+        // Kein Notizbuch daraus.
+        let mut v = Vault::new("devA");
+        v.configure_spaces(&[SpaceEntry { id: "S1".into(), name: "Test".into(), path: root.to_string_lossy().into() }]);
+        assert!(v.read_tree().notebooks.is_empty());
     }
 
     #[test]
