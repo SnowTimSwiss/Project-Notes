@@ -183,7 +183,7 @@ impl BackstageView {
                 painter.rect_filled(save, 0.0, Color32::from_white_alpha(41));
             }
             let sc = if st.dirty { Color32::WHITE } else { Color32::from_white_alpha(110) };
-            text(ui, &painter, pos2(save.left() + 44.0, save.center().y), Align2::LEFT_CENTER, if st.dirty { "Jetzt speichern" } else { "Gespeichert" }, theme::body(13.5), sc);
+            text(ui, &painter, pos2(save.left() + 20.0, save.center().y), Align2::LEFT_CENTER, if st.dirty { "Jetzt speichern" } else { "Gespeichert" }, theme::body(13.5), sc);
             if sresp.clicked() && st.dirty {
                 st.save();
             }
@@ -235,7 +235,10 @@ impl BackstageView {
                 ("Pfad".to_string(), file.clone()),
                 ("Zuletzt gespeichert".to_string(), saved),
                 ("Status".to_string(), if st.dirty { "Ungespeicherte Änderungen".into() } else { "Alle Änderungen gespeichert".into() }),
-                ("Inhalt".to_string(), format!("{} Objekte · {} Striche", doc.page.elements.len(), doc.strokes.len())),
+                ("Inhalt".to_string(), {
+                    let (n, s) = (doc.page.elements.len(), doc.strokes.len());
+                    format!("{n} {} · {s} {}", if n == 1 { "Objekt" } else { "Objekte" }, if s == 1 { "Strich" } else { "Striche" })
+                }),
             ];
             card(ui, &p, |ui| {
                 card_head(ui, env, "Page", &name);

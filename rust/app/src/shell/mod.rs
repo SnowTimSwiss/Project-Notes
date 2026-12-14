@@ -248,7 +248,14 @@ struct Shell<A: ShellApp> {
     wheel_hist: std::collections::VecDeque<(Instant, egui::Vec2)>,
     /// Laufendes Ausrollen nach dem Loslassen: Geschwindigkeit in Punkten/s, letzter Schritt.
     fling: Option<(egui::Vec2, Instant)>,
+    /// Mausrad: Zeit der letzten Raste und aktueller Beschleunigungsfaktor.
+    wheel_accel: (Instant, f32),
 }
+
+/// Punkte je Mausradraste ohne Beschleunigung (egui rechnet mit 40 je Zeile).
+const WHEEL_LINES: f32 = 2.0;
+/// Schnelles Drehen beschleunigt bis auf dieses Vielfache (wie in Browsern).
+const WHEEL_ACCEL_MAX: f32 = 5.0;
 
 /// Ausrollen nach dem Loslassen des Touchpads (wie Chromium und GTK unter Wayland; unter Windows
 /// liefert das System den Schwung selbst, unter X11 meldet es das Loslassen nicht).
@@ -309,6 +316,7 @@ pub fn run<A: ShellApp + Send + 'static>(title: &str, make_app: impl FnOnce() ->
         resumed: Arc::new(AtomicBool::new(false)),
         atlas_flip: false,
         wheel_hist: std::collections::VecDeque::new(),
+        wheel_accel: (Instant::now(), 1.0),
         fling: None,
     };
     event_loop.run_app(Box::new(shell))?;
@@ -1027,6 +1035,31 @@ impl<A: ShellApp> ApplicationHandler for Shell<A> {
                 };
                 let now = Instant::now();
                 let mut fling_start = false;
+                // Ganze Rasten eines Mausrads: schneller drehen = weiter scrollen. Feine
+                // Teilzeilen (Präzisions-Touchpads unter Windows) bleiben unverändert.
+                let (mut unit, mut d) = (unit, d);
+                let zooming = self.modifiers.ctrl || self.modifiers.command;
+                // Touchpad ohne eigene Phasen (Teilzeilen unter Windows und X11): direkt in
+                // Punkte umrechnen und als Fingerbewegung melden. Sonst glättet egui jeden
+                // Schritt über eine Zehntelsekunde nach, und schnelles Wischen wirkt gebremst.
+                let mut synth_start = false;
+                if unit == egui::MouseWheelUnit::Line && !zooming {
+                    if d.x.abs().max(d.y.abs()) >= 0.99 && d.x.fract() == 0.0 && d.y.fract() == 0.0 {
+                        let gap = now.duration_since(self.wheel_accel.0).as_secs_f32();
+                        let k = if gap < 0.09 { (self.wheel_accel.1 * 1.3).min(WHEEL_ACCEL_MAX) } else if gap < 0.25 { self.wheel_accel.1 } else { 1.0 };
+                        self.wheel_accel = (now, k);
+                        d *= WHEEL_LINES * k;
+                    } else {
+                        unit = egui::MouseWheelUnit::Point;
+                        d *= WHEEL_LINES * 40.0;
+                        let idle = self.wheel_hist.back().is_none_or(|(t, _)| now.duration_since(*t).as_secs_f64() > 0.15);
+                        if idle {
+                            self.wheel_hist.clear();
+                            synth_start = true;
+                        }
+                        self.wheel_hist.push_back((now, d));
+                    }
+                }
                 // Jede echte Scrollbewegung beendet ein laufendes Ausrollen.
                 if self.fling.take().is_some() {
                     self.events.push(egui::Event::MouseWheel {
@@ -1037,13 +1070,18 @@ impl<A: ShellApp> ApplicationHandler for Shell<A> {
                         modifiers: self.modifiers,
                     });
                 }
-                if unit == egui::MouseWheelUnit::Point {
+                if unit == egui::MouseWheelUnit::Point && !matches!(delta, MouseScrollDelta::LineDelta(..)) {
                     match phase {
                         winit::event::TouchPhase::Started => {
                             self.wheel_hist.clear();
                             self.wheel_hist.push_back((now, d));
                         }
                         winit::event::TouchPhase::Moved => {
+                            // Ohne gemeldeten Anfang selbst einen setzen: sonst glättet egui
+                            // grössere Schritte nach und das Scrollen hinkt hinterher.
+                            if !zooming && self.wheel_hist.back().is_none_or(|(t, _)| now.duration_since(*t).as_secs_f64() > 0.15) {
+                                synth_start = true;
+                            }
                             self.wheel_hist.push_back((now, d));
                             while self.wheel_hist.front().is_some_and(|(t, _)| now.duration_since(*t) > FLING_WINDOW * 2) {
                                 self.wheel_hist.pop_front();
@@ -1060,6 +1098,15 @@ impl<A: ShellApp> ApplicationHandler for Shell<A> {
                         }
                         _ => self.wheel_hist.clear(),
                     }
+                }
+                if synth_start {
+                    self.events.push(egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: egui::Vec2::ZERO,
+                        phase: egui::TouchPhase::Start,
+                        source: egui::MouseWheelSource::Trackpad,
+                        modifiers: self.modifiers,
+                    });
                 }
                 let phase = match phase {
                     winit::event::TouchPhase::Started => egui::TouchPhase::Start,

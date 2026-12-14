@@ -89,6 +89,9 @@ enum Gesture {
         still: (f64, [f64; 2]),
         /// Erkannte Form beim Halten (`Some(leer)` = geprüft, keine Form).
         snap: Option<Vec<f64>>,
+        /// Nach dem Erkennen: Grundform, Drehpunkt und Haltepunkt. Weiterziehen
+        /// skaliert und dreht die Form, statt weiterzuzeichnen.
+        fit: Option<Fit>,
     },
     Erase,
     Lasso(Vec<[f64; 2]>),
@@ -114,6 +117,36 @@ enum Gesture {
 struct TextCache {
     key: u64,
     doc: Arc<richtext::RichDoc>,
+}
+
+#[derive(Clone)]
+struct Fit {
+    base: Vec<f64>,
+    anchor: [f64; 2],
+    hold: [f64; 2],
+}
+
+impl Fit {
+    /// Form so drehen und skalieren, dass der Haltepunkt unter dem Zeiger liegt.
+    fn apply(&self, x: f64, y: f64) -> Vec<f64> {
+        let (ax, ay) = (self.anchor[0], self.anchor[1]);
+        let (v0x, v0y) = (self.hold[0] - ax, self.hold[1] - ay);
+        let (v1x, v1y) = (x - ax, y - ay);
+        let l0 = v0x.hypot(v0y);
+        if l0 < 1e-6 {
+            return self.base.clone();
+        }
+        let k = (v1x.hypot(v1y) / l0).clamp(0.05, 50.0);
+        let a = v1y.atan2(v1x) - v0y.atan2(v0x);
+        let (sn, cs) = a.sin_cos();
+        self.base
+            .chunks_exact(3)
+            .flat_map(|q| {
+                let (dx, dy) = (q[0] - ax, q[1] - ay);
+                [round2(ax + k * (dx * cs - dy * sn)), round2(ay + k * (dx * sn + dy * cs)), q[2]]
+            })
+            .collect()
+    }
 }
 
 /// So lange muss der Stift am Strichende ruhig stehen, bis die Formerkennung greift.
@@ -590,11 +623,24 @@ impl Canvas {
         // Formerkennung: Stift am Strichende ruhig gehalten → saubere Form als Vorschau.
         if st.shape_recognition {
             let now = ui.input(|i| i.time);
-            if let Some(Gesture::Ink { points, still, snap, .. }) = &mut self.gesture {
+            if let Some(Gesture::Ink { points, still, snap, fit, .. }) = &mut self.gesture {
                 let held = now - still.0;
                 if held >= SHAPE_HOLD {
                     if snap.is_none() {
-                        *snap = Some(recognized_ink(points).unwrap_or_default());
+                        let found = crate::ink::recognize::recognize(points).map(|(shape, outline)| {
+                            let pressure = points.iter().map(|p| p[2]).sum::<f64>() / points.len() as f64;
+                            let base = crate::ink::recognize::to_ink(shape, &outline, pressure);
+                            // Linie: um den Anfang; geschlossene Formen: um die Mitte.
+                            let anchor = if matches!(shape, crate::ink::recognize::Shape::Line) {
+                                [base[0], base[1]]
+                            } else {
+                                let b = bbox_of(&base);
+                                [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0]
+                            };
+                            *fit = Some(Fit { base: base.clone(), anchor, hold: still.1 });
+                            base
+                        });
+                        *snap = Some(found.unwrap_or_default());
                     }
                 } else {
                     ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(SHAPE_HOLD - held + 0.01));
@@ -658,6 +704,7 @@ impl Canvas {
                     }
                 }
             };
+            let icon = self.drag_cursor(st, rect, hover_pos.unwrap()).unwrap_or(icon);
             ui.ctx().set_cursor_icon(icon);
         }
     }
@@ -1448,6 +1495,7 @@ impl Canvas {
             size: if hl { st.pen_size * 5.5 } else { st.pen_size },
             still: (time, [px, py]),
             snap: None,
+            fit: None,
         });
     }
 
@@ -1583,6 +1631,84 @@ impl Canvas {
                 }
             }
         }
+    }
+
+    /// Mauszeiger für Verschieben und Grösse ändern: während einer Geste und über Griffen.
+    fn drag_cursor(&self, st: &State, rect: Rect, pos: Pos2) -> Option<egui::CursorIcon> {
+        use egui::CursorIcon as C;
+        match &self.gesture {
+            Some(Gesture::Move { .. }) | Some(Gesture::Pan { .. }) => return Some(C::Grabbing),
+            Some(Gesture::Scale { .. }) | Some(Gesture::Resize { .. }) => return Some(C::ResizeNwSe),
+            Some(Gesture::ColResize { .. }) | Some(Gesture::TextWidth { .. }) => return Some(C::ResizeHorizontal),
+            Some(Gesture::ScrollThumb { .. }) => return Some(C::Default),
+            Some(_) => return None,
+            None => {}
+        }
+        if self.space_down {
+            return Some(C::Grab);
+        }
+        let v = st.viewport;
+        let to_s = |x: f64, y: f64| pos2(rect.left() + (x * v.zoom + v.tx) as f32, rect.top() + (y * v.zoom + v.ty) as f32);
+        let (vt, ht, ..) = self.scroll_geom(st, rect, v);
+        if vt.into_iter().chain(ht).any(|t| t.expand(2.0).contains(pos)) {
+            return Some(C::Default);
+        }
+        let doc = st.doc.as_ref()?;
+        if let Some(b) = self.selection_box(st) {
+            let r = Rect::from_two_pos(to_s(b[0], b[1]), to_s(b[2], b[3]));
+            if Rect::from_center_size(r.right_bottom(), vec2(18.0, 18.0)).contains(pos) {
+                return Some(C::ResizeNwSe);
+            }
+            if r.contains(pos) {
+                return Some(C::Move);
+            }
+        }
+        if st.selection.len() == 1 && st.selected_strokes.is_empty() {
+            if let Some(el) = doc.element(&st.selection[0]) {
+                let r = self.el_rect(el);
+                if matches!(el, PageElement::Shape(_) | PageElement::Image(_) | PageElement::Pdf(_)) && Rect::from_center_size(to_s(r[2], r[3]), vec2(18.0, 18.0)).contains(pos) {
+                    return Some(C::ResizeNwSe);
+                }
+            }
+        }
+        if st.tool != Tool::Select {
+            return None;
+        }
+        for el in &doc.page.elements {
+            match el {
+                PageElement::Table(t) => {
+                    let Some(cells) = self.cells.get(&t.id) else { continue };
+                    for &(_, _, b) in cells.iter().filter(|c| c.0 == 0) {
+                        let (a, bb) = (to_s(b[2], b[1]), to_s(b[2], b[3]));
+                        if Rect::from_min_max(pos2(a.x - 3.0, a.y), pos2(a.x + 3.0, bb.y)).contains(pos) {
+                            return Some(C::ResizeHorizontal);
+                        }
+                    }
+                }
+                PageElement::Text(_) => {
+                    let r = self.el_rect(el);
+                    let (a, b) = (to_s(r[2], r[1]), to_s(r[2], r[3]));
+                    if Rect::from_min_max(pos2(a.x - 4.0, a.y), pos2(a.x + 5.0, b.y)).contains(pos) {
+                        return Some(C::ResizeHorizontal);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let (px, py) = v.to_page((pos.x - rect.left()) as f64, (pos.y - rect.top()) as f64);
+        if let Some(el) = self.hit_element(doc, px, py) {
+            let r = self.el_rect(&el);
+            return match el {
+                PageElement::Text(_) | PageElement::Table(_) => (py < r[1]).then_some(C::Grab),
+                PageElement::Audio(_) => None,
+                _ => Some(C::Grab),
+            };
+        }
+        let radius = STROKE_PICK_RADIUS / v.zoom;
+        if doc.strokes.iter().any(|s| stroke_hits_point(s, px, py, radius)) {
+            return Some(C::Grab);
+        }
+        None
     }
 
     /// Griff der Auswahl oder eines einzelnen Elements getroffen?
@@ -1807,6 +1933,7 @@ impl Canvas {
         let mut erase = None;
         let mut marquee: Option<Rect> = None;
         match self.gesture.as_mut() {
+            Some(Gesture::Ink { snap, fit: Some(f), .. }) => *snap = Some(f.apply(px, py)),
             Some(Gesture::Ink { points, still, snap, .. }) => {
                 points.push([px, py, e.pressure as f64]);
                 // Kleines Zittern zählt noch als Halten.
@@ -2005,7 +2132,7 @@ impl Canvas {
         self.gesture_device = None;
         let _ = rect;
         match g {
-            Some(Gesture::Ink { points, tool, color, size, still, snap }) => {
+            Some(Gesture::Ink { points, tool, color, size, still, snap, fit }) => {
                 if points.len() < 2 {
                     return;
                 }
@@ -2015,7 +2142,7 @@ impl Canvas {
                 st.commit(vec![Op::AddStroke(rough.clone())]);
                 // Gehalten und als Form erkannt: als eigener Schritt ersetzen, damit Strg+Z
                 // zum Rohstrich zurückführt.
-                if st.shape_recognition && e.time - still.0 >= SHAPE_HOLD {
+                if st.shape_recognition && (fit.is_some() || e.time - still.0 >= SHAPE_HOLD) {
                     let shape = snap.filter(|s| !s.is_empty()).or_else(|| recognized_ink(&points));
                     if let Some(flat) = shape {
                         let bbox = bbox_of(&flat);

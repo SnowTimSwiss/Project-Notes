@@ -65,12 +65,32 @@ pub enum Action {
     ImportArchive(String),
 }
 
-/// Kontextmenü-Eintrag mit egui-Knopf im passenden Stil.
+/// Breite, die die Einträge des gerade offenen Kontextmenüs brauchen (wächst pro Bild, aus der
+/// das Menü im nächsten Bild seine Breite nimmt).
+fn menu_need_id() -> egui::Id {
+    egui::Id::unique("pn-menu-need")
+}
+fn menu_need(ui: &Ui, w: f32) {
+    let id = menu_need_id();
+    ui.ctx().data_mut(|d| {
+        let cur = d.get_temp::<f32>(id).unwrap_or(0.0);
+        d.insert_temp(id, cur.max(w));
+    });
+}
+const MENU_MIN_W: f32 = 168.0;
+const MENU_ROW_H: f32 = 26.0;
+
 /// Eintrag eines Kontextmenüs (`.context-menu-item`): beim Überfahren Akzent-Tönung mit dunklem
 /// Akzent als Schrift, bei „gefährlichen“ Einträgen voller Akzent mit weisser Schrift.
+/// Gefährliche Einträge (Löschen, Papierkorb) lösen auch mit Entf oder Rücktaste aus, solange
+/// das Menü offen ist: Rechtsklick, ⌫, Enter.
 pub fn menu_item(ui: &mut Ui, label: &str, danger: bool, p: &theme::Palette) -> bool {
-    let w = ui.available_width().max(186.0);
-    let (r, resp) = ui.allocate_exact_size(egui::vec2(w, 30.0), Sense::click());
+    let font = theme::body(13.0);
+    let g = ui.fonts_mut(|f| f.layout_no_wrap(label.to_string(), font.clone(), p.text));
+    let key_w = if danger { 22.0 } else { 0.0 };
+    menu_need(ui, g.size().x + 24.0 + key_w + 8.0);
+    let w = ui.available_width().max(MENU_MIN_W);
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(w, MENU_ROW_H), Sense::click());
     let hovered = resp.hovered();
     let fg = match (hovered, danger) {
         (true, true) => {
@@ -83,21 +103,33 @@ pub fn menu_item(ui: &mut Ui, label: &str, danger: bool, p: &theme::Palette) -> 
         }
         _ => p.text,
     };
-    ui.painter().text(egui::pos2(r.left() + 12.0, r.center().y), egui::Align2::LEFT_CENTER, label, theme::body(13.0), fg);
+    ui.painter().text(egui::pos2(r.left() + 12.0, r.center().y), egui::Align2::LEFT_CENTER, label, font, fg);
+    let mut key = false;
+    if danger {
+        ui.painter().text(
+            egui::pos2(r.right() - 12.0, r.center().y),
+            egui::Align2::RIGHT_CENTER,
+            "⌫",
+            theme::body(12.0),
+            if hovered { Color32::from_white_alpha(200) } else { p.dim },
+        );
+        key = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Backspace) || i.consume_key(egui::Modifiers::NONE, egui::Key::Delete));
+    }
     if hovered {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    resp.clicked()
+    resp.clicked() || key
 }
 
 /// Trennlinie im Kontextmenü (`.context-menu-sep`).
 pub fn menu_sep(ui: &mut Ui, p: &theme::Palette) {
-    let w = ui.available_width().max(186.0);
+    let w = ui.available_width().max(MENU_MIN_W);
     let (r, _) = ui.allocate_exact_size(egui::vec2(w, 9.0), Sense::hover());
     ui.painter().rect_filled(Rect::from_min_max(egui::pos2(r.left(), r.center().y - 0.5), egui::pos2(r.right(), r.center().y + 0.5)), 0.0, p.divider_soft);
 }
 
 /// Kontextmenü wie `ContextMenu.tsx`: Papier, Rand, weicher Schatten, optional eine Titelzeile.
+/// So breit wie der längste Eintrag (mindestens `MENU_MIN_W`), nicht wie das Fenster.
 pub trait PnMenu {
     fn pn_menu(&self, p: &theme::Palette, title: Option<&str>, add: impl FnOnce(&mut Ui));
 }
@@ -108,15 +140,17 @@ impl PnMenu for egui::Response {
             .fill(p.paper)
             .stroke(egui::Stroke::new(1.0, p.divider))
             .inner_margin(egui::Margin::symmetric(0, 4))
-            .shadow(egui::Shadow { offset: [0, 10], blur: 26, spread: 0, color: Color32::from_black_alpha(46) });
+            .shadow(egui::Shadow { offset: [0, 8], blur: 20, spread: 0, color: Color32::from_black_alpha(40) });
+        let width_id = self.id.with("pn-menu-w");
         egui::Popup::context_menu(self).frame(frame).show(|ui| {
+            let w = ui.ctx().data(|d| d.get_temp::<f32>(width_id)).unwrap_or(MENU_MIN_W).clamp(MENU_MIN_W, 340.0);
+            ui.ctx().data_mut(|d| d.insert_temp(menu_need_id(), 0.0f32));
+            ui.set_width(w);
             ui.spacing_mut().item_spacing.y = 0.0;
-            ui.set_min_width(186.0);
             if let Some(t) = title {
-                let w = ui.available_width().max(186.0);
-                let (r, _) = ui.allocate_exact_size(egui::vec2(w, 26.0), Sense::hover());
+                let (r, _) = ui.allocate_exact_size(egui::vec2(w, 24.0), Sense::hover());
                 let g = ui.fonts_mut(|f| {
-                    let mut job = egui::text::LayoutJob::simple_singleline(t.to_string(), theme::bold(12.0), p.dim);
+                    let mut job = egui::text::LayoutJob::simple_singleline(t.to_string(), theme::bold(11.5), p.dim);
                     job.wrap = egui::text::TextWrapping::truncate_at_width(w - 24.0);
                     f.layout_job(job)
                 });
@@ -125,30 +159,46 @@ impl PnMenu for egui::Response {
                 ui.add_space(4.0);
             }
             add(ui);
+            let need = ui.ctx().data(|d| d.get_temp::<f32>(menu_need_id())).unwrap_or(0.0);
+            let want = need.max(MENU_MIN_W).min(340.0);
+            if (want - w).abs() > 0.5 {
+                ui.ctx().data_mut(|d| d.insert_temp(width_id, want));
+                ui.ctx().request_repaint();
+            }
         });
     }
 }
 
 pub fn color_menu(ui: &mut Ui, current: Option<&str>, p: &theme::Palette) -> Option<Option<String>> {
     let mut picked = None;
-    ui.label(egui::RichText::new("Farbe").size(11.0).color(p.dim));
-    egui::Grid::new("colors").spacing(egui::vec2(5.0, 5.0)).show(ui, |ui| {
-        for (i, c) in COLORS.iter().enumerate() {
-            let col = theme::parse_css_color(c).unwrap_or(Color32::GRAY);
-            let (r, resp) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), Sense::click());
-            ui.painter().rect_filled(r, 0.0, col);
-            if current == Some(*c) {
-                rect_stroke_inside(ui.painter(), r.expand(2.0), 2.0, p.text);
-            }
-            if resp.clicked() {
-                picked = Some(Some(c.to_string()));
-            }
-            if i % 8 == 7 {
-                ui.end_row();
-            }
+    const SW: f32 = 14.0;
+    const GAP: f32 = 4.0;
+    let per_row = 8usize;
+    let rows = COLORS.len().div_ceil(per_row);
+    menu_need(ui, 12.0 * 2.0 + per_row as f32 * SW + (per_row - 1) as f32 * GAP);
+    let w = ui.available_width().max(MENU_MIN_W);
+    let (head, _) = ui.allocate_exact_size(egui::vec2(w, 20.0), Sense::hover());
+    ui.painter().text(egui::pos2(head.left() + 12.0, head.bottom() - 4.0), egui::Align2::LEFT_BOTTOM, "Farbe", theme::body(11.0), p.dim);
+    let (area, _) = ui.allocate_exact_size(egui::vec2(w, rows as f32 * (SW + GAP) + 4.0), Sense::hover());
+    for (i, c) in COLORS.iter().enumerate() {
+        let col = theme::parse_css_color(c).unwrap_or(Color32::GRAY);
+        let (row, colm) = (i / per_row, i % per_row);
+        let r = Rect::from_min_size(egui::pos2(area.left() + 12.0 + colm as f32 * (SW + GAP), area.top() + 2.0 + row as f32 * (SW + GAP)), egui::vec2(SW, SW));
+        let resp = ui.interact(r, ui.scope_id().with(("color", i)), Sense::click());
+        ui.painter().rect_filled(r, 2.0, col);
+        if current == Some(*c) {
+            ui.painter().rect_stroke(r.expand(2.0), 3.0, egui::Stroke::new(1.5, p.text), egui::StrokeKind::Inside);
+        } else if resp.hovered() {
+            ui.painter().rect_stroke(r.expand(1.5), 3.0, egui::Stroke::new(1.0, p.dim), egui::StrokeKind::Inside);
         }
-    });
-    if menu_row(ui, p, "Keine Farbe", 0.0, 24.0, 12.0) {
+        if resp.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if resp.clicked() {
+            picked = Some(Some(c.to_string()));
+        }
+    }
+    if current.is_some() && menu_item(ui, "Keine Farbe", false, p) {
         picked = Some(None);
     }
     picked
