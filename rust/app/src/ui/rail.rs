@@ -94,12 +94,12 @@ pub fn menu_item(ui: &mut Ui, label: &str, danger: bool, p: &theme::Palette) -> 
     let hovered = resp.hovered();
     let fg = match (hovered, danger) {
         (true, true) => {
-            ui.painter().rect_filled(r, 0.0, p.accent);
+            ui.painter().rect_filled(r, 6.0, p.accent);
             Color32::WHITE
         }
         (true, false) => {
-            ui.painter().rect_filled(r, 0.0, p.accent_tint);
-            p.accent700
+            ui.painter().rect_filled(r, 6.0, p.hover_strong);
+            p.text
         }
         _ => p.text,
     };
@@ -138,9 +138,10 @@ impl PnMenu for egui::Response {
     fn pn_menu(&self, p: &theme::Palette, title: Option<&str>, add: impl FnOnce(&mut Ui)) {
         let frame = egui::Frame::new()
             .fill(p.paper)
-            .stroke(egui::Stroke::new(1.0, p.divider))
-            .inner_margin(egui::Margin::symmetric(0, 4))
-            .shadow(egui::Shadow { offset: [0, 8], blur: 20, spread: 0, color: Color32::from_black_alpha(40) });
+            .corner_radius(9)
+            .stroke(egui::Stroke::new(1.0, p.divider_soft))
+            .inner_margin(egui::Margin::same(4))
+            .shadow(egui::Shadow { offset: [0, 10], blur: 26, spread: 0, color: Color32::from_black_alpha(if p.dark_mode() { 110 } else { 34 }) });
         let width_id = self.id.with("pn-menu-w");
         egui::Popup::context_menu(self).frame(frame).show(|ui| {
             let w = ui.ctx().data(|d| d.get_temp::<f32>(width_id)).unwrap_or(MENU_MIN_W).clamp(MENU_MIN_W, 340.0);

@@ -79,7 +79,7 @@ pub fn menu_row(ui: &mut Ui, p: &theme::Palette, label: &str, min_w: f32, h: f32
     let w = ui.available_width().max(min_w);
     let (r, resp) = ui.allocate_exact_size(egui::vec2(w, h), Sense::click());
     if resp.hovered() {
-        ui.painter().rect_filled(r, 0.0, p.surface2);
+        ui.painter().rect_filled(r, 6.0, p.hover_strong);
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     ui.painter().text(egui::pos2(r.left() + 10.0, r.center().y), Align2::LEFT_CENTER, label, theme::body(size), p.text);
@@ -216,8 +216,8 @@ pub fn text_width(ui: &Ui, s: &str, font: FontId) -> f32 {
 
 /// `--shadow-md`: 0 3px 10px (hell 16 %, dunkel 60 % Schwarz).
 pub fn shadow_md(painter: &egui::Painter, r: Rect, dark: bool) {
-    let shadow = egui::epaint::Shadow { offset: [0, 3], blur: 10, spread: 0, color: Color32::from_black_alpha(if dark { 153 } else { 41 }) };
-    painter.add(shadow.as_shape(r, 0));
+    let shadow = egui::epaint::Shadow { offset: [0, 12], blur: 32, spread: 0, color: Color32::from_black_alpha(if dark { 140 } else { 38 }) };
+    painter.add(shadow.as_shape(r, 12));
 }
 
 /// `--shadow-sm`: 0 1px 3px (hell rgba(32,30,29,.14), dunkel 55 % Schwarz).

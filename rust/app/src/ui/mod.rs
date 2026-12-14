@@ -327,6 +327,31 @@ impl App {
         }
     }
 
+    /// Seitenkopf über der Seite: grosser Titel und Erstelldatum. Gibt die Höhe zurück.
+    fn page_head(&self, ui: &Ui, rect: Rect) -> f32 {
+        const H: f32 = 58.0;
+        let Some(doc) = &self.st.doc else { return 0.0 };
+        let p = &self.env.pal;
+        let r = Rect::from_min_size(rect.min, vec2(rect.width(), H));
+        let painter = ui.painter_at(r);
+        painter.rect_filled(r, 0.0, p.paper);
+        hline(&painter, r.left(), r.right(), r.bottom() - 0.5, 1.0, p.divider_soft);
+        let title = if doc.page.title.trim().is_empty() { "Ohne Titel" } else { doc.page.title.as_str() };
+        let date = long_date(&doc.page.created);
+        let dw = if date.is_empty() { 0.0 } else { text_width(ui, &date, theme::body(12.5)) + 24.0 };
+        let job = egui::text::LayoutJob {
+            wrap: egui::text::TextWrapping::truncate_at_width((r.width() - 56.0 - dw).max(40.0)),
+            ..egui::text::LayoutJob::single_section(title.to_string(), egui::TextFormat { font_id: theme::semibold(21.0), color: p.text, ..Default::default() })
+        };
+        let g = ui.fonts_mut(|f| f.layout_job(job));
+        let gh = g.size().y;
+        painter.galley(pos2(r.left() + 28.0, r.center().y - gh / 2.0), g, p.text);
+        if !date.is_empty() {
+            text(ui, &painter, pos2(r.right() - 24.0, r.center().y), Align2::RIGHT_CENTER, &date, theme::body(12.5), p.dim);
+        }
+        H
+    }
+
     /// Hinweiszeile über der Seite (`.notice`). Gibt die belegte Höhe zurück.
     fn notice(&mut self, ui: &mut Ui, rect: Rect) -> f32 {
         let Some(n) = &self.st.notice else { return 0.0 };
@@ -351,7 +376,7 @@ impl App {
             *x -= w + 10.0;
             let resp = hit(ui, br, id);
             if resp.hovered() {
-                ui.painter().rect_filled(br, 0.0, p.hover_strong);
+                ui.painter().rect_filled(br, 6.0, p.hover_strong);
             }
             text(ui, ui.painter(), br.center(), Align2::CENTER_CENTER, label, theme::body(12.0), p.text);
             resp.clicked()
@@ -535,24 +560,24 @@ impl App {
             let h = 20.0 + g.size().y + 18.0 + btn_h + 20.0;
             let r = Rect::from_center_size(screen.center(), vec2(w, h));
             widgets::shadow_md(&painter, r, dark);
-            painter.rect_filled(r, 0.0, p.paper);
-            painter.rect_stroke(r, 0.0, (1.0, p.text), egui::StrokeKind::Inside);
+            painter.rect_filled(r, 12.0, p.paper);
+            painter.rect_stroke(r, 12.0, (1.0, p.divider_soft), egui::StrokeKind::Inside);
             painter.galley(r.min + vec2(20.0, 20.0), g, Color32::PLACEHOLDER);
             let by = r.bottom() - 20.0 - btn_h;
             let ok_g = widgets::galley(ui, &ok, theme::semibold(13.0), Color32::WHITE);
             let ok_w = ok_g.size().x + 28.0;
             let ok_r = Rect::from_min_size(pos2(r.right() - 20.0 - ok_w, by), vec2(ok_w, btn_h));
             let ok_resp = ui.interact(ok_r, egui::Id::unique("confirm-ok"), egui::Sense::click());
-            painter.rect_filled(ok_r, 0.0, if ok_resp.hovered() { p.accent600 } else { p.accent });
+            painter.rect_filled(ok_r, 7.0, if ok_resp.hovered() { p.accent600 } else { p.accent });
             widgets::put(&painter, ok_g, ok_r.center(), egui::Align2::CENTER_CENTER);
             let c_g = widgets::galley(ui, "Abbrechen", theme::semibold(13.0), p.text);
             let c_w = c_g.size().x + 28.0;
             let c_r = Rect::from_min_size(pos2(ok_r.left() - 8.0 - c_w, by), vec2(c_w, btn_h));
             let c_resp = ui.interact(c_r, egui::Id::unique("confirm-cancel"), egui::Sense::click());
             if c_resp.hovered() {
-                painter.rect_filled(c_r, 0.0, p.hover);
+                painter.rect_filled(c_r, 7.0, p.hover);
             }
-            painter.rect_stroke(c_r, 0.0, (1.0, p.divider), egui::StrokeKind::Inside);
+            painter.rect_stroke(c_r, 7.0, (1.0, p.divider_soft), egui::StrokeKind::Inside);
             widgets::put(&painter, c_g, c_r.center(), egui::Align2::CENTER_CENTER);
             if ok_resp.clicked() {
                 result = Some(true);
@@ -1008,6 +1033,8 @@ impl ShellApp for App {
 
         // Hauptbereich zuerst (unterste Ebene), damit die Spalten darüber liegen.
         if self.st.doc.is_some() {
+            let hh = if focus { 0.0 } else { self.page_head(ui, main_r) };
+            let main_r = Rect::from_min_max(pos2(main_r.left(), main_r.top() + hh), main_r.max);
             let nh = self.notice(ui, main_r);
             let stage = Rect::from_min_max(pos2(main_r.left(), main_r.top() + nh), main_r.max);
             self.stage = stage;
@@ -1241,4 +1268,13 @@ impl ShellApp for App {
         };
         self.insert_files(files, at);
     }
+}
+
+/// „14. Dezember 2026“ aus einem ISO-Zeitstempel.
+fn long_date(iso: &str) -> String {
+    const M: [&str; 12] = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
+    let Ok(d) = chrono::DateTime::parse_from_rfc3339(iso) else { return String::new() };
+    use chrono::Datelike;
+    let d = d.with_timezone(&chrono::Local);
+    format!("{}. {} {}", d.day(), M[d.month0() as usize], d.year())
 }

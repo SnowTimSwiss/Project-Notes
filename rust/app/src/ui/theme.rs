@@ -304,14 +304,14 @@ pub fn apply_style(ctx: &egui::Context, p: &Palette) {
     v.hyperlink_color = p.accent700;
     v.selection.bg_fill = mix_t(p.accent, 0.25);
     v.selection.stroke = egui::Stroke::new(1.0, p.accent);
-    v.window_corner_radius = egui::CornerRadius::ZERO;
-    v.menu_corner_radius = egui::CornerRadius::ZERO;
-    v.window_stroke = egui::Stroke::new(1.0, p.divider);
-    v.window_shadow = egui::Shadow { offset: [0, 3], blur: 10, spread: 0, color: Color32::from_black_alpha(40) };
+    v.window_corner_radius = egui::CornerRadius::same(12);
+    v.menu_corner_radius = egui::CornerRadius::same(9);
+    v.window_stroke = egui::Stroke::new(1.0, p.divider_soft);
+    v.window_shadow = egui::Shadow { offset: [0, 10], blur: 28, spread: 0, color: Color32::from_black_alpha(if p.dark_mode() { 110 } else { 34 }) };
     v.popup_shadow = v.window_shadow;
     v.text_cursor.stroke = egui::Stroke::new(1.5, p.text);
     for w in [&mut v.widgets.noninteractive, &mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
-        w.corner_radius = egui::CornerRadius::ZERO;
+        w.corner_radius = egui::CornerRadius::same(6);
         w.fg_stroke.color = p.text;
     }
     v.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, p.divider_soft);

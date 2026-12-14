@@ -179,7 +179,7 @@ impl LinkPicker {
                 close = true;
             }
             shadow_md(ui.painter(), card, st.dark);
-            ui.painter().rect_filled(card, 0.0, p.paper);
+            ui.painter().rect_filled(card, 12.0, p.paper);
             // Eingabe
             let ir = Rect::from_min_size(card.min + vec2(15.0, 1.0 + 12.0), vec2(w - 30.0, 22.5));
             let hint = if self.label.is_empty() {
@@ -216,7 +216,7 @@ impl LinkPicker {
                             self.index = i;
                         }
                         if i == self.index {
-                            ui.painter().rect_filled(r, 0.0, p.accent_tint);
+                            ui.painter().rect_filled(r.shrink2(egui::vec2(4.0, 0.0)), 7.0, p.accent_tint);
                         }
                         let (icon, name, trail) = match row {
                             Row::Url(u) => ("Link", "Webadresse einfügen".to_string(), u.clone()),
@@ -246,7 +246,7 @@ impl LinkPicker {
             let hy = list.bottom();
             hline(ui.painter(), card.left() + 1.0, card.right() - 1.0, hy + 0.5, 1.0, p.divider_soft);
             text(ui, ui.painter(), pos2(card.left() + 15.0, hy + 1.0 + 19.0), Align2::LEFT_CENTER, "↑↓ wählen · Enter einfügen · Esc schliessen", theme::body(12.0), p.dim);
-            rect_stroke_inside(ui.painter(), card, 1.0, p.text);
+            ui.painter().rect_stroke(card, 12.0, egui::Stroke::new(1.0, p.divider_soft), egui::StrokeKind::Inside);
         });
 
         if let Some(i) = chosen {

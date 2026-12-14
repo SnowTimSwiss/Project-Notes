@@ -566,8 +566,13 @@ impl Assistant {
         // Linker Rand an der Fehlermeldung wäre nett; der Rest ist wie im Original.
 
         // Eingabe
-        hline(&painter, rect.left(), rect.right(), compose.top(), 1.0, p.divider);
-        let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(compose.shrink2(vec2(10.0, 8.0))).layout(egui::Layout::top_down(egui::Align::Min)));
+        // Abgerundete Eingabebox auf Papier, Akzentrand beim Tippen.
+        let input_id = egui::Id::unique("ai-input");
+        let focused = ui.memory(|m| m.has_focus(input_id));
+        let boxr = compose.shrink2(vec2(12.0, 10.0));
+        painter.rect_filled(boxr, 10.0, p.paper);
+        painter.rect_stroke(boxr, 10.0, egui::Stroke::new(1.0, if focused { p.accent } else { p.divider }), egui::StrokeKind::Inside);
+        let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(boxr.shrink2(vec2(6.0, 6.0))).layout(egui::Layout::top_down(egui::Align::Min)));
         cui.spacing_mut().item_spacing = vec2(6.0, 6.0);
         let has_page = st.doc.is_some();
         // „/“-Befehle: die Schnellaktionen, nur sichtbar, wenn man sie sucht.
@@ -581,8 +586,6 @@ impl Assistant {
             }
             None => Vec::new(),
         };
-        let input_id = egui::Id::unique("ai-input");
-        let focused = cui.memory(|m| m.has_focus(input_id));
         let menu_open = focused && !matches.is_empty();
         if menu_open {
             self.cmd_sel = self.cmd_sel.min(matches.len() - 1);
@@ -606,7 +609,7 @@ impl Assistant {
             }
         }
         if menu_open {
-            if let Some(i) = command_menu(ui, &p, &matches, self.cmd_sel, pos2(compose.left() + 10.0, compose.top() - 4.0), compose.width() - 20.0) {
+            if let Some(i) = command_menu(ui, &p, &matches, self.cmd_sel, pos2(boxr.left(), boxr.top() - 4.0), boxr.width()) {
                 actions.push(Action::Command(matches[i].1.clone()));
             }
         }
@@ -616,8 +619,8 @@ impl Assistant {
             .desired_width(f32::INFINITY)
             .hint_text("Frag etwas … oder / für Befehle")
             .font(theme::body(13.0))
-            .margin(egui::Margin::symmetric(8, 6))
-            .background_color(p.paper);
+            .margin(egui::Margin::symmetric(4, 2))
+            .frame(egui::Frame::NONE);
         let tresp = cui.add(te);
         if self.focus_input {
             tresp.request_focus();
@@ -640,8 +643,8 @@ impl Assistant {
             let (nr, nresp) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
             let enabled = !self.messages.is_empty();
             let nresp = nresp.tip("Neuer Chat (der bisherige Verlauf wird gelöscht)");
-            ui.painter().rect_filled(nr, 0.0, p.paper);
-            rect_stroke_inside(ui.painter(), nr, 1.0, if enabled && nresp.hovered() { p.accent } else { p.divider });
+            ui.painter().rect_filled(nr, 6.0, if enabled && nresp.hovered() { p.hover } else { p.paper });
+            ui.painter().rect_stroke(nr, 6.0, egui::Stroke::new(1.0, p.divider_soft), egui::StrokeKind::Inside);
             let pc = if !enabled { p.dim.gamma_multiply(0.4) } else if nresp.hovered() { p.text } else { p.dim };
             let c = nr.center();
             ui.painter().line_segment([c - vec2(5.0, 0.0), c + vec2(5.0, 0.0)], egui::Stroke::new(1.5, pc));
@@ -695,7 +698,7 @@ impl Assistant {
                 actions.push(Action::SetActive(id));
             }
         }
-        let used = cui.min_rect().height() + 16.0;
+        let used = cui.min_rect().height() + 32.0;
         if (used - self.compose_h).abs() > 0.5 {
             self.compose_h = used.clamp(80.0, rect.height() * 0.6);
             ctx.request_repaint();
@@ -772,10 +775,10 @@ fn small_btn(ui: &mut Ui, p: &Palette, label: &str, primary: bool, enabled: bool
     let hov = enabled && resp.hovered();
     if primary {
         let fill = if !enabled { p.accent.gamma_multiply(0.45) } else if hov { p.accent600 } else { p.accent };
-        ui.painter().rect_filled(r, 0.0, fill);
+        ui.painter().rect_filled(r, 7.0, fill);
     } else {
-        ui.painter().rect_filled(r, 0.0, if hov { p.hover } else { Color32::TRANSPARENT });
-        rect_stroke_inside(ui.painter(), r, 1.0, p.divider);
+        ui.painter().rect_filled(r, 7.0, if hov { p.hover } else { Color32::TRANSPARENT });
+        ui.painter().rect_stroke(r, 7.0, egui::Stroke::new(1.0, p.divider_soft), egui::StrokeKind::Inside);
     }
     let gs = g.size();
     ui.painter().galley(r.center() - gs / 2.0, g, Color32::WHITE);
