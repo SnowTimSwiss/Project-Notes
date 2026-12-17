@@ -105,6 +105,8 @@ enum Gesture {
     Scale { origin: Pos2, ox: f64, oy: f64, w: f64, h: f64, els: Vec<PageElement>, strokes: Vec<Arc<Stroke>>, k: f64 },
     /// Einzelnes Element in der Grösse ändern.
     Resize { origin: Pos2, before: PageElement },
+    /// Einzelnes Element drehen (Griff über der Oberkante).
+    Rotate { center: Pos2, start_ang: f64, start_rot: f64, before: PageElement },
     /// Text markieren (im Editor).
     TextSelect { origin: Pos2, moved: bool },
     /// Spaltenbreite einer Tabelle.
@@ -295,6 +297,15 @@ impl Canvas {
         let mut best: Option<&PageElement> = None;
         for el in &doc.page.elements {
             let r = self.el_rect(el);
+            // Gedrehte Elemente: den Punkt in den ungedrehten Rahmen zurückrechnen.
+            let rot = rotation_deg(el) as f32;
+            let (x, y) = if rot != 0.0 {
+                let c = pos2(((r[0] + r[2]) / 2.0) as f32, ((r[1] + r[3]) / 2.0) as f32);
+                let q = rot_about(pos2(x as f32, y as f32), c, -rot);
+                (q.x as f64, q.y as f64)
+            } else {
+                (x, y)
+            };
             // Textblöcke und Tabellen haben oben einen Griff (9 px).
             let top = match el {
                 PageElement::Text(_) | PageElement::Table(_) => r[1] - 10.0,
@@ -999,13 +1010,19 @@ impl Canvas {
                 let o = pos2(sx(s.x), sy(s.y));
                 let stroke = ink(theme::parse_css_color(&s.stroke).unwrap_or(Color32::BLACK));
                 let fill = s.fill.as_deref().and_then(theme::parse_css_color).map(ink);
-                paint_shape(painter, s.shape, o, s.w as f32, s.h as f32, z, stroke, fill, s.stroke_width as f32, s.flip_x.unwrap_or(false), s.flip_y.unwrap_or(false));
+                let a = rot_of(&s.extra);
+                paint_shape(painter, s.shape, o, s.w as f32, s.h as f32, z, stroke, fill, s.stroke_width as f32, s.flip_x.unwrap_or(false), s.flip_y.unwrap_or(false), a);
                 if selected && st.selection.len() + st.selected_strokes.len() == 1 {
                     let r = Rect::from_min_size(o, vec2((s.w * v.zoom) as f32, (s.h * v.zoom) as f32));
-                    dashed_rect(painter, r.expand(3.0), p.accent);
-                    let hr = Rect::from_center_size(r.right_bottom() + vec2(1.0, 1.0), vec2(14.0, 14.0));
+                    if a == 0.0 {
+                        dashed_rect(painter, r.expand(3.0), p.accent);
+                    } else {
+                        outline_rot(painter, r.expand(2.0), a, p.accent);
+                    }
+                    let hr = Rect::from_center_size(rot_about(r.right_bottom() + vec2(1.0, 1.0), r.center(), a), vec2(14.0, 14.0));
                     painter.rect_filled(hr.expand(2.0), 3.0, Color32::WHITE);
                     painter.rect_filled(hr, 2.0, p.accent);
+                    paint_rotate_handle(painter, r, a, p.accent);
                 }
             }
             PageElement::Table(t) => {
@@ -1092,36 +1109,44 @@ impl Canvas {
             }
             PageElement::Image(im) => {
                 let r = Rect::from_min_size(pos2(sx(im.x), sy(im.y)), vec2((im.w * v.zoom) as f32, (im.h * v.zoom) as f32));
-                if !r.intersects(rect) {
+                let a = rot_of(&im.extra);
+                let cull = if a != 0.0 { r.expand(r.width().max(r.height())) } else { r };
+                if !cull.intersects(rect) {
                     return;
                 }
+                let single = st.selection.len() + st.selected_strokes.len() == 1;
                 let tex = self.image_texture(ui, st, section, &im.asset);
-                painter.rect_filled(r.translate(vec2(0.0, 1.0)), 0.0, Color32::from_black_alpha(14));
+                if a == 0.0 {
+                    painter.rect_filled(r.translate(vec2(0.0, 1.0)), 0.0, Color32::from_black_alpha(14));
+                }
                 match tex {
-                    Some(t) => {
-                        let tint = Color32::WHITE;
-                        painter.image(t.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint);
-                    }
+                    Some(t) => paint_tex(painter, t.id(), r, a),
                     None => {
                         painter.rect_filled(r, 0.0, p.surface2);
                         text(ui, painter, r.center(), Align2::CENTER_CENTER, "Bild nicht gefunden", theme::body(12.0), p.dim);
                     }
                 }
                 if selected {
-                    rect_stroke_inside(painter, r.expand(1.0), 1.0, p.accent);
+                    outline_rot(painter, r, a, p.accent);
                 } else if hovered {
-                    rect_stroke_inside(painter, r.expand(1.0), 1.0, p.divider);
+                    outline_rot(painter, r, a, p.divider);
                 }
                 if hovered || selected {
-                    let hr = Rect::from_center_size(r.right_bottom(), vec2(14.0, 14.0));
+                    let hr = Rect::from_center_size(rot_about(r.right_bottom(), r.center(), a), vec2(14.0, 14.0));
                     painter.rect_filled(hr.expand(2.0), 0.0, Color32::WHITE);
                     painter.rect_filled(hr, 0.0, p.accent);
+                }
+                if selected && single {
+                    paint_rotate_handle(painter, r, a, p.accent);
                 }
             }
             PageElement::Pdf(pd) => {
                 let r = Rect::from_min_size(pos2(sx(pd.x), sy(pd.y)), vec2((pd.w * v.zoom) as f32, (pd.h * v.zoom) as f32));
+                let a = rot_of(&pd.extra);
+                let cull = if a != 0.0 { r.expand(r.width().max(r.height())) } else { r };
+                let single = st.selection.len() + st.selected_strokes.len() == 1;
                 // Gerastert wird nur in der Nähe des Sichtbaren (rootMargin 900px).
-                if !r.intersects(rect.expand2(vec2(0.0, 900.0))) {
+                if !cull.intersects(rect.expand2(vec2(0.0, 900.0))) {
                     return;
                 }
                 let pdf = self.pdf.get_or_insert_with(|| super::pdf::PdfPages::new(ui.ctx()));
@@ -1132,13 +1157,11 @@ impl Canvas {
                 if pdf.is_pending(&key) {
                     ui.ctx().request_repaint_after(std::time::Duration::from_millis(30));
                 }
-                if !r.intersects(rect) {
+                if !cull.intersects(rect) {
                     return;
                 }
                 match (tex, failed) {
-                    (Some(t), _) => {
-                        painter.image(t.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-                    }
+                    (Some(t), _) => paint_tex(painter, t.id(), r, a),
                     (None, true) => {
                         super::widgets::shadow_sm(painter, r, st.dark);
                         painter.rect_filled(r, 0.0, p.paper);
@@ -1151,14 +1174,17 @@ impl Canvas {
                     (None, false) => {}
                 }
                 if selected {
-                    rect_stroke_inside(painter, r.expand(1.0), 1.0, p.accent);
+                    outline_rot(painter, r, a, p.accent);
                 } else if hovered {
-                    rect_stroke_inside(painter, r.expand(1.0), 1.0, p.divider);
+                    outline_rot(painter, r, a, p.divider);
                 }
                 if hovered || selected {
-                    let hr = Rect::from_center_size(r.right_bottom(), vec2(14.0, 14.0));
+                    let hr = Rect::from_center_size(rot_about(r.right_bottom(), r.center(), a), vec2(14.0, 14.0));
                     painter.rect_filled(hr.expand(2.0), 0.0, Color32::WHITE);
                     painter.rect_filled(hr, 0.0, p.accent);
+                }
+                if selected && single {
+                    paint_rotate_handle(painter, r, a, p.accent);
                 }
             }
             PageElement::File(f) => {
@@ -1339,7 +1365,7 @@ impl Canvas {
                 let (w, h) = ((cur.0 - start.0).abs(), (cur.1 - start.1).abs());
                 let stroke = map_content_color(theme::parse_css_color(&st.shape_stroke).unwrap_or(Color32::BLACK), st.dark);
                 let fill = st.shape_fill.as_deref().and_then(theme::parse_css_color).map(|c| map_content_color(c, st.dark));
-                paint_shape(painter, st.shape_kind, to_s(x0, y0), w as f32, h as f32, v.zoom as f32, stroke, fill, st.shape_width as f32, cur.0 < start.0, cur.1 > start.1);
+                paint_shape(painter, st.shape_kind, to_s(x0, y0), w as f32, h as f32, v.zoom as f32, stroke, fill, st.shape_width as f32, cur.0 < start.0, cur.1 > start.1, 0.0);
             }
             _ => {}
         }
@@ -1661,7 +1687,7 @@ impl Canvas {
     fn drag_cursor(&self, st: &State, rect: Rect, pos: Pos2) -> Option<egui::CursorIcon> {
         use egui::CursorIcon as C;
         match &self.gesture {
-            Some(Gesture::Move { .. }) | Some(Gesture::Pan { .. }) => return Some(C::Grabbing),
+            Some(Gesture::Move { .. }) | Some(Gesture::Pan { .. }) | Some(Gesture::Rotate { .. }) => return Some(C::Grabbing),
             Some(Gesture::Scale { .. }) | Some(Gesture::Resize { .. }) => return Some(C::ResizeNwSe),
             Some(Gesture::ColResize { .. }) | Some(Gesture::TextWidth { .. }) => return Some(C::ResizeHorizontal),
             Some(Gesture::ScrollThumb { .. }) => return Some(C::Default),
@@ -1690,8 +1716,15 @@ impl Canvas {
         if st.selection.len() == 1 && st.selected_strokes.is_empty() {
             if let Some(el) = doc.element(&st.selection[0]) {
                 let r = self.el_rect(el);
-                if matches!(el, PageElement::Shape(_) | PageElement::Image(_) | PageElement::Pdf(_)) && Rect::from_center_size(to_s(r[2], r[3]), vec2(18.0, 18.0)).contains(pos) {
-                    return Some(C::ResizeNwSe);
+                if matches!(el, PageElement::Shape(_) | PageElement::Image(_) | PageElement::Pdf(_)) {
+                    let rs = Rect::from_two_pos(to_s(r[0], r[1]), to_s(r[2], r[3]));
+                    let a = rotation_deg(el) as f32;
+                    if Rect::from_center_size(rot_about(rs.right_bottom(), rs.center(), a), vec2(18.0, 18.0)).contains(pos) {
+                        return Some(C::ResizeNwSe);
+                    }
+                    if rot_handle_pos(rs, a).distance(pos) <= 11.0 {
+                        return Some(C::Grab);
+                    }
                 }
             }
         }
@@ -1772,10 +1805,18 @@ impl Canvas {
         if st.selection.len() == 1 && st.selected_strokes.is_empty() && e.kind == PenKind::Mouse {
             if let Some(el) = doc.element(&st.selection[0]).cloned() {
                 let r = self.el_rect(&el);
-                let br = to_s(r[2], r[3]);
+                let rs = Rect::from_two_pos(to_s(r[0], r[1]), to_s(r[2], r[3]));
+                let a = rotation_deg(&el) as f32;
+                let br = rot_about(rs.right_bottom(), rs.center(), a);
                 let resizable = matches!(el, PageElement::Shape(_) | PageElement::Image(_) | PageElement::Pdf(_));
                 if resizable && Rect::from_center_size(br, vec2(18.0, 18.0)).contains(e.pos) {
                     self.gesture = Some(Gesture::Resize { origin: e.pos, before: el });
+                    return true;
+                }
+                if resizable && rot_handle_pos(rs, a).distance(e.pos) <= 11.0 {
+                    let c = rs.center();
+                    let ang = ((e.pos.y - c.y) as f64).atan2((e.pos.x - c.x) as f64);
+                    self.gesture = Some(Gesture::Rotate { center: c, start_ang: ang, start_rot: a as f64, before: el });
                     return true;
                 }
             }
@@ -2054,9 +2095,29 @@ impl Canvas {
                 }
                 st.touch();
             }
+            Some(Gesture::Rotate { center, start_ang, start_rot, before }) => {
+                let ang = ((e.pos.y - center.y) as f64).atan2((e.pos.x - center.x) as f64);
+                let mut deg = *start_rot + (ang - *start_ang).to_degrees();
+                deg = (deg + 180.0).rem_euclid(360.0) - 180.0;
+                // Rastet bei Vielfachen von 15° ein (0°, 90° …).
+                let snap = (deg / 15.0).round() * 15.0;
+                if (deg - snap).abs() < 3.0 {
+                    deg = snap;
+                }
+                let mut after = before.clone();
+                set_rotation(&mut after, (deg * 10.0).round() / 10.0);
+                if let Some(doc) = st.doc.as_mut() {
+                    if let Some(x) = doc.page.elements.iter_mut().find(|x| x.id() == after.id()) {
+                        *x = after;
+                    }
+                }
+                st.touch();
+            }
             Some(Gesture::Resize { origin, before }) => {
-                let dx = ((e.pos.x - origin.x) as f64) / zoom;
-                let dy = ((e.pos.y - origin.y) as f64) / zoom;
+                let (dx0, dy0) = (((e.pos.x - origin.x) as f64) / zoom, ((e.pos.y - origin.y) as f64) / zoom);
+                // Gedrehtes Element: die Mausbewegung in den Rahmen des Elements zurückrechnen.
+                let ra = rotation_deg(before).to_radians();
+                let (dx, dy) = (dx0 * ra.cos() + dy0 * ra.sin(), -dx0 * ra.sin() + dy0 * ra.cos());
                 let mut after = before.clone();
                 match &mut after {
                     PageElement::Shape(s) => {
@@ -2075,6 +2136,16 @@ impl Canvas {
                         pd.h = (pd.w * ratio).round();
                     }
                     _ => {}
+                }
+                // Gedreht: die obere linke Ecke bleibt auf dem Bildschirm stehen.
+                if ra != 0.0 {
+                    if let (Some((bx, by, bw, bh)), Some((_, _, nw, nh))) = (el_xywh(before), el_xywh(&after)) {
+                        let rot = |vx: f64, vy: f64| (vx * ra.cos() - vy * ra.sin(), vx * ra.sin() + vy * ra.cos());
+                        let (ox, oy) = rot(-bw / 2.0, -bh / 2.0);
+                        let (p0x, p0y) = (bx + bw / 2.0 + ox, by + bh / 2.0 + oy);
+                        let (cx, cy) = rot(nw / 2.0, nh / 2.0);
+                        set_el_xy(&mut after, p0x + cx - nw / 2.0, p0y + cy - nh / 2.0);
+                    }
                 }
                 if let Some(doc) = st.doc.as_mut() {
                     if let Some(x) = doc.page.elements.iter_mut().find(|x| x.id() == after.id()) {
@@ -2293,7 +2364,7 @@ impl Canvas {
                 }
                 st.push_undo(ops);
             }
-            Some(Gesture::Resize { before, .. }) | Some(Gesture::TextWidth { before, .. }) | Some(Gesture::ColResize { before, .. }) => {
+            Some(Gesture::Resize { before, .. }) | Some(Gesture::Rotate { before, .. }) | Some(Gesture::TextWidth { before, .. }) | Some(Gesture::ColResize { before, .. }) => {
                 let Some(doc) = &st.doc else { return };
                 if let Some(a) = doc.element(before.id()).cloned() {
                     if a != before {
@@ -2541,6 +2612,96 @@ impl Canvas {
     }
 }
 
+/// Drehung eines Elements in Grad (im Uhrzeigersinn); fehlt der Eintrag, ist es 0.
+fn rot_of(extra: &pn_core::types::Extra) -> f32 {
+    extra.get("rotation").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32
+}
+
+fn rotation_deg(el: &PageElement) -> f64 {
+    match el {
+        PageElement::Image(i) => rot_of(&i.extra) as f64,
+        PageElement::Pdf(i) => rot_of(&i.extra) as f64,
+        PageElement::Shape(i) => rot_of(&i.extra) as f64,
+        _ => 0.0,
+    }
+}
+
+fn set_rotation(el: &mut PageElement, deg: f64) {
+    let extra = match el {
+        PageElement::Image(i) => &mut i.extra,
+        PageElement::Pdf(i) => &mut i.extra,
+        PageElement::Shape(i) => &mut i.extra,
+        _ => return,
+    };
+    if deg == 0.0 {
+        extra.remove("rotation");
+    } else {
+        extra.insert("rotation".into(), serde_json::json!(deg));
+    }
+}
+
+fn el_xywh(el: &PageElement) -> Option<(f64, f64, f64, f64)> {
+    match el {
+        PageElement::Image(i) => Some((i.x, i.y, i.w, i.h)),
+        PageElement::Pdf(i) => Some((i.x, i.y, i.w, i.h)),
+        PageElement::Shape(i) => Some((i.x, i.y, i.w, i.h)),
+        _ => None,
+    }
+}
+
+fn set_el_xy(el: &mut PageElement, x: f64, y: f64) {
+    match el {
+        PageElement::Image(i) => (i.x, i.y) = (x.round(), y.round()),
+        PageElement::Pdf(i) => (i.x, i.y) = (x.round(), y.round()),
+        PageElement::Shape(i) => (i.x, i.y) = (x.round(), y.round()),
+        _ => {}
+    }
+}
+
+fn rot_about(p: Pos2, c: Pos2, deg: f32) -> Pos2 {
+    let (sn, cs) = deg.to_radians().sin_cos();
+    let d = p - c;
+    pos2(c.x + d.x * cs - d.y * sn, c.y + d.x * sn + d.y * cs)
+}
+
+/// Griff zum Drehen: 26 px über der Mitte der Oberkante (im gedrehten Rahmen).
+fn rot_handle_pos(rs: Rect, deg: f32) -> Pos2 {
+    let c = rs.center();
+    rot_about(pos2(c.x, rs.top() - 26.0), c, deg)
+}
+
+fn paint_tex(painter: &egui::Painter, id: egui::TextureId, r: Rect, deg: f32) {
+    let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    if deg == 0.0 {
+        painter.image(id, r, uv, Color32::WHITE);
+        return;
+    }
+    let mut mesh = egui::Mesh::with_texture(id);
+    mesh.add_rect_with_uv(r, uv, Color32::WHITE);
+    mesh.rotate(egui::emath::Rot2::from_angle(deg.to_radians()), r.center());
+    painter.add(egui::Shape::mesh(mesh));
+}
+
+fn outline_rot(painter: &egui::Painter, r: Rect, deg: f32, color: Color32) {
+    if deg == 0.0 {
+        rect_stroke_inside(painter, r.expand(1.0), 1.0, color);
+        return;
+    }
+    let e = r.expand(1.0);
+    let pts: Vec<Pos2> = [e.left_top(), e.right_top(), e.right_bottom(), e.left_bottom()].into_iter().map(|p| rot_about(p, e.center(), deg)).collect();
+    painter.add(egui::Shape::closed_line(pts, egui::Stroke::new(1.0, color)));
+}
+
+fn paint_rotate_handle(painter: &egui::Painter, r: Rect, deg: f32, accent: Color32) {
+    let c = r.center();
+    let top = rot_about(pos2(c.x, r.top()), c, deg);
+    let h = rot_handle_pos(r, deg);
+    painter.line_segment([top, h], egui::Stroke::new(1.0, accent));
+    painter.circle_filled(h, 8.0, Color32::WHITE);
+    painter.circle_stroke(h, 8.0, egui::Stroke::new(2.0, accent));
+    painter.circle_filled(h, 2.5, accent);
+}
+
 /// Elemente, auf die man per Doppelklick/Doppeltippen einen Textblock setzen kann.
 fn takes_overlay_text(el: &PageElement) -> bool {
     match el {
@@ -2656,4 +2817,43 @@ fn scaled_element(el: &PageElement, ox: f64, oy: f64, k: f64) -> PageElement {
         _ => {}
     }
     n
+}
+
+#[cfg(test)]
+mod rotation_tests {
+    use super::*;
+
+    #[test]
+    fn rot_about_dreht_im_uhrzeigersinn() {
+        let p = rot_about(pos2(10.0, 0.0), pos2(0.0, 0.0), 90.0);
+        assert!((p.x - 0.0).abs() < 1e-4 && (p.y - 10.0).abs() < 1e-4);
+        let back = rot_about(p, pos2(0.0, 0.0), -90.0);
+        assert!((back.x - 10.0).abs() < 1e-4 && back.y.abs() < 1e-4);
+    }
+
+    #[test]
+    fn drehung_wird_gespeichert_und_bei_null_entfernt() {
+        let mut el = PageElement::Shape(pn_core::types::ShapeElement {
+            id: "a".into(),
+            x: 0.0,
+            y: 0.0,
+            w: 10.0,
+            h: 10.0,
+            z: 1.0,
+            shape: pn_core::types::ShapeKind::Rect,
+            stroke: "#000".into(),
+            fill: None,
+            stroke_width: 2.0,
+            flip_x: None,
+            flip_y: None,
+            extra: Default::default(),
+        });
+        assert_eq!(rotation_deg(&el), 0.0);
+        set_rotation(&mut el, 37.5);
+        assert_eq!(rotation_deg(&el), 37.5);
+        set_rotation(&mut el, 0.0);
+        if let PageElement::Shape(s) = &el {
+            assert!(!s.extra.contains_key("rotation"));
+        }
+    }
 }

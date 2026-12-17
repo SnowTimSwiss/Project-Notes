@@ -73,9 +73,19 @@ pub fn paint_shape(
     stroke_width: f32,
     flip_x: bool,
     flip_y: bool,
+    rot_deg: f32,
 ) {
     let inset = stroke_width / 2.0;
-    let tf = |p: [f32; 2]| pos2(origin.x + p[0] * scale, origin.y + p[1] * scale);
+    let center = pos2(origin.x + w * scale / 2.0, origin.y + h * scale / 2.0);
+    let (sn, cs) = rot_deg.to_radians().sin_cos();
+    let tf = |p: [f32; 2]| {
+        let q = pos2(origin.x + p[0] * scale, origin.y + p[1] * scale);
+        if rot_deg == 0.0 {
+            return q;
+        }
+        let d = q - center;
+        pos2(center.x + d.x * cs - d.y * sn, center.y + d.x * sn + d.y * cs)
+    };
     let sw = (stroke_width * scale).max(0.5);
     match kind {
         ShapeKind::Line | ShapeKind::Arrow => {
