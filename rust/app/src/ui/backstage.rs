@@ -450,7 +450,7 @@ impl BackstageView {
             hint(
                 ui,
                 &p,
-                "Jeder Ordner ist ein Speicherort. Die Notizbücher aller Speicherorte stehen zusammen in einer Liste, jeweils unter dem Namen ihres Speicherorts. Am besten nimmst du Ordner in der Nextcloud oder auf dem Firmenserver, dann wird alles automatisch synchronisiert.\n\n„Sichern“ schreibt alle Notizbücher eines Speicherorts in eine .projectnotes-Datei. „Importieren“ holt eine solche Datei zurück, egal ob einzelnes Notizbuch oder ganze Sicherung; jedes Notizbuch darin kommt neu dazu, nichts wird überschrieben.",
+                "Jeder Ordner ist ein Speicherort. Die Notizbücher aller Speicherorte stehen zusammen in einer Liste, jeweils unter dem Namen ihres Speicherorts. Liegt ein Ordner in einem synchronisierten Verzeichnis, bleiben deine Notizen auf allen Geräten aktuell.\n\n„Sichern“ speichert alle Notizbücher eines Speicherorts in einer .projectnotes-Datei. „Importieren“ lädt eine solche Datei wieder ein, egal ob einzelnes Notizbuch oder ganze Sicherung. Jedes Notizbuch darin wird neu angelegt, nichts wird überschrieben.",
             );
         });
         if let Some(a) = action {

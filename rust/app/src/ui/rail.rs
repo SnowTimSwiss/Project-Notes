@@ -329,7 +329,7 @@ impl Rail {
             child.add_space(14.0);
             child.label(
                 egui::RichText::new(
-                    "Tipp: Wähle einen Ordner in deiner Nextcloud, dann wird alles automatisch synchronisiert. Du kannst auch mehrere Speicherorte einrichten, zum Beispiel Nextcloud und einen Firmenserver.",
+                    "Tipp: Ein synchronisierter Ordner hält deine Notizen auf allen Geräten aktuell. Du kannst auch mehrere Ordner einrichten.",
                 )
                 .size(12.0)
                 .color(p.dim),

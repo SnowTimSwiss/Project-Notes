@@ -316,7 +316,7 @@ impl App {
             "Mit einem Finger verschiebst du die Seite, mit zwei Fingern zoomst du.",
         ];
         let msg = if self.st.spaces.is_empty() {
-            "Wähle zuerst einen Speicherort. Am besten nimmst du einen Ordner in deiner Nextcloud, dann wird alles automatisch synchronisiert."
+            "Wähle zuerst einen Ordner für deine Notizen. Wird er mit einem Cloud-Dienst synchronisiert, sind sie auf all deinen Geräten verfügbar."
         } else {
             "Lege links ein Notizbuch und einen Abschnitt an und öffne dann eine Seite."
         };
@@ -849,7 +849,7 @@ impl App {
             return;
         }
         let ctx = self.ctx.clone();
-        self.jobs.push(Job::Folder(crate::dialogs::spawn(|| crate::dialogs::pick_directory("Speicherort wählen (z. B. der Notiz-Ordner in der Nextcloud)"), move || ctx.request_repaint())));
+        self.jobs.push(Job::Folder(crate::dialogs::spawn(|| crate::dialogs::pick_directory("Ordner für deine Notizen wählen"), move || ctx.request_repaint())));
     }
 
     /// Einzelinstanz: Startargumente (Doppelklick auf .projectnotes) und spätere Starts.
