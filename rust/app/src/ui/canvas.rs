@@ -1410,7 +1410,8 @@ impl Canvas {
             return;
         }
         let (lx, ly) = ((h.x - rect.left()) as f64, (h.y - rect.top()) as f64);
-        if zoom_delta != 1.0 {
+        let pen_busy = self.gesture.is_some() && !matches!(self.gesture_device, Some(PenKind::Touch(_)));
+        if zoom_delta != 1.0 && !pen_busy {
             Self::zoom_at(st, zoom_delta as f64, lx, ly);
             return;
         }
@@ -1441,8 +1442,27 @@ impl Canvas {
                     if !on_canvas {
                         continue;
                     }
-                    if self.gesture.is_some() && !matches!(e.kind, PenKind::Touch(_)) {
-                        continue;
+                    let touch = matches!(e.kind, PenKind::Touch(_));
+                    let touch_gesture = matches!(self.gesture_device, Some(PenKind::Touch(_)));
+                    if !touch && self.gesture.is_some() {
+                        if !touch_gesture {
+                            continue;
+                        }
+                        // Der Stift setzt auf, während ein Finger/Handballen schiebt oder zoomt: Der
+                        // Stift gewinnt, die Berührungen sind Handballen.
+                        self.cancel(st);
+                        self.touches.clear();
+                    }
+                    if touch {
+                        // Läuft ein Strich/Radierer/Lasso/Form, ist jede Berührung ein Handballen und
+                        // darf die Geste nicht ersetzen (sonst wischt/zoomt die Seite mitten im Schreiben).
+                        if self.gesture.is_some() && !touch_gesture {
+                            continue;
+                        }
+                        // Ohne Touch-Geste kann kein Finger gültig aufliegen: Reste sind Geister.
+                        if self.gesture.is_none() {
+                            self.touches.clear();
+                        }
                     }
                     self.down(ui, st, env, rect, e, px, py);
                 }

@@ -22,7 +22,7 @@ krilla = { version = "0.8", default-features = false, features = ["raster-images
 lyon_tessellation = "1.0.23"
 notify = "8"
 opus-pure = "0.2.6"
-pn_core = { version = "27.1.0", path = "../core" }
+pn_core = { version = "27.1.1", path = "../core" }
 raw-window-handle = "0.6"
 regex = "1"
 resvg = { version = "0.47", default-features = false }
