@@ -8,7 +8,7 @@
 ;   behält dabei Verknüpfungen und Benutzerdaten
 ; - legt resources\package-type = nsis ab, daran erkennt der Updater die Installationsart
 ;
-; Bauen: makensis -DVERSION=27.1.1 -DBIN=pfad\project-notes.exe -DOUTDIR=pfad installer.nsi
+; Bauen: makensis -DVERSION=27.0.2 -DBIN=pfad\project-notes.exe -DOUTDIR=pfad installer.nsi
 
 Unicode true
 SetCompressor /SOLID lzma
