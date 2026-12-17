@@ -33,8 +33,8 @@ Die Pakete entstehen im Release-Workflow (`.github/workflows/release.yml`). Von 
 packaging/linux/build.sh target/dist
 ```
 
-Das braucht zusätzlich `dpkg-deb`, `rpmbuild` und `appimagetool` (oder `APPIMAGETOOL=/pfad`) und
-legt deb, rpm, AppImage und `latest-linux.yml` ab. Unter Windows (mit NSIS):
+Das braucht zusätzlich `dpkg-deb` und `rpmbuild` und
+legt deb, rpm und `latest-linux.yml` ab. Unter Windows (mit NSIS):
 
 ```powershell
 pwsh packaging\windows\build.ps1 -OutDir target\dist
@@ -47,6 +47,6 @@ Flatpak: `flatpak-builder --user --install build packaging/flatpak/ch.tim.projec
 - `PROJECT_NOTES_USER_DATA`: anderer Ordner für `settings.json` (Tests)
 - `PROJECT_NOTES_PEN_DEVICE`: Namensteil des Stiftgeräts unter X11, falls es nicht erkannt wird
 - `PROJECT_NOTES_UPDATE_FEED`: andere Update-Quelle als GitHub (Tests)
-- `PROJECT_NOTES_PACKAGE_TYPE`: Installationsart erzwingen (`deb`, `rpm`, `appimage`, `nsis`, `flatpak`)
+- `PROJECT_NOTES_PACKAGE_TYPE`: Installationsart erzwingen (`deb`, `rpm`, `nsis`, `flatpak`)
 - `PROJECT_NOTES_TRACE_START`: Zeitpunkte der Startschritte auf stderr ausgeben
 - `PROJECT_NOTES_TRACE_FRAMES`: pro Bild die Zeiten für Aufbau, Zerlegen, Zeichnen und Anzeigen ausgeben

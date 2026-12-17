@@ -4,14 +4,13 @@
 #
 #   deb:      project-notes_<v>_amd64.deb      → /opt/Project Notes/project-notes, /usr/bin-Link
 #   rpm:      project-notes-<v>.x86_64.rpm     → dito
-#   AppImage: Project-Notes-<v>.AppImage
 #   latest-linux.yml mit SHA-512 (base64) und Grösse, wie electron-builder sie schreibt.
 #
 # Paketname, Installationsort und /usr/bin-Link stimmen mit dem Electron-Paket überein; dpkg/rpm
 # ersetzen es dadurch beim Update und räumen die alten Chromium-Dateien weg.
 #
 # Aufruf: packaging/linux/build.sh [Ausgabeordner]   (aus rust/ oder von überall)
-# Benötigt: cargo, dpkg-deb, rpmbuild, appimagetool (oder APPIMAGETOOL=/pfad/zum/tool).
+# Benötigt: cargo, dpkg-deb, rpmbuild.
 # Mit SKIP_BUILD=1 wird target/release/project-notes nicht neu gebaut.
 set -euo pipefail
 
@@ -123,34 +122,6 @@ RPM="$OUT/$NAME-$VERSION.x86_64.rpm"
 cp "$RPM_TOP"/RPMS/x86_64/*.rpm "$RPM"
 echo "rpm:      $RPM"
 
-# ---------------------------------------------------------------- AppImage
-A="$WORK/AppDir"
-mkdir -p "$A/usr/bin" "$A/usr/lib"
-install -m755 "$BIN" "$A/usr/bin/$NAME"
-printf 'appimage' > "$A/usr/bin/package-type"
-install -Dm644 "$REPO/LICENSE" "$A/usr/share/doc/$NAME/LICENSE"
-sed -e "s|^Exec=.*|Exec=$NAME %U|" -e "s|^Icon=.*|Icon=$NAME|" "$HERE/project-notes.desktop" > "$A/$NAME.desktop"
-install -Dm644 "$REPO/build/icon-256.png" "$A/$NAME.png"
-install -Dm644 "$REPO/build/icon-256.png" "$A/usr/share/icons/hicolor/256x256/apps/$NAME.png"
-install -Dm644 "$REPO/build/linux/project-notes-mime.xml" "$A/usr/share/mime/packages/$NAME.xml"
-cp "$A/$NAME.png" "$A/.DirIcon"
-cat > "$A/AppRun" <<'RUN'
-#!/bin/sh
-HERE="$(dirname "$(readlink -f "$0")")"
-exec "$HERE/usr/bin/project-notes" "$@"
-RUN
-chmod 755 "$A/AppRun"
-APPIMAGE="$OUT/Project-Notes-$VERSION.AppImage"
-TOOL="${APPIMAGETOOL:-$(command -v appimagetool || true)}"
-if [ -z "$TOOL" ]; then
-  echo "appimagetool fehlt (APPIMAGETOOL=/pfad setzen)" >&2
-  exit 1
-fi
-ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$TOOL" --no-appstream "$A" "$APPIMAGE" >/dev/null 2>&1 \
-  || ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$TOOL" --no-appstream "$A" "$APPIMAGE"
-chmod 755 "$APPIMAGE"
-echo "AppImage: $APPIMAGE"
-
 # ---------------------------------------------------------------- latest-linux.yml
 sha512b64() { openssl dgst -sha512 -binary "$1" | base64 -w0; }
 size() { stat -c %s "$1"; }
@@ -158,13 +129,13 @@ DATE="$(date -u +%Y-%m-%dT%H:%M:%S.000Z)"
 {
   echo "version: $VERSION"
   echo "files:"
-  for f in "$APPIMAGE" "$DEB" "$RPM"; do
+  for f in "$DEB" "$RPM"; do
     echo "  - url: $(basename "$f")"
     echo "    sha512: $(sha512b64 "$f")"
     echo "    size: $(size "$f")"
   done
-  echo "path: $(basename "$APPIMAGE")"
-  echo "sha512: $(sha512b64 "$APPIMAGE")"
+  echo "path: $(basename "$DEB")"
+  echo "sha512: $(sha512b64 "$DEB")"
   echo "releaseDate: '$DATE'"
 } > "$OUT/latest-linux.yml"
 echo "Feed:     $OUT/latest-linux.yml"

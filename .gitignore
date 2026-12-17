@@ -28,7 +28,6 @@ coverage/
 *.dmg
 *.exe
 *.msi
-*.AppImage
 *.deb
 *.rpm
 *.snap
@@ -53,3 +52,4 @@ temp/
 .tmp-*
 .opencode
 rust/target/
+result

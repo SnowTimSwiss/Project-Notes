@@ -47,12 +47,12 @@ Tips:
 | System | File |
 |---|---|
 | Windows | `Project-Notes-Setup-X.Y.Z.exe` |
-| Linux, any distribution | `Project-Notes-X.Y.Z.AppImage` |
 | Debian, Ubuntu, Mint | `project-notes_X.Y.Z_amd64.deb` |
 | Fedora, openSUSE | `project-notes-X.Y.Z.x86_64.rpm` |
 | Flatpak | `*.flatpak` bundle |
+| Nix, NixOS | `nix run github:SnowTimSwiss/Project-Notes/vX.Y.Z` |
 
-Already installed? The app updates itself (Windows, AppImage, deb, rpm) or tells you about the
-new version (Flatpak).
+Already installed? The app updates itself (Windows, deb, rpm) or tells you about the
+new version (Flatpak). On Nix, update the flake input.
 
 **Full changelog:** https://github.com/SnowTimSwiss/Project-Notes/compare/vPREVIOUS...vX.Y.Z

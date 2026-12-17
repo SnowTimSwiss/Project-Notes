@@ -8,7 +8,7 @@ issue first so we can agree on an approach before you put a lot of work in.
 ## Ways to help
 
 - **Report bugs:** use the bug report template and include your OS, the package type (rpm,
-  deb, AppImage, Flatpak, Windows) and the app version.
+  deb, rpm, Flatpak, Nix, Windows) and the app version.
 - **Suggest features:** open a feature request and describe the problem you want solved, not
   only the solution you have in mind.
 - **Translations:** the interface is German only for now. If you'd like to help with English or
