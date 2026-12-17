@@ -327,7 +327,7 @@ impl Ribbon {
             let d = !st.dark;
             st.set_theme(d);
         }
-        let (r, resp) = quick_btn(ui, &mut qx, "focus", "Tablet-Modus: Vollbild nur mit Seite und Stiftleiste (F11)", st.doc.is_some());
+        let (r, resp) = quick_btn(ui, &mut qx, "focus", "Tablet-Modus: Vollbild mit Seite und Stiftleiste (F11)", st.doc.is_some());
         env.icons.paint(ui.painter(), "Expand", r.center(), 16.0, if resp.hovered() { p.text } else { p.dim });
         if resp.clicked() {
             st.focus_toggle = true;
@@ -360,7 +360,7 @@ impl Ribbon {
             let w = text_width(ui, label, theme::semibold(12.5)) + 12.0 + 16.0 + 6.0 + 12.0;
             let ar = Rect::from_min_size(pos2(qx - w, cy - 15.0), vec2(w, 30.0));
             qx = ar.left() - 10.0;
-            let resp = hit(ui, ar, "ai-toggle").tip("Stell Fragen zu deinen Notizen. Der Assistent sucht, liest Seiten und schaut sich Handschrift und Skizzen an.");
+            let resp = hit(ui, ar, "ai-toggle").tip("Stelle Fragen zu deinen Notizen. Der Assistent durchsucht Seiten und liest auch Handschrift und Skizzen.");
             let (bg, fg) = if open { (p.accent_tint, p.accent) } else { (if resp.hovered() { p.text.gamma_multiply(0.85) } else { p.text }, p.paper) };
             ui.painter().rect_filled(ar, 7.0, bg);
             env.icons.paint(ui.painter(), "Spark", pos2(ar.left() + 12.0 + 8.0, ar.center().y), 15.0, fg);
@@ -647,7 +647,7 @@ impl Ribbon {
         for (tool, label, icon, hint) in [
             (Tool::Pen, "Stift", "Pen", "Freihand zeichnen"),
             (Tool::Highlighter, "Marker", "Marker", "Transparent markieren"),
-            (Tool::Eraser, "Radierer", "Eraser", "Striche löschen (ganz oder mit „Teilradierer“ nur den berührten Teil)"),
+            (Tool::Eraser, "Radierer", "Eraser", "Striche löschen, ganz oder mit „Teilradierer“ nur den berührten Teil"),
             (Tool::Lasso, "Lasso", "Lasso", "Handschrift und Objekte einkreisen"),
         ] {
             if wide_btn(ui, env, bar, label, Some(icon), label, st.tool == tool, hint).clicked() {
@@ -709,7 +709,7 @@ impl Ribbon {
             st.eraser_partial = !st.eraser_partial;
             st.save_prefs();
         }
-        if wide_btn(ui, env, bar, "shape-recog", Some("ShapeRounded"), "Formen erkennen", st.shape_recognition, "Grob gezeichnete Linien, Kreise und Rechtecke nach dem Zeichnen begradigen (Strg+Z macht es rückgängig)").clicked() {
+        if wide_btn(ui, env, bar, "shape-recog", Some("ShapeRounded"), "Formen erkennen", st.shape_recognition, "Grob gezeichnete Linien, Kreise und Rechtecke nach dem Zeichnen begradigen. Mit Strg+Z rückgängig zu machen.").clicked() {
             st.shape_recognition = !st.shape_recognition;
             st.save_prefs();
         }
@@ -720,7 +720,7 @@ impl Ribbon {
     fn insert_tab(&mut self, ui: &mut Ui, st: &mut State, env: &mut Env, bar: &mut Bar) {
         let p = env.pal.clone();
         bar.begin();
-        if wide_btn(ui, env, bar, "insfile", Some("Image"), "Datei einfügen", false, "PDFs und Bilder kommen direkt auf die Seite, alles andere wird als Anhang eingefügt (geht auch per Drag & Drop)").clicked() {
+        if wide_btn(ui, env, bar, "insfile", Some("Image"), "Datei einfügen", false, "PDFs und Bilder werden direkt auf der Seite eingefügt, alle anderen Dateien als Anhang. Auch per Drag & Drop möglich.").clicked() {
             env.pick_insert = true;
         }
         if wide_btn(ui, env, bar, "instable", Some("Table"), "Tabelle", false, "Tabelle einfügen").clicked() {
@@ -730,13 +730,13 @@ impl Ribbon {
             let z = st.top_z();
             st.add_elements(vec![super::canvas::new_table(x, y, z)]);
         }
-        if wide_btn(ui, env, bar, "inslink", Some("Link"), "Verknüpfung", false, "Verknüpfung zu einer anderen Seite (Strg+K). Im Text reicht auch ein @").clicked() {
+        if wide_btn(ui, env, bar, "inslink", Some("Link"), "Verknüpfung", false, "Verknüpfung zu einer anderen Seite (Strg+K). Im Text geht das auch mit @.").clicked() {
             st.link_picker = Some(false);
         }
         let rec = st.recording.clone();
         let (label, tip) = match &rec {
             Some(r) => ("Aufnahme stoppen", format!("Aufnahme läuft auf „{}“. Hier stoppen", r.page_title)),
-            None => ("Audio aufnehmen", "Nimmt Ton auf und hängt ihn beim Stoppen an diese Seite. Die Aufnahme läuft weiter, auch wenn du zwischendurch die Seite wechselst.".to_string()),
+            None => ("Audio aufnehmen", "Nimmt Ton auf und fügt ihn beim Beenden der Seite hinzu. Die Aufnahme läuft auch weiter, wenn du die Seite wechselst.".to_string()),
         };
         if wide_btn(ui, env, bar, "insaudio", Some("Mic"), label, rec.is_some(), &tip).clicked() {
             env.toggle_recording = true;
@@ -749,7 +749,7 @@ impl Ribbon {
         let fill = st.shape_fill.as_deref().and_then(theme::parse_css_color);
         for (kind, label) in SHAPES {
             let active = st.tool == Tool::Shape && st.shape_kind == kind;
-            let (r, resp) = bar.btn(ui, &p, label, 34.0, active, &format!("{label} aufziehen. Danach ist automatisch wieder die Auswahl aktiv"));
+            let (r, resp) = bar.btn(ui, &p, label, 34.0, active, &format!("{label} aufziehen. Danach ist wieder die Auswahl aktiv."));
             let o = pos2(r.center().x - 13.0, r.center().y - 10.0);
             let (stroke, fill) = if st.dark { (theme::invert_hue(stroke), fill.map(theme::invert_hue)) } else { (stroke, fill) };
             paint_shape(ui.painter(), kind, o, 26.0, 20.0, 1.0, stroke, fill, st.shape_width.min(3.0) as f32, false, false, 0.0);

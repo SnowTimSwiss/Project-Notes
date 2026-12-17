@@ -324,7 +324,7 @@ impl State {
         let mut entries = self.space_entries();
         let p = path.to_string_lossy().to_string();
         if entries.iter().any(|e| e.path == p) {
-            self.set_notice("Dieser Ordner ist schon als Speicherort eingetragen.", None);
+            self.set_notice("Dieser Ordner ist bereits als Speicherort eingerichtet.", None);
             return;
         }
         let _ = Vault::init_space(&path);

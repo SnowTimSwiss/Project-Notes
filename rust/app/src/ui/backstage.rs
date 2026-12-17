@@ -37,25 +37,25 @@ const PRESETS: [Preset; 4] = [
     Preset {
         id: "local",
         label: "Ollama auf diesem Rechner",
-        hint: "Nichts verlässt deinen Rechner. Dafür muss Ollama laufen (ollama serve), und du brauchst genug Arbeitsspeicher.",
+        hint: "Alle Daten bleiben auf diesem Rechner. Erfordert einen laufenden Ollama-Dienst (ollama serve) und ausreichend Arbeitsspeicher.",
         profile: AiProfile::default_local,
     },
     Preset {
         id: "ollama-cloud",
         label: "Ollama Cloud",
-        hint: "Dieselben Modelle, aber sie laufen auf den Servern von Ollama. Den Schlüssel gibt es unter ollama.com/settings/keys.",
+        hint: "Dieselben Modelle, ausgeführt auf den Servern von Ollama. Den Schlüssel erstellst du unter ollama.com/settings/keys.",
         profile: || AiProfile { id: String::new(), label: "Ollama Cloud".into(), provider: "ollama".into(), base_url: "https://ollama.com".into(), model: String::new(), vision_model: None, api_key: None },
     },
     Preset {
         id: "groq",
         label: "Groq",
-        hint: "Kostenlos mit Tageslimit und sehr schnell. Den Schlüssel gibt es unter console.groq.com.",
+        hint: "Kostenlos mit Tageslimit und sehr schnell. Den Schlüssel erstellst du unter console.groq.com.",
         profile: || AiProfile { id: String::new(), label: "Groq".into(), provider: "openai".into(), base_url: "https://api.groq.com/openai/v1".into(), model: String::new(), vision_model: None, api_key: None },
     },
     Preset {
         id: "custom",
         label: "Eigene Adresse",
-        hint: "Alles, was das Ollama- oder OpenAI-Format versteht, etwa LM Studio, OpenRouter oder Mistral.",
+        hint: "Jeder Dienst mit Ollama- oder OpenAI-kompatibler Schnittstelle, zum Beispiel LM Studio, OpenRouter oder Mistral.",
         profile: || AiProfile { id: String::new(), label: "Eigenes Modell".into(), provider: "openai".into(), base_url: String::new(), model: String::new(), vision_model: None, api_key: None },
     },
 ];
@@ -311,7 +311,7 @@ impl BackstageView {
             if changed {
                 st.save_prefs();
             }
-            hint(ui, &p, "Beides lässt sich auch im Register „Zeichnen“ umschalten. Die Formerkennung greift nur bei Strichen, die klar wie eine Form aussehen; Strg+Z macht sie rückgängig.");
+            hint(ui, &p, "Beide Optionen findest du auch im Reiter „Zeichnen“. Die Formerkennung greift nur bei Strichen, die eindeutig einer Form entsprechen. Mit Strg+Z lässt sie sich rückgängig machen.");
         });
         ui.add_space(18.0);
         if self.pen_devices.is_none() {
@@ -321,7 +321,7 @@ impl BackstageView {
             card_head(ui, env, "Pen", "Stiftgerät");
             match self.pen_devices.clone().flatten() {
                 None => {
-                    ui.label(RichText::new("Das System liefert die Stiftdaten selbst (Wayland oder Windows); hier ist keine Auswahl nötig.").size(12.5).color(p.dim));
+                    ui.label(RichText::new("Unter Wayland und Windows liefert das System die Stiftdaten selbst. Eine Auswahl ist nicht nötig.").size(12.5).color(p.dim));
                 }
                 Some(devices) => {
                     let current = st.settings.ui("penDevice").and_then(|v| v.as_str()).map(String::from);
@@ -343,7 +343,7 @@ impl BackstageView {
                     if super::widgets::ghost_btn(ui, &p, "Geräte neu suchen", 12.0, 26.0, true).clicked() {
                         self.pen_devices = None;
                     }
-                    hint(ui, &p, "Bei mehreren Tabletts oder einem Stift, der als Maus erkannt wird: das Gerät hier wählen. Sein Radierer-Ende wird mit erkannt. Die Wahl gilt sofort.");
+                    hint(ui, &p, "Wähle hier das Gerät, falls mehrere Tablets angeschlossen sind oder der Stift als Maus erkannt wird. Das Radiererende wird mit erkannt. Die Auswahl gilt sofort.");
                 }
             }
         });
@@ -470,7 +470,7 @@ impl BackstageView {
             if ui.checkbox(&mut ask, RichText::new("Vor Änderungen an Seiten fragen").size(13.0).color(p.text)).changed() {
                 st.settings.set_ui("aiConfirmEdits", serde_json::json!(ask));
             }
-            hint(ui, &p, "Aus: Der Assistent ändert Seiten direkt. Rückgängig geht immer mit Strg+Z. Im Chat zeigt „/“ die Befehle für die aktuelle Seite.");
+            hint(ui, &p, "Aus: Der Assistent ändert Seiten direkt. Änderungen lassen sich jederzeit mit Strg+Z rückgängig machen. Tippe im Chat „/“, um die Befehle zu sehen.");
         });
         ui.add_space(18.0);
         card(ui, &p, |ui| {
@@ -511,7 +511,7 @@ impl BackstageView {
                 ui.add_space(4.0);
             }
             if cfg.profiles.is_empty() {
-                ui.label(RichText::new("Noch nichts eingerichtet. Füge unten ein Modell hinzu.").size(12.5).color(p.dim));
+                ui.label(RichText::new("Noch kein Modell eingerichtet. Füge unten eines hinzu.").size(12.5).color(p.dim));
             }
             ui.add_space(10.0);
             ui.horizontal_wrapped(|ui| {
@@ -620,7 +620,7 @@ impl BackstageView {
                     });
                     if let Some(rx) = &self.ai_models_rx {
                         if let Ok(list) = rx.try_recv() {
-                            self.ai_status = Some(if list.is_empty() { "Keine Antwort. Läuft der Dienst, und stimmen Adresse und Schlüssel?".into() } else { if list.len() == 1 { "1 Modell erreichbar.".to_string() } else { format!("{} Modelle erreichbar.", list.len()) } });
+                            self.ai_status = Some(if list.is_empty() { "Keine Antwort. Prüfe, ob der Dienst läuft und Adresse und Schlüssel stimmen.".into() } else { if list.len() == 1 { "1 Modell erreichbar.".to_string() } else { format!("{} Modelle erreichbar.", list.len()) } });
                             self.ai_models = list;
                             self.ai_models_rx = None;
                         }
@@ -651,7 +651,7 @@ impl BackstageView {
                     hint(
                         ui,
                         &p,
-                        "Nach dem Prüfen schlagen die beiden Modellfelder die Namen vor, die der Dienst tatsächlich anbietet. Handschrift liest das Bild-Modell, es muss also Bilder verstehen können (z. B. gemma4). Das Ergebnis landet neben der Seite in einer .ink.json und wird nur neu berechnet, wenn sich die Striche geändert haben.",
+                        "Nach der Prüfung schlagen die Modellfelder die Namen vor, die der Dienst anbietet. Handschrift liest das Bild-Modell, es muss also Bilder verarbeiten können (z. B. gemma4). Das Ergebnis wird neben der Seite in einer .ink.json gespeichert und nur neu berechnet, wenn sich die Striche ändern.",
                     );
                 });
             }

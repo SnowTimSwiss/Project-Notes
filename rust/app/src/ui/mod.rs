@@ -311,14 +311,14 @@ impl App {
         painter.rect_filled(rect, 0.0, p.bg);
         let c = rect.center();
         let lines = [
-            "Klicke auf die Seite, um zu tippen.",
-            "Mit dem Stift kannst du immer direkt zeichnen, egal welches Werkzeug gerade aktiv ist.",
-            "Mit einem Finger verschiebst du die Seite, mit zwei Fingern zoomst du.",
+            "Klicke auf die Seite, um Text einzugeben.",
+            "Der Stift zeichnet immer direkt auf der Seite, unabhängig vom gewählten Werkzeug.",
+            "Ein Finger verschiebt die Seite, zwei Finger zoomen.",
         ];
         let msg = if self.st.spaces.is_empty() {
-            "Wähle zuerst einen Ordner für deine Notizen. Wird er mit einem Cloud-Dienst synchronisiert, sind sie auf all deinen Geräten verfügbar."
+            "Wähle zuerst einen Ordner für deine Notizen. Ein synchronisierter Ordner macht sie auf allen Geräten verfügbar."
         } else {
-            "Lege links ein Notizbuch und einen Abschnitt an und öffne dann eine Seite."
+            "Lege links ein Notizbuch mit einem Abschnitt an und öffne dann eine Seite."
         };
         let total = 27.0 + 8.0 + 21.0 + 8.0 + 8.0 + 3.0 * 23.4;
         let mut y = c.y - total / 2.0;
@@ -526,7 +526,7 @@ impl App {
                         ui.label(egui::RichText::new(format!("{} von {} MB · {} MB/s", mb(*transferred as f64), mb(*total as f64), mb(*bytes_per_second))).size(11.0).color(p.dim));
                     }
                     Status::Installing { version, auth } => {
-                        row(ui, &if *auth { "Warte auf dein Passwort …".to_string() } else { format!("Version {version} wird installiert …") }, false, &mut |_| {});
+                        row(ui, &if *auth { "Warte auf Passworteingabe …".to_string() } else { format!("Version {version} wird installiert …") }, false, &mut |_| {});
                         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 4.0), egui::Sense::hover());
                         ui.painter().rect_filled(r, 2.0, p.divider_soft);
                         let t = ui.input(|i| i.time) as f32;
@@ -537,7 +537,7 @@ impl App {
                         ui.label(egui::RichText::new(if *auth { "Das System fragt in einem eigenen Fenster nach dem Passwort." } else { "Du kannst währenddessen weiterarbeiten." }).size(11.0).color(p.dim));
                     }
                     Status::Installed { version } => {
-                        row(ui, &format!("Version {version} ist installiert. Nach einem Neustart läuft die neue Version."), true, &mut |ui| {
+                        row(ui, &format!("Version {version} ist installiert. Starte die App neu, um sie zu verwenden."), true, &mut |ui| {
                             if small(ui, "Später", true) {
                                 act = Some(Act::Later);
                             }
@@ -548,7 +548,7 @@ impl App {
                     }
                     Status::Ready { version, needs_password, error } => {
                         let (t, b) = if *needs_password {
-                            (format!("Version {version} ist geladen. Zum Installieren fragt das System nach deinem Passwort."), if error.is_some() { "Erneut versuchen" } else { "Installieren" })
+                            (format!("Version {version} wurde heruntergeladen. Für die Installation ist dein Passwort nötig."), if error.is_some() { "Erneut versuchen" } else { "Installieren" })
                         } else {
                             (format!("Version {version} ist bereit und wird beim Beenden installiert."), "Jetzt neu starten")
                         };
@@ -566,7 +566,7 @@ impl App {
                     }
                     Status::Available { version, url, flatpak } => {
                         let (t, b) = if *flatpak {
-                            (format!("Version {version} ist erschienen und kommt mit der nächsten Software-Aktualisierung."), "Was ist neu?")
+                            (format!("Version {version} ist verfügbar und wird mit der nächsten Systemaktualisierung installiert."), "Was ist neu?")
                         } else {
                             (format!("Version {version} ist verfügbar."), "Herunterladen")
                         };
@@ -707,7 +707,7 @@ impl App {
                 continue;
             }
             if self.st.dirty {
-                self.st.set_notice("Diese Seite wurde auf einem anderen Gerät geändert. Beim nächsten Speichern wird die andere Fassung als Konfliktkopie aufbewahrt.", None);
+                self.st.set_notice("Diese Seite wurde auf einem anderen Gerät geändert. Beim nächsten Speichern bleibt die andere Fassung als Konfliktkopie erhalten.", None);
             } else {
                 if let (Ok(abs), Some(doc)) = (self.st.vault.abs(&file), self.st.doc.as_ref()) {
                     self.st.vault.ink.forget(&abs, &doc.page.id);
@@ -745,13 +745,13 @@ impl App {
         let bytes = match rec.stop() {
             Ok(b) => b,
             Err(_) => {
-                self.st.set_notice("Die Aufnahme konnte nicht beendet werden. Der Ton ist leider verloren.", None);
+                self.st.set_notice("Die Aufnahme konnte nicht beendet werden. Der Ton ist verloren.", None);
                 return;
             }
         };
         // Nur Kopfseiten, kein Ton?
         if bytes.len() < 200 {
-            self.st.set_notice("Die Aufnahme ist leer, vom Mikrofon kam kein Ton.", None);
+            self.st.set_notice("Die Aufnahme ist leer: Das Mikrofon hat keinen Ton geliefert.", None);
             return;
         }
         let Ok(asset) = self.st.vault.import_asset(&info.section, &bytes, "ogg") else {
@@ -1321,7 +1321,7 @@ impl ShellApp for App {
         // Eine laufende Aufnahme (Mitschnitt einer Lektion) nicht stillschweigend verwerfen.
         if self.recorder.is_some() {
             self.env.confirm = Some(Confirm {
-                text: "Eine Aufnahme läuft noch.\n\nWenn du jetzt schliesst, geht die Aufnahme verloren.".into(),
+                text: "Es läuft noch eine Aufnahme.\n\nBeim Schliessen geht sie verloren.".into(),
                 ok: "Trotzdem schliessen".into(),
                 action: Box::new(|st| st.close_now = true),
             });

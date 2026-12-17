@@ -569,7 +569,7 @@ impl Recorder {
     /// Startet die Aufnahme vom Standard-Mikrofon in eine Ogg/Opus-Datei unter `path`.
     pub fn start(path: PathBuf) -> Result<Recorder, String> {
         let host = cpal::default_host();
-        let device = host.default_input_device().ok_or("Es wurde kein Mikrofon gefunden.")?;
+        let device = host.default_input_device().ok_or("Kein Mikrofon gefunden.")?;
         let config = device.default_input_config().map_err(|e| format!("Das Mikrofon konnte nicht gestartet werden ({e})."))?;
         let fmt = config.sample_format();
         let cfg: cpal::StreamConfig = config.into();

@@ -140,7 +140,7 @@ impl Assistant {
             let when = chrono::DateTime::parse_from_rfc3339(&t.at).map(|d| d.with_timezone(&chrono::Local).format("%d.%m. %H:%M").to_string()).unwrap_or_default();
             messages.push(Msg {
                 user: false,
-                parts: vec![Part::Text(format!("Aus einer früheren Sitzung ({when}): Der Assistent hat deine Notizen geändert."))],
+                parts: vec![Part::Text(format!("Frühere Sitzung ({when}): Der Assistent hat deine Notizen geändert."))],
                 changes: Some(Changes { count: t.changes.len(), undone: false, notes: vec![] }),
             });
         }
@@ -378,7 +378,7 @@ impl Assistant {
                     st.save();
                     let what = if n == 1 { "eine Änderung".to_string() } else { format!("{n} Änderungen") };
                     st.set_notice(
-                        &if undo { format!("Zurückgenommen: {what} des Assistenten.") } else { format!("Der Assistent hat {what} gemacht. Mit Strg+Z nimmst du sie zurück.") },
+                        &if undo { format!("Zurückgenommen: {what} des Assistenten.") } else { format!("Der Assistent hat {what} vorgenommen. Mit Strg+Z lässt sich das zurücknehmen.") },
                         Some("ai-edit"),
                     );
                     let _ = reply.send(true);

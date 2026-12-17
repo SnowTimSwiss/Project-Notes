@@ -98,7 +98,7 @@ fn describe_error(err: &ureq::Error, kind: &str, base: &str) -> String {
         return refused_hint(kind, base);
     }
     if matches!(err, ureq::Error::Timeout(_)) {
-        return format!("{base} antwortet nicht rechtzeitig. Ist der Dienst überlastet oder die Verbindung langsam?");
+        return format!("{base} antwortet nicht rechtzeitig. Der Dienst ist möglicherweise überlastet oder die Verbindung ist langsam.");
     }
     msg
 }
@@ -108,12 +108,12 @@ fn describe_error(err: &ureq::Error, kind: &str, base: &str) -> String {
 fn refused_hint(kind: &str, base: &str) -> String {
     let local = ["localhost", "127.0.0.1", "[::1]", "0.0.0.0"].iter().any(|h| base.contains(h));
     if kind == "ollama" && local {
-        format!("Keine Verbindung zu {base}. Läuft Ollama (`ollama serve`) und stimmt die Adresse in den Einstellungen?")
+        format!("Keine Verbindung zu {base}. Prüfe, ob Ollama läuft (ollama serve) und die Adresse in den Einstellungen stimmt.")
     } else if local {
-        format!("Keine Verbindung zu {base}. Läuft der lokale Modell-Server, und stimmt die Adresse in den Einstellungen?")
+        format!("Keine Verbindung zu {base}. Prüfe, ob der lokale Modell-Server läuft und die Adresse in den Einstellungen stimmt.")
     } else {
         let host = base.split("://").nth(1).unwrap_or(base).split('/').next().unwrap_or(base);
-        format!("Keine Verbindung zu {host}. Bist du online, und stimmt die Adresse in den Einstellungen?")
+        format!("Keine Verbindung zu {host}. Prüfe deine Internetverbindung und die Adresse in den Einstellungen.")
     }
 }
 

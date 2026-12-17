@@ -201,7 +201,7 @@ impl TagsPanel {
             } else if self.entries.is_none() {
                 Some("Wird gelesen …".to_string())
             } else if empty {
-                Some(if self.filter == "open" { "Keine offenen Aufgaben. Mit Strg+1 machst du eine Zeile in einem Textblock zur Aufgabe.".to_string() } else { "Nichts mit diesem Tag gefunden.".to_string() })
+                Some(if self.filter == "open" { "Keine offenen Aufgaben. Mit Strg+1 wird eine Zeile im Textblock zur Aufgabe.".to_string() } else { "Nichts mit diesem Tag gefunden.".to_string() })
             } else {
                 None
             };
