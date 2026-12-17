@@ -1918,6 +1918,25 @@ impl Canvas {
             if is_text_body && self.text_down(ui, st, e, &el, px, py) {
                 return;
             }
+            // Doppelklick auf ein Bild, eine PDF-Seite oder eine Form: Textblock direkt darauf
+            // setzen (Folien beschriften, Bilder kommentieren). Der neue Block liegt obenauf und
+            // nimmt ab dann die Klicks an, das Bild darunter bleibt unberührt.
+            let text_on_top = match &el {
+                PageElement::Image(_) | PageElement::Pdf(_) => true,
+                PageElement::Shape(sh) => !sh.shape.is_linear(),
+                _ => false,
+            };
+            if text_on_top && e.kind == PenKind::Mouse {
+                let now = ui.input(|i| i.time);
+                let double = now - self.last_click.0 < 0.5 && self.last_click.1.distance(e.pos) < 5.0;
+                if double {
+                    self.last_click = (now, e.pos, 2);
+                    st.selected_strokes.clear();
+                    st.add_text_at(px, py - 14.0);
+                    return;
+                }
+                self.last_click = (now, e.pos, 1);
+            }
             if let PageElement::File(f) = &el {
                 // Doppelklick öffnet die Anlage im Programm des Systems.
                 let now = ui.input(|i| i.time);
