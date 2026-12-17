@@ -30,14 +30,14 @@ fn quick_actions(has_selection: bool, has_ink: bool) -> Vec<(&'static str, Strin
     let target = if has_selection { "die Auswahl" } else { "diese Seite" };
     let mut v = vec![
         ("Zusammenfassen", format!("Fasse {target} kurz zusammen.")),
-        ("Lernkarten", format!("Erstelle aus {target} Lernkarten (Frage und Antwort) und schreib sie als Tabelle unten auf die Seite.")),
-        ("To-dos herausziehen", format!("Zieh aus {target} alle Aufgaben heraus und schreib sie unten als Aufgabenliste mit Kästchen auf die Seite.")),
-        ("Übersetzen", format!("Übersetze {target} ins Englische und schreib die Übersetzung daneben.")),
+        ("Lernkarten", format!("Erstelle aus {target} Lernkarten (Frage und Antwort) und schreibe sie als Tabelle unten auf die Seite.")),
+        ("Aufgaben sammeln", format!("Sammle aus {target} alle Aufgaben und schreibe sie unten als Aufgabenliste mit Kästchen auf die Seite.")),
+        ("Übersetzen", format!("Übersetze {target} ins Englische und schreibe die Übersetzung daneben.")),
     ];
     if has_ink {
         v.push((
             "Handschrift → Text",
-            if has_selection { "Wandle die ausgewählte Handschrift in getippten Text um und stell ihn daneben.".into() } else { "Wandle die Handschrift auf dieser Seite in getippten Text um und stell ihn daneben.".into() },
+            if has_selection { "Wandle die ausgewählte Handschrift in getippten Text um und platziere ihn daneben.".into() } else { "Wandle die Handschrift auf dieser Seite in getippten Text um und platziere ihn daneben.".into() },
         ));
     }
     v.push(("Offene Aufgaben", "Welche Aufgaben sind in meinen Notizen noch offen? Gruppiere sie nach Notizbuch.".into()));
@@ -420,7 +420,7 @@ impl Assistant {
         job.waiting = None;
         let Some(png) = image.as_ref().and_then(encode_png) else {
             let job = self.rasters.pop_front().unwrap();
-            job.fail("Die Seite liess sich nicht rastern.".into());
+            job.fail("Die Seite konnte nicht als Bild erzeugt werden.".into());
             return;
         };
         let region = job.shots[job.next].0;
@@ -551,7 +551,7 @@ impl Assistant {
                 if self.busy {
                     let t = ui.input(|i| i.time);
                     let a = 0.25 + 0.75 * ((t * std::f64::consts::PI / 1.4).cos().abs() as f32);
-                    ui.label(egui::RichText::new("denkt nach …").size(11.5).color(p.dim.gamma_multiply(a)));
+                    ui.label(egui::RichText::new("Denkt nach …").size(11.5).color(p.dim.gamma_multiply(a)));
                 }
                 if let Some(e) = &self.error {
                     egui::Frame::new().fill(p.accent_tint).inner_margin(egui::Margin { left: 9, right: 9, top: 7, bottom: 7 }).show(ui, |ui| {
@@ -617,7 +617,7 @@ impl Assistant {
             .id(input_id)
             .desired_rows(3)
             .desired_width(f32::INFINITY)
-            .hint_text("Frag etwas … oder / für Befehle")
+            .hint_text("Frage etwas … oder tippe / für Befehle")
             .font(theme::body(13.0))
             .margin(egui::Margin::symmetric(4, 2))
             .frame(egui::Frame::NONE);
@@ -742,11 +742,11 @@ impl Assistant {
         let f = |font: FontId, color: Color32| egui::TextFormat { font_id: font, color, line_height: Some(19.4), ..Default::default() };
         match page_title {
             Some(t) => {
-                job.append("Frag etwas zu ", 0.0, f(theme::body(12.5), p.dim));
+                job.append("Frage etwas zu ", 0.0, f(theme::body(12.5), p.dim));
                 job.append(t, 0.0, f(theme::bold(12.5), p.dim));
                 job.append(" oder zu all deinen Notizen.", 0.0, f(theme::body(12.5), p.dim));
             }
-            None => job.append("Frag etwas zu deinen Notizen.", 0.0, f(theme::body(12.5), p.dim)),
+            None => job.append("Frage etwas zu deinen Notizen.", 0.0, f(theme::body(12.5), p.dim)),
         }
         job.wrap.max_width = ui.available_width();
         ui.label(job);
@@ -974,11 +974,11 @@ fn tool_row(ui: &mut Ui, p: &Palette, run: &ToolRun, is_open: bool, actions: &mu
                         });
                     };
                     if !run.detail.is_empty() {
-                        cap(ui, "gefragt");
+                        cap(ui, "Anfrage");
                         pre(ui, &run.detail);
                     }
-                    cap(ui, if run.ok == Some(false) { "Fehler" } else { "bekommen" });
-                    let body = run.result.clone().unwrap_or_else(|| if run.ok.is_none() { "läuft …".into() } else { run.summary.clone() });
+                    cap(ui, if run.ok == Some(false) { "Fehler" } else { "Ergebnis" });
+                    let body = run.result.clone().unwrap_or_else(|| if run.ok.is_none() { "Läuft …".into() } else { run.summary.clone() });
                     pre(ui, &body);
                     ui.add_space(4.0);
                 });
@@ -995,7 +995,7 @@ fn confirm_card(ui: &mut Ui, p: &Palette, pending: &Pending, actions: &mut Vec<A
     egui::Frame::new().fill(p.paper).stroke(egui::Stroke::new(1.0, p.accent)).shadow(shadow).inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
         ui.set_width(w - 26.0);
         ui.spacing_mut().item_spacing.y = 3.0;
-        ui.label(egui::RichText::new(format!("Der Assistent möchte „{}\" ändern:", pending.title)).font(theme::semibold(13.0)).color(p.text));
+        ui.label(egui::RichText::new(format!("Der Assistent möchte „{}“ ändern:", pending.title)).font(theme::semibold(13.0)).color(p.text));
         ui.add_space(3.0);
         for item in pending.items.iter().take(12) {
             let color = match item.chars().next() {

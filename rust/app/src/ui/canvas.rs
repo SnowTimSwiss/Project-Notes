@@ -1907,7 +1907,7 @@ impl Canvas {
                     self.apply_audio_prefs();
                 }
                 Err(e) => {
-                    st.set_notice(&format!("Die Aufnahme lässt sich nicht abspielen: {e}"), None);
+                    st.set_notice(&format!("Die Aufnahme konnte nicht abgespielt werden: {e}"), None);
                     return true;
                 }
             }
@@ -1928,7 +1928,7 @@ impl Canvas {
             if pl.is_playing() {
                 pl.pause();
             } else if let Err(e) = pl.play() {
-                st.set_notice(&format!("Die Aufnahme lässt sich nicht abspielen: {e}"), None);
+                st.set_notice(&format!("Die Aufnahme konnte nicht abgespielt werden: {e}"), None);
             }
         }
         true
@@ -2602,7 +2602,7 @@ impl Canvas {
                     ui.close();
                 }
                 if !st.selected_strokes.is_empty() && menu_item(ui, "Handschrift in Text umwandeln", false, &p) {
-                    env.ai_quick = Some("Wandle die ausgewählte Handschrift in getippten Text um und stell ihn daneben.".into());
+                    env.ai_quick = Some("Wandle die ausgewählte Handschrift in getippten Text um und platziere ihn daneben.".into());
                     ui.close();
                 }
                 menu_sep(ui, &p);

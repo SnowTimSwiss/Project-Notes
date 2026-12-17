@@ -243,7 +243,7 @@ impl<'a> hayro::hayro_interpret::Device<'a> for TextDevice {
 pub fn pdf_text(path: &std::path::Path, from: u32, to: u32) -> Result<String, String> {
     use hayro::hayro_interpret::{Context as ICtx, InterpreterCache, InterpreterSettings, RectExt, TransformExt};
     let data = std::fs::read(path).map_err(|e| e.to_string())?;
-    let pdf = hayro::hayro_syntax::Pdf::new(data).map_err(|_| "Die PDF-Datei liess sich nicht lesen.".to_string())?;
+    let pdf = hayro::hayro_syntax::Pdf::new(data).map_err(|_| "Die PDF-Datei konnte nicht gelesen werden.".to_string())?;
     let pages = pdf.pages();
     let total = pages.len() as u32;
     let mut out = Vec::new();

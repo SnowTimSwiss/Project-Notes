@@ -142,9 +142,9 @@ pub struct ImportPrompt {
 }
 
 const OPTIONS: [(PdfMode, &str, &str); 3] = [
-    (PdfMode::Printout, "Ausdruck einfügen", "Die Seiten kommen als Bilder auf die Seite. Du kannst direkt darauf schreiben und markieren."),
-    (PdfMode::PrintoutLink, "Ausdruck + Datei", "Die Seiten als Bilder, dazu die Originaldatei als Anhang zum Öffnen."),
-    (PdfMode::Link, "Nur als Anhang", "Kein Ausdruck, nur ein Anhang, der sich mit dem passenden Programm öffnen lässt."),
+    (PdfMode::Printout, "Als Bilder einfügen", "Jede PDF-Seite wird als Bild eingefügt. Du kannst direkt darauf schreiben und markieren."),
+    (PdfMode::PrintoutLink, "Als Bilder und Anhang", "Die Seiten als Bilder, dazu die Originaldatei als Anhang."),
+    (PdfMode::Link, "Nur als Anhang", "Nur die Datei als Anhang, die sich im passenden Programm öffnen lässt."),
 ];
 
 pub enum DialogOut {

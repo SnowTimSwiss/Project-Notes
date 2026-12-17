@@ -7,23 +7,23 @@ use egui::{pos2, vec2, Align2, Color32, Rect, RichText, Ui};
 use pn_core::settings::{AiProfile, AiSettings};
 
 const SHORTCUTS: [(&str, &str); 17] = [
-    ("V", "Zeiger"),
+    ("V", "Auswahl"),
     ("P", "Stift (auch Strg+P)"),
     ("M", "Marker"),
     ("E", "Radierer"),
     ("L", "Lasso"),
     ("F", "Form aufziehen"),
-    ("Esc", "Zurück zum Zeiger, Auswahl aufheben"),
+    ("Esc", "Zurück zur Auswahl, Markierung aufheben"),
     ("@", "Im Text: Verknüpfung auf eine andere Seite"),
-    ("Strg + K", "Verknüpfung einfügen"),
-    ("Strg + D", "Auswahl duplizieren"),
-    ("Strg + Shift + < / >", "Schrift kleiner / grösser"),
+    ("Strg+K", "Verknüpfung einfügen"),
+    ("Strg+D", "Auswahl duplizieren"),
+    ("Strg+Umschalt+< / >", "Schrift kleiner / grösser"),
     ("Entf", "Auswahl löschen"),
-    ("Strg + Z / Y", "Rückgängig / Wiederholen"),
-    ("Strg + S", "Speichern"),
-    ("Strg + F1", "Menüband ein-/ausklappen"),
-    ("Strg + 0", "Zoom auf 100 %"),
-    ("Leertaste + Ziehen", "Seite verschieben"),
+    ("Strg+Z / Y", "Rückgängig / Wiederholen"),
+    ("Strg+S", "Speichern"),
+    ("Strg+F1", "Menüband ein-/ausklappen"),
+    ("Strg+0", "Zoom auf 100 %"),
+    ("Leertaste halten und ziehen", "Seite verschieben"),
 ];
 
 struct Preset {
@@ -37,7 +37,7 @@ const PRESETS: [Preset; 4] = [
     Preset {
         id: "local",
         label: "Ollama auf diesem Rechner",
-        hint: "Nichts verlässt deinen Rechner. Dafür muss `ollama serve` laufen, und du brauchst genug Arbeitsspeicher.",
+        hint: "Nichts verlässt deinen Rechner. Dafür muss Ollama laufen (ollama serve), und du brauchst genug Arbeitsspeicher.",
         profile: AiProfile::default_local,
     },
     Preset {
@@ -307,7 +307,7 @@ impl BackstageView {
             let mut changed = false;
             changed |= ui.checkbox(&mut st.eraser_partial, RichText::new("Teilradierer: nur den berührten Teil eines Strichs löschen").size(13.0).color(p.text)).changed();
             ui.add_space(6.0);
-            changed |= ui.checkbox(&mut st.shape_recognition, RichText::new("Formen erkennen: Linien, Kreise und Rechtecke beim Absetzen begradigen").size(13.0).color(p.text)).changed();
+            changed |= ui.checkbox(&mut st.shape_recognition, RichText::new("Formen erkennen: Linien, Kreise und Rechtecke nach dem Zeichnen begradigen").size(13.0).color(p.text)).changed();
             if changed {
                 st.save_prefs();
             }
@@ -408,7 +408,7 @@ impl BackstageView {
                                         let (id, name) = (sp.id.clone(), sp.name.clone());
                                         action = Some(Box::new(move |_, env| {
                                             env.confirm = Some(super::Confirm {
-                                                text: format!("Papierkorb von „{name}“ endgültig leeren?\n\n{n} gelöschte Seiten und Ordner sind danach weg."),
+                                                text: format!("Papierkorb von „{name}“ endgültig leeren?\n\n{n} gelöschte Seiten und Ordner werden dabei endgültig entfernt."),
                                                 ok: "Leeren".into(),
                                                 action: Box::new(move |st: &mut State| match st.vault.empty_trash(&id) {
                                                     Ok(()) => st.set_notice("Papierkorb geleert.", None),
@@ -511,7 +511,7 @@ impl BackstageView {
                 ui.add_space(4.0);
             }
             if cfg.profiles.is_empty() {
-                ui.label(RichText::new("Noch nichts eingerichtet. Füg unten ein Modell hinzu.").size(12.5).color(p.dim));
+                ui.label(RichText::new("Noch nichts eingerichtet. Füge unten ein Modell hinzu.").size(12.5).color(p.dim));
             }
             ui.add_space(10.0);
             ui.horizontal_wrapped(|ui| {
@@ -583,10 +583,10 @@ impl BackstageView {
                         }
                         ch
                     };
-                    changed |= field(ui, "Zum Denken", &mut prof.model, "z. B. gemma4", false);
+                    changed |= field(ui, "Text-Modell", &mut prof.model, "z. B. gemma4", false);
                     changed |= suggest(ui, &mut prof.model, "ai-model-suggest");
                     let mut vm = prof.vision_model.clone().unwrap_or_default();
-                    let vch = field(ui, "Zum Sehen", &mut vm, "Leer lassen für dasselbe Modell", false) | suggest(ui, &mut vm, "ai-vision-suggest");
+                    let vch = field(ui, "Bild-Modell", &mut vm, "Leer lassen für dasselbe Modell", false) | suggest(ui, &mut vm, "ai-vision-suggest");
                     if vch {
                         prof.vision_model = if vm.is_empty() { None } else { Some(vm) };
                         changed = true;
@@ -620,7 +620,7 @@ impl BackstageView {
                     });
                     if let Some(rx) = &self.ai_models_rx {
                         if let Ok(list) = rx.try_recv() {
-                            self.ai_status = Some(if list.is_empty() { "Keine Antwort. Läuft der Dienst, und stimmen Adresse und Schlüssel?".into() } else { format!("{} Modelle erreichbar.", list.len()) });
+                            self.ai_status = Some(if list.is_empty() { "Keine Antwort. Läuft der Dienst, und stimmen Adresse und Schlüssel?".into() } else { if list.len() == 1 { "1 Modell erreichbar.".to_string() } else { format!("{} Modelle erreichbar.", list.len()) } });
                             self.ai_models = list;
                             self.ai_models_rx = None;
                         }
@@ -651,7 +651,7 @@ impl BackstageView {
                     hint(
                         ui,
                         &p,
-                        "Nach dem Prüfen schlagen die beiden Modellfelder die Namen vor, die der Dienst tatsächlich anbietet. Handschrift liest das Seh-Modell, es muss also Bilder verstehen können (z. B. gemma4). Das Ergebnis landet neben der Seite in einer .ink.json und wird nur neu berechnet, wenn sich die Striche geändert haben.",
+                        "Nach dem Prüfen schlagen die beiden Modellfelder die Namen vor, die der Dienst tatsächlich anbietet. Handschrift liest das Bild-Modell, es muss also Bilder verstehen können (z. B. gemma4). Das Ergebnis landet neben der Seite in einer .ink.json und wird nur neu berechnet, wenn sich die Striche geändert haben.",
                     );
                 });
             }

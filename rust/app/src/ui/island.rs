@@ -44,7 +44,7 @@ pub fn show(ui: &mut Ui, st: &mut State, env: &mut Env, area: Rect) -> IslandOut
     let mut out = IslandOut::default();
     let hl = st.tool == Tool::Highlighter;
     let mut slots: Vec<Slot> = vec![
-        Slot::Tool(Tool::Select, "Cursor", "Zeiger"),
+        Slot::Tool(Tool::Select, "Cursor", "Auswahl"),
         Slot::Tool(Tool::Pen, "Pen", "Stift"),
         Slot::Tool(Tool::Highlighter, "Marker", "Marker"),
         Slot::Tool(Tool::Eraser, "Eraser", "Radierer"),
@@ -151,7 +151,7 @@ fn paint(ui: &mut Ui, st: &mut State, env: &mut Env, pill: Rect, slots: &[Slot],
                 let undo = matches!(s, Slot::Undo);
                 circle(false);
                 env.icons.paint(&painter, if undo { "Undo" } else { "Redo" }, r.center(), 17.0, if !has_page { Color32::from_white_alpha(50) } else if hov { white } else { dim });
-                if resp.tip(if undo { "Rückgängig (Strg+Z)" } else { "Wiederholen (Strg+Shift+Z)" }).clicked() && has_page {
+                if resp.tip(if undo { "Rückgängig (Strg+Z)" } else { "Wiederholen (Strg+Umschalt+Z)" }).clicked() && has_page {
                     if undo {
                         st.undo();
                     } else {

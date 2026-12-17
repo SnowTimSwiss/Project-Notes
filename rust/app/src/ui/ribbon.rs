@@ -338,12 +338,12 @@ impl Ribbon {
         let status = if st.doc.is_none() {
             None
         } else if st.dirty {
-            Some("speichert …".to_string())
+            Some("Speichert …".to_string())
         } else {
             use chrono::TimeZone;
             Some(match st.mtime_ms.and_then(|m| chrono::Local.timestamp_millis_opt(m as i64).single()) {
-                Some(d) => format!("gespeichert · {}", d.format("%H:%M")),
-                None => "gespeichert".to_string(),
+                Some(d) => format!("Gespeichert · {}", d.format("%H:%M")),
+                None => "Gespeichert".to_string(),
             })
         };
         if let Some(s) = &status {
@@ -421,7 +421,7 @@ impl Ribbon {
         if icon_btn(ui, env, &mut bar, "undo", "Undo", "Rückgängig (Strg+Z)").clicked() {
             st.undo();
         }
-        if icon_btn(ui, env, &mut bar, "redo", "Redo", "Wiederholen (Strg+Shift+Z)").clicked() {
+        if icon_btn(ui, env, &mut bar, "redo", "Redo", "Wiederholen (Strg+Umschalt+Z)").clicked() {
             st.redo();
         }
         bar.x -= 4.0;
@@ -453,7 +453,7 @@ impl Ribbon {
         if self.search.is_empty() && !focused {
             let kr = Rect::from_min_size(pos2(r.right() - 8.0 - 46.0, r.center().y - 9.0), vec2(46.0, 18.0));
             painter.rect_filled(kr, 4.0, p.paper);
-            text(ui, painter, kr.center(), Align2::CENTER_CENTER, "Strg F", theme::body(11.5), p.dim);
+            text(ui, painter, kr.center(), Align2::CENTER_CENTER, "Strg+F", theme::body(11.5), p.dim);
         }
         let te_rect = Rect::from_min_max(pos2(r.left() + 35.0, r.top() + 4.0), pos2(r.right() - 60.0, r.bottom() - 4.0));
         let resp = ui.put(
@@ -519,7 +519,7 @@ impl Ribbon {
             }
         });
         let size_label = self.font_size.map(|s| s.to_string()).unwrap_or_else(|| "Grösse".into());
-        let r = select_box(ui, &p, bar, "size", 86.0, &size_label, "Schriftgrad");
+        let r = select_box(ui, &p, bar, "size", 86.0, &size_label, "Schriftgrösse");
         egui::Popup::menu(&r).show(|ui| {
             for s in FONT_SIZES {
                 if menu_row(ui, &p, &s.to_string(), 80.0, 24.0, 13.0) {
@@ -654,7 +654,7 @@ impl Ribbon {
                 st.set_tool(tool);
             }
         }
-        if wide_btn(ui, env, bar, "Zeiger", Some("Cursor"), "Zeiger", st.tool == Tool::Select, "Zurück zum Auswählen und Schreiben").clicked() {
+        if wide_btn(ui, env, bar, "Auswahl", Some("Cursor"), "Auswahl", st.tool == Tool::Select, "Zurück zum Auswählen und Schreiben").clicked() {
             st.set_tool(Tool::Select);
         }
         bar.x -= 4.0;
@@ -709,7 +709,7 @@ impl Ribbon {
             st.eraser_partial = !st.eraser_partial;
             st.save_prefs();
         }
-        if wide_btn(ui, env, bar, "shape-recog", Some("ShapeRounded"), "Formen erkennen", st.shape_recognition, "Grob gezeichnete Linien, Kreise und Rechtecke beim Absetzen begradigen (Strg+Z macht es rückgängig)").clicked() {
+        if wide_btn(ui, env, bar, "shape-recog", Some("ShapeRounded"), "Formen erkennen", st.shape_recognition, "Grob gezeichnete Linien, Kreise und Rechtecke nach dem Zeichnen begradigen (Strg+Z macht es rückgängig)").clicked() {
             st.shape_recognition = !st.shape_recognition;
             st.save_prefs();
         }
@@ -749,7 +749,7 @@ impl Ribbon {
         let fill = st.shape_fill.as_deref().and_then(theme::parse_css_color);
         for (kind, label) in SHAPES {
             let active = st.tool == Tool::Shape && st.shape_kind == kind;
-            let (r, resp) = bar.btn(ui, &p, label, 34.0, active, &format!("{label} aufziehen. Danach ist automatisch wieder der Zeiger aktiv"));
+            let (r, resp) = bar.btn(ui, &p, label, 34.0, active, &format!("{label} aufziehen. Danach ist automatisch wieder die Auswahl aktiv"));
             let o = pos2(r.center().x - 13.0, r.center().y - 10.0);
             let (stroke, fill) = if st.dark { (theme::invert_hue(stroke), fill.map(theme::invert_hue)) } else { (stroke, fill) };
             paint_shape(ui.painter(), kind, o, 26.0, 20.0, 1.0, stroke, fill, st.shape_width.min(3.0) as f32, false, false, 0.0);

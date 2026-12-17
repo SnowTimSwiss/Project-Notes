@@ -259,7 +259,7 @@ impl LinkPicker {
                     ed.insert_link(&label, &href, from_at);
                     ed.blink_epoch = -1.0;
                 }
-                None => st.set_notice("Klick zuerst in einen Textblock, um eine Verknüpfung einzufügen.", None),
+                None => st.set_notice("Klicke zuerst in einen Textblock, um eine Verknüpfung einzufügen.", None),
             }
             close = true;
         }

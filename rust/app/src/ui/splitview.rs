@@ -95,7 +95,7 @@ impl SplitView {
         if ghost_btn(&mut hui, p, "Im Programm öffnen", 12.0, 26.0, true).clicked() {
             action = Action::External;
         }
-        if ghost_btn(&mut hui, p, "+", 13.0, 26.0, true).on_hover_text("Vergrössern (Strg + Mausrad)").clicked() {
+        if ghost_btn(&mut hui, p, "+", 13.0, 26.0, true).on_hover_text("Vergrössern (Strg+Mausrad)").clicked() {
             v.zoom = (v.zoom * 1.25).min(6.0);
         }
         if ghost_btn(&mut hui, p, "−", 13.0, 26.0, true).on_hover_text("Verkleinern").clicked() {

@@ -168,7 +168,7 @@ impl PageList {
             if resp.double_clicked() {
                 self.renaming = Some((pg.file.clone(), pg.title.clone()));
             }
-            let resp = resp.tip(format!("„{}“. Rechtsklick für Umbenennen und Papierkorb", pg.title));
+            let resp = resp.tip(format!("„{}“ · Rechtsklick für weitere Aktionen", pg.title));
             resp.pn_menu(&p, Some(&pg.title), |ui| {
                 if menu_item(ui, "Umbenennen", false, &p) {
                     self.renaming = Some((pg.file.clone(), pg.title.clone()));

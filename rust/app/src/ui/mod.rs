@@ -150,7 +150,7 @@ impl App {
         // Ist die App beim letzten Mal abgestürzt (Marke aus on_crash), einmal darauf hinweisen.
         let marker = pn_core::platform::user_data_dir().join("crashed");
         if std::fs::remove_file(&marker).is_ok() {
-            st.set_notice("Project Notes wurde beim letzten Mal unerwartet beendet. Offene Änderungen wurden gesichert; Details stehen in crash.log im Datenordner.", None);
+            st.set_notice("Project Notes wurde beim letzten Mal unerwartet beendet. Deine Änderungen wurden gesichert. Details stehen in der Datei crash.log im Datenordner.", None);
         }
         let pal = if st.dark { Palette::dark() } else { Palette::light() };
         let ai = assistant::Assistant::new(&st);
@@ -311,14 +311,14 @@ impl App {
         painter.rect_filled(rect, 0.0, p.bg);
         let c = rect.center();
         let lines = [
-            "Klick irgendwo auf die Seite und fang an zu tippen.",
+            "Klicke auf die Seite, um zu tippen.",
             "Mit dem Stift kannst du immer direkt zeichnen, egal welches Werkzeug gerade aktiv ist.",
             "Mit einem Finger verschiebst du die Seite, mit zwei Fingern zoomst du.",
         ];
         let msg = if self.st.spaces.is_empty() {
-            "Wähl zuerst einen Speicherort. Am besten nimmst du einen Ordner in deiner Nextcloud, dann wird alles automatisch synchronisiert."
+            "Wähle zuerst einen Speicherort. Am besten nimmst du einen Ordner in deiner Nextcloud, dann wird alles automatisch synchronisiert."
         } else {
-            "Leg links ein Notizbuch und einen Abschnitt an und öffne dann eine Seite."
+            "Lege links ein Notizbuch und einen Abschnitt an und öffne dann eine Seite."
         };
         let total = 27.0 + 8.0 + 21.0 + 8.0 + 8.0 + 3.0 * 23.4;
         let mut y = c.y - total / 2.0;
@@ -425,7 +425,7 @@ impl App {
         let text_s = n.text.clone();
         let key = n.key.clone();
         // Wie `.notice span { flex: 1 }`: der Text bricht vor den Knöpfen um.
-        let btns = text_width(ui, "ok", theme::body(12.0)) + 16.0 + 10.0 + key.as_ref().map(|_| text_width(ui, "nicht mehr anzeigen", theme::body(12.0)) + 16.0 + 10.0).unwrap_or(0.0);
+        let btns = text_width(ui, "ok", theme::body(12.0)) + 16.0 + 10.0 + key.as_ref().map(|_| text_width(ui, "Nicht mehr anzeigen", theme::body(12.0)) + 16.0 + 10.0).unwrap_or(0.0);
         let mut job = egui::text::LayoutJob::single_section(text_s.clone(), egui::TextFormat { font_id: theme::body(13.0), color: p.text, ..Default::default() });
         job.wrap.max_width = (rect.width() - 28.0 - btns).max(80.0);
         let g = ui.fonts_mut(|f| f.layout_job(job));
@@ -451,7 +451,7 @@ impl App {
             self.st.notice = None;
         }
         if let Some(k) = key {
-            if ghost(ui, "nicht mehr anzeigen", "notice-mute", &mut x) {
+            if ghost(ui, "Nicht mehr anzeigen", "notice-mute", &mut x) {
                 self.st.mute_notice(&k);
             }
         }
@@ -548,7 +548,7 @@ impl App {
                     }
                     Status::Ready { version, needs_password, error } => {
                         let (t, b) = if *needs_password {
-                            (format!("Version {version} ist geladen. Zum Installieren fragt das System nach deinem Passwort."), if error.is_some() { "Nochmal versuchen" } else { "Installieren" })
+                            (format!("Version {version} ist geladen. Zum Installieren fragt das System nach deinem Passwort."), if error.is_some() { "Erneut versuchen" } else { "Installieren" })
                         } else {
                             (format!("Version {version} ist bereit und wird beim Beenden installiert."), "Jetzt neu starten")
                         };
@@ -970,7 +970,7 @@ impl App {
     fn run_export(&mut self, ui: &mut Ui, out: &mut FrameOutput) {
         if let Some(scope) = self.env.export_pdf.take() {
             if self.export.is_some() {
-                self.st.set_notice("Es läuft schon ein PDF-Export.", None);
+                self.st.set_notice("Es läuft bereits ein PDF-Export.", None);
             } else {
                 self.st.save();
                 let files = export_pdf::pages_of(&self.st.tree, &scope);
@@ -1258,7 +1258,7 @@ impl ShellApp for App {
                 }
                 None => {
                     if let FormatCmd::Tag(_) = cmd {
-                        self.st.set_notice("Klick zuerst in einen Textblock, um ein Tag zu setzen.", None);
+                        self.st.set_notice("Klicke zuerst in einen Textblock, um ein Tag zu setzen.", None);
                     }
                 }
             }

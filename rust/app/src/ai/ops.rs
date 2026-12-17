@@ -28,7 +28,7 @@ pub fn num(raw: Option<&Value>, fallback: f64) -> f64 {
 fn require_str(raw: Option<&Value>, what: &str) -> Result<String, String> {
     match raw {
         Some(Value::String(s)) if !s.trim().is_empty() => Ok(s.trim().to_string()),
-        _ => Err(format!("„{what}\" fehlt.")),
+        _ => Err(format!("„{what}“ fehlt.")),
     }
 }
 
@@ -94,10 +94,10 @@ pub fn build_ops(page: &Page, raw_ops: &Value) -> Result<EditResult, String> {
             return Ok(el.clone());
         }
         if handles.ink_block(&handle).is_some() {
-            return Err(format!("„{handle}\" ist Handschrift. Löschen und Verschieben gehen, Text ändern nicht — Striche haben keinen Text, den man setzen könnte."));
+            return Err(format!("„{handle}“ ist Handschrift. Löschen und Verschieben gehen, Text ändern nicht — Striche haben keinen Text, den man setzen könnte."));
         }
         let known: Vec<&str> = handles.elements.iter().map(|(h, _)| h.as_str()).collect();
-        Err(format!("Kein Element „{handle}\" auf dieser Seite. Bekannt sind: {}.", if known.is_empty() { "(keine)".to_string() } else { known.join(", ") }))
+        Err(format!("Kein Element „{handle}“ auf dieser Seite. Bekannt sind: {}.", if known.is_empty() { "(keine)".to_string() } else { known.join(", ") }))
     };
     let ink_strokes = |raw: Option<&Value>| -> Option<(Vec<Stroke>, [f64; 4])> {
         let handle = raw.and_then(|v| v.as_str()).map(|s| s.trim()).unwrap_or("");
@@ -120,7 +120,7 @@ pub fn build_ops(page: &Page, raw_ops: &Value) -> Result<EditResult, String> {
             }
             "set_text" => {
                 let el = resolve(args.get("id"))?;
-                let PageElement::Text(t) = &el else { return Err(format!("„{id_text}\" ist kein Textblock.")) };
+                let PageElement::Text(t) = &el else { return Err(format!("„{id_text}“ ist kein Textblock.")) };
                 let mut after = t.clone();
                 after.html = text_to_html(&require_str(args.get("text"), "text")?);
                 ops.push(Op::UpdEl { before: el.clone(), after: PageElement::Text(after) });
@@ -129,7 +129,7 @@ pub fn build_ops(page: &Page, raw_ops: &Value) -> Result<EditResult, String> {
             "move" => {
                 if let Some((strokes, bbox)) = ink_strokes(args.get("id")) {
                     if strokes.is_empty() {
-                        return Err(format!("Zu „{id_text}\" gibt es keine Striche mehr."));
+                        return Err(format!("Zu „{id_text}“ gibt es keine Striche mehr."));
                     }
                     let dx = num(args.get("x"), bbox[0]) - bbox[0];
                     let dy = num(args.get("y"), bbox[1]) - bbox[1];
@@ -160,7 +160,7 @@ pub fn build_ops(page: &Page, raw_ops: &Value) -> Result<EditResult, String> {
             "delete" => {
                 if let Some((strokes, _)) = ink_strokes(args.get("id")) {
                     if strokes.is_empty() {
-                        return Err(format!("Zu „{id_text}\" gibt es keine Striche mehr."));
+                        return Err(format!("Zu „{id_text}“ gibt es keine Striche mehr."));
                     }
                     let n = strokes.len();
                     ops.extend(strokes.into_iter().map(|s| Op::DelStroke(Arc::new(s))));
@@ -194,7 +194,7 @@ pub fn build_ops(page: &Page, raw_ops: &Value) -> Result<EditResult, String> {
             }
             "set_cell" => {
                 let el = resolve(args.get("id"))?;
-                let PageElement::Table(t) = &el else { return Err(format!("„{id_text}\" ist keine Tabelle.")) };
+                let PageElement::Table(t) = &el else { return Err(format!("„{id_text}“ ist keine Tabelle.")) };
                 let row = num(args.get("row"), -1.0);
                 let col = num(args.get("col"), -1.0);
                 let ok = row >= 0.0 && col >= 0.0 && row.fract() == 0.0 && col.fract() == 0.0 && t.rows.get(row as usize).and_then(|r| r.get(col as usize)).is_some();
@@ -214,7 +214,7 @@ pub fn build_ops(page: &Page, raw_ops: &Value) -> Result<EditResult, String> {
             "add_shape" => {
                 let shape = require_str(args.get("shape"), "shape")?;
                 if !SHAPES.contains(&shape.as_str()) {
-                    return Err(format!("„{shape}\" ist keine Form. Möglich: {}.", SHAPES.join(", ")));
+                    return Err(format!("„{shape}“ ist keine Form. Möglich: {}.", SHAPES.join(", ")));
                 }
                 let (x, y) = placement(args, &laid);
                 let el = PageElement::Shape(ShapeElement {
@@ -237,7 +237,7 @@ pub fn build_ops(page: &Page, raw_ops: &Value) -> Result<EditResult, String> {
                 ops.push(Op::AddEl(el));
                 notes.push(format!("Form {shape} eingefügt"));
             }
-            other => return Err(format!("Unbekannte Änderung „{other}\". Möglich: add_text, set_text, move, delete, add_table, set_cell, add_shape.")),
+            other => return Err(format!("Unbekannte Änderung „{other}“. Möglich: add_text, set_text, move, delete, add_table, set_cell, add_shape.")),
         }
     }
     Ok(EditResult { ops, notes })
@@ -288,11 +288,11 @@ pub fn describe_ops(page: &Page, ops: &[Op]) -> Vec<String> {
         match op {
             Op::AddEl(el) => {
                 let t = element_text(el);
-                out.push(format!("+ neu: {}{}", kind_name(el), if t.is_empty() { String::new() } else { format!(" „{}\"", short(&t, 70)) }));
+                out.push(format!("+ neu: {}{}", kind_name(el), if t.is_empty() { String::new() } else { format!(" „{}“", short(&t, 70)) }));
             }
             Op::DelEl(el) => {
                 let t = element_text(el);
-                out.push(format!("− löscht {}{}", h.handle_of.get(el.id()).map(|s| s.as_str()).unwrap_or(kind_name(el)), if t.is_empty() { String::new() } else { format!(" „{}\"", short(&t, 70)) }));
+                out.push(format!("− löscht {}{}", h.handle_of.get(el.id()).map(|s| s.as_str()).unwrap_or(kind_name(el)), if t.is_empty() { String::new() } else { format!(" „{}“", short(&t, 70)) }));
             }
             Op::UpdEl { before, after } => {
                 let handle = h.handle_of.get(after.id()).cloned().unwrap_or_else(|| after.id().to_string());
@@ -303,7 +303,7 @@ pub fn describe_ops(page: &Page, ops: &[Op]) -> Vec<String> {
                     _ => false,
                 };
                 if text_changed {
-                    out.push(format!("✎ {handle}: „{}\" → „{}\"", short(&element_text(current), 50), short(&element_text(after), 50)));
+                    out.push(format!("✎ {handle}: „{}“ → „{}“", short(&element_text(current), 50), short(&element_text(after), 50)));
                 } else if before.x() != after.x() || before.y() != after.y() {
                     out.push(format!("↔ verschiebt {handle}"));
                 } else {
@@ -378,7 +378,7 @@ mod tests {
         assert!(is_destructive(&r.ops[2]));
         assert_eq!(r.notes[3], "ink1 um 100,0 verschoben");
         let d = describe_ops(&p, &r.ops);
-        assert_eq!(d[2], "✎ t1: „hallo\" → „x\"");
+        assert_eq!(d[2], "✎ t1: „hallo“ → „x“");
         assert!(build_ops(&p, &json!([{"op": "set_text", "id": "ink1", "text": "x"}])).unwrap_err().contains("Handschrift"));
         let after = apply_ops(&p, &r.ops);
         assert_eq!(after.elements.len(), 3);

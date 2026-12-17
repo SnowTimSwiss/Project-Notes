@@ -329,7 +329,7 @@ impl Rail {
             child.add_space(14.0);
             child.label(
                 egui::RichText::new(
-                    "Tipp: Nimm einen Ordner in deiner Nextcloud, dann wird alles automatisch synchronisiert. Du kannst auch mehrere Orte einrichten, z. B. Nextcloud und Firmenserver.",
+                    "Tipp: Wähle einen Ordner in deiner Nextcloud, dann wird alles automatisch synchronisiert. Du kannst auch mehrere Speicherorte einrichten, zum Beispiel Nextcloud und einen Firmenserver.",
                 )
                 .size(12.0)
                 .color(p.dim),
@@ -566,7 +566,7 @@ impl Rail {
         if resp.double_clicked() {
             self.renaming = Some((nb.path.clone(), nb.name.clone()));
         }
-        let resp = resp.tip(format!("Notizbuch „{}“. Rechtsklick für Farbe, Umbenennen und Papierkorb", nb.name));
+        let resp = resp.tip(format!("Notizbuch „{}“ · Rechtsklick für weitere Aktionen", nb.name));
         if resp.secondary_clicked() {
             actions.push(Action::SelectNotebook(nb.path.clone()));
         }
@@ -740,9 +740,9 @@ impl Rail {
                 actions.push(Action::SelectSection(nb_path.to_string(), sec.path.clone()));
             }
             let tip = if has_children {
-                format!("Abschnittsgruppe „{}“. Rechtsklick für Unterabschnitt, Farbe und Umbenennen", sec.name)
+                format!("Abschnittsgruppe „{}“ · Rechtsklick für weitere Aktionen", sec.name)
             } else {
-                format!("Abschnitt „{}“. Rechtsklick für Farbe, Umbenennen und Papierkorb", sec.name)
+                format!("Abschnitt „{}“ · Rechtsklick für weitere Aktionen", sec.name)
             };
             let resp = resp.tip(tip);
             resp.pn_menu(&p, Some(&sec.name), |ui| {

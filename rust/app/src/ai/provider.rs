@@ -196,7 +196,7 @@ impl Provider {
         if !(200..300).contains(&status) {
             let detail = res.into_body().read_to_string().unwrap_or_default();
             return Err(if status == 404 {
-                format!("Modell „{model}\" ist nicht installiert. Führ zuerst `ollama pull {model}` aus.")
+                format!("Modell „{model}“ ist nicht installiert. Führe zuerst `ollama pull {model}` aus.")
             } else {
                 format!("{} antwortete {status}: {}", if self.api_key.is_some() { "Ollama Cloud" } else { "Ollama" }, cut(&detail, 300))
             });
@@ -284,8 +284,8 @@ impl Provider {
         if !(200..300).contains(&status) {
             let detail = res.into_body().read_to_string().unwrap_or_default();
             return Err(match status {
-                401 => "Der API-Schlüssel wurde abgelehnt. Bitte prüf ihn in den Einstellungen.".into(),
-                429 => "Das Kontingent ist aufgebraucht (Rate-Limit). Versuch es später nochmal oder wechsle auf ein lokales Modell.".into(),
+                401 => "Der API-Schlüssel wurde abgelehnt. Bitte prüfe ihn in den Einstellungen.".into(),
+                429 => "Das Kontingent ist aufgebraucht (Rate-Limit). Versuche es später erneut oder wechsle auf ein lokales Modell.".into(),
                 _ => format!("Anbieter antwortete {status}: {}", cut(&detail, 300)),
             });
         }

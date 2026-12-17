@@ -66,11 +66,11 @@ const SITUATION_HEAD: [&str; 3] = [
 fn situation(ctx: &EditorContext) -> Vec<String> {
     let Some(file) = &ctx.file else { return vec!["Im Moment ist keine Seite geöffnet.".into()] };
     let mut lines: Vec<String> = SITUATION_HEAD.iter().map(|s| s.to_string()).collect();
-    lines.push(format!("Gerade geöffnet ist „{}\" ({file}). Mit „diese Seite\" ist sie gemeint.", ctx.title.clone().unwrap_or_else(|| file.clone())));
+    lines.push(format!("Gerade geöffnet ist „{}“ ({file}). Mit „diese Seite“ ist sie gemeint.", ctx.title.clone().unwrap_or_else(|| file.clone())));
     if let Some(view) = ctx.visible {
         let v = view.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(",");
         lines.push(format!(
-            "Sichtbar ist davon der Bereich {v}{}. Genau das sieht er vor sich; „was sehe ich da?\" beantwortest du mit view_page und",
+            "Sichtbar ist davon der Bereich {v}{}. Genau das sieht er vor sich; „was sehe ich da?“ beantwortest du mit view_page und",
             if ctx.zoom > 0.0 { format!(" bei {} % Zoom", pn_core::ai::js_round(ctx.zoom * 100.0)) } else { String::new() }
         ));
         lines.push(format!("region=\"{v}\"."));
@@ -96,7 +96,7 @@ fn situation(ctx: &EditorContext) -> Vec<String> {
         ));
     }
     if !picked.is_empty() {
-        lines.push(format!("Ausgewählt hat er: {}. Mit „das hier\" ist das gemeint.", picked.join(" + ")));
+        lines.push(format!("Ausgewählt hat er: {}. Mit „das hier“ ist das gemeint.", picked.join(" + ")));
     }
     if let Some(ed) = &ctx.editing {
         lines.push(format!("Er schreibt gerade in {ed}."));
@@ -117,11 +117,11 @@ fn situation(ctx: &EditorContext) -> Vec<String> {
         } else {
             format!("Seit seiner letzten Frage hat sich auf der Seite etwas getan — {}.", parts.join("; "))
         });
-        lines.push("„Und jetzt?\", „und?\" oder „was habe ich gemacht?\" sind IMMER Fragen zur Seite, nie eine".into());
+        lines.push("„Und jetzt?“, „und?“ oder „was habe ich gemacht?“ sind IMMER Fragen zur Seite, nie eine".into());
         lines.push("Einladung zu einer Rückfrage: antworte mit dem, was dazugekommen ist, oder sag geradeheraus,".into());
         lines.push("dass sich seither nichts geändert hat.".into());
         if !parts.is_empty() {
-            lines.push("Bei „und jetzt?\" oder „was habe ich gemacht?\" ist genau das gemeint: sieh dir diese".into());
+            lines.push("Bei „und jetzt?“ oder „was habe ich gemacht?“ ist genau das gemeint: sieh dir diese".into());
             lines.push("Stellen an (read_ink für Tinte, view_page für Gezeichnetes) und sag, was dazugekommen ist.".into());
         }
     }
@@ -150,7 +150,7 @@ Arbeitsweise — von billig nach teuer, halte dich daran:
 5. Angehängte Textdateien (f1 …): read_attachment.
 6. Nur wenn es wirklich aufs Aussehen ankommt — Skizze, Formel, Layout, Anordnung —:
    view_page, und dann möglichst mit `region` auf den fraglichen Bereich begrenzt.
-Aufgaben („was steht an?\", „hak das ab\"): list_tasks und set_task. Handschrift in getippten
+Aufgaben („was steht an?“, „hak das ab“): list_tasks und set_task. Handschrift in getippten
 Text umwandeln: convert_ink (nicht von Hand mit edit_page nachbauen).
 Rate nichts zusammen: lies lieber eine Seite mehr, als eine Antwort zu erfinden.
 Scheitert ein Werkzeug, schick NIE denselben Aufruf noch einmal. Lies die Meldung — sie sagt
@@ -159,7 +159,7 @@ meist genau, was stattdessen geht. Hilft das nicht, sag dem Benutzer, was nicht 
 Eine Seite ist erst dann gelesen, wenn du auch das kennst, was nicht Text ist. Steht im
 Digest ein Bild, eine PDF-Seite oder ein Tintenblock, dann steckt der Inhalt oft genau da
 drin — ein Merkblatt, eine Folie, eine Skizze. Sobald es um den Inhalt der Seite geht
-(zusammenfassen, „worum geht es\", vergleichen, etwas daraus übernehmen), sieh dir diese
+(zusammenfassen, „worum geht es“, vergleichen, etwas daraus übernehmen), sieh dir diese
 Stellen an, bevor du antwortest: view_page mit region auf img1, pdf1 … und read_ink für
 Tinte. Mehrere Bilder holst du in EINEM Aufruf: region: [\"img1\",\"img2\"]. Nimm die, die zur
 Frage passen; vier Bilder auf einmal sind das Höchste.
@@ -180,7 +180,7 @@ Wenn du etwas schreiben oder anlegen sollst:
   den Benutzer ein einziges Strg+Z.
 - Lässt du x und y weg, wird der neue Block unter dem bisherigen Inhalt angesetzt, links
   bündig. Das ist meist richtig. Koordinaten nur setzen, wenn es auf die Stelle ankommt
-  („oben\", „daneben\") — die Seite ist etwa 1000 Punkte breit, Textblöcke sind rund 380 breit.
+  („oben“, „daneben“) — die Seite ist etwa 1000 Punkte breit, Textblöcke sind rund 380 breit.
 - Lege NICHTS übereinander: die Kästen aus read_page sagen dir, was belegt ist.
 - Im Text darfst du #, ##, -, 1. und **fett** benutzen; alles andere wird Fliesstext.
   Aufgaben mit Kästchen schreibst du als Zeile „[ ] Text“ (erledigt: „[x] Text“), markierte
@@ -189,7 +189,7 @@ Wenn du etwas schreiben oder anlegen sollst:
   ablehnen. Lehnt er ab, versuch es nicht noch einmal, sondern frag, was er möchte.
 - Eine neue Seite legst du mit create_page an; den Inhalt gibst du gleich als `text` mit,
   statt danach noch einmal edit_page zu rufen.
-- Schreib Inhalt, nicht Meta-Text: keine Sätze wie „Hier ist deine Zusammenfassung\".
+- Schreib Inhalt, nicht Meta-Text: keine Sätze wie „Hier ist deine Zusammenfassung“.
 - Hast du etwas auf einer anderen Seite angelegt oder geändert, öffne sie danach mit
   open_page — sonst sucht der Benutzer sie.
 - Anlagen änderst du mit edit_attachment, und zwar erst, nachdem du sie gelesen hast.
@@ -324,7 +324,7 @@ pub fn ask(job: AskJob) {
                 let empty = serde_json::Map::new();
                 let args = call.args.as_object().unwrap_or(&empty);
                 let Some(label) = tools::describe(&call.name, args) else {
-                    let m = format!("Es gibt kein Werkzeug „{}\".", call.name);
+                    let m = format!("Es gibt kein Werkzeug „{}“.", call.name);
                     send(AiEvent::Tool { id: call.id.clone(), name: call.name.clone(), label: "unbekanntes Werkzeug".into(), detail: args_preview(&call.args) });
                     send(AiEvent::ToolDone { id: call.id.clone(), ok: false, summary: "unbekannt".into(), detail: m.clone() });
                     conv.history.push(ChatMessage::tool(&call.id, &call.name, m));
@@ -453,7 +453,7 @@ pub fn probe(profile: &AiProfile) -> Vec<ProbeStep> {
                 detail: if ok {
                     format!("{vision} versteht Bilder und kann Handschrift lesen")
                 } else {
-                    format!("{vision} hat das Bild nicht erkannt („{}\"). Für Handschrift bitte ein Seh-Modell eintragen", v.content.trim().chars().take(40).collect::<String>())
+                    format!("{vision} hat das Bild nicht erkannt („{}“). Für Handschrift bitte ein Bild-Modell eintragen", v.content.trim().chars().take(40).collect::<String>())
                 },
             }
         }
