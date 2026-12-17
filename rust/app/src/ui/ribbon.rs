@@ -750,7 +750,7 @@ impl Ribbon {
             let (r, resp) = bar.btn(ui, &p, label, 34.0, active, &format!("{label} aufziehen. Danach ist automatisch wieder der Zeiger aktiv"));
             let o = pos2(r.center().x - 13.0, r.center().y - 10.0);
             let (stroke, fill) = if st.dark { (theme::invert_hue(stroke), fill.map(theme::invert_hue)) } else { (stroke, fill) };
-            paint_shape(ui.painter(), kind, o, 26.0, 20.0, 1.0, stroke, fill, st.shape_width.min(3.0) as f32, false, false);
+            paint_shape(ui.painter(), kind, o, 26.0, 20.0, 1.0, stroke, fill, st.shape_width.min(3.0) as f32, false, false, 0.0);
             if resp.clicked() {
                 let was = st.tool == Tool::Shape && st.shape_kind == kind;
                 st.shape_kind = kind;

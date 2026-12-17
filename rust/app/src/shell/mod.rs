@@ -229,6 +229,10 @@ struct Shell<A: ShellApp> {
     pointer: Option<Pos2>,
     /// Finger, der den egui-Zeiger nachahmt (wie egui-winit es tut).
     primary_touch: Option<u64>,
+    /// Alle Finger, die gerade aufliegen (mit letzter Position). Endet einer ohne Loslass-Ereignis
+    /// (Stift nähert sich, Palm-Rejection, Fokuswechsel), bliebe er sonst für immer als Geisterfinger
+    /// in egui und im Canvas hängen — der nächste Finger wäre dann der „zweite" und zoomt.
+    touch_pos: std::collections::HashMap<u64, Pos2>,
     start: Instant,
     clipboard: LazyClipboard,
     next_repaint: Option<Instant>,
@@ -304,6 +308,7 @@ pub fn run<A: ShellApp + Send + 'static>(title: &str, make_app: impl FnOnce() ->
         modifiers: egui::Modifiers::default(),
         pointer: None,
         primary_touch: None,
+        touch_pos: std::collections::HashMap::new(),
         start: Instant::now(),
         clipboard: LazyClipboard(None),
         next_repaint: None,
@@ -423,6 +428,19 @@ impl<A: ShellApp> Shell<A> {
         };
         let time = self.now();
         self.pen.push(PenEvent { pos, pressure, real_pressure: real, kind, phase, button, time });
+    }
+
+    /// Beendet einen Finger, dessen Loslassen nie ankam: egui und der Canvas sehen ihn enden.
+    fn cancel_touch(&mut self, id: u64) {
+        let Some(pos) = self.touch_pos.remove(&id) else { return };
+        self.events.push(egui::Event::Touch {
+            device_id: egui::TouchDeviceId(0),
+            id: egui::TouchId(id),
+            phase: egui::TouchPhase::Cancel,
+            pos,
+            force: None,
+        });
+        self.push_pen(pos, PenKind::Touch(id), PenPhase::Cancel, PenButton::Primary, None);
     }
 
     fn request_redraw(&self) {
@@ -842,6 +860,13 @@ impl<A: ShellApp> ApplicationHandler for Shell<A> {
             WindowEvent::ScaleFactorChanged { .. } => self.request_redraw(),
             WindowEvent::Focused(f) => {
                 self.focused = f;
+                if !f {
+                    let ids: Vec<u64> = self.touch_pos.keys().copied().collect();
+                    for id in ids {
+                        self.cancel_touch(id);
+                    }
+                    self.primary_touch = None;
+                }
                 self.events.push(egui::Event::WindowFocused(f));
                 self.request_redraw();
             }
@@ -942,6 +967,7 @@ impl<A: ShellApp> ApplicationHandler for Shell<A> {
                         if self.primary_touch == Some(id) || (primary && self.primary_touch.is_none()) {
                             self.events.push(egui::Event::PointerMoved(pos));
                         }
+                        self.touch_pos.insert(id, pos);
                         self.push_pen(pos, PenKind::Touch(id), PenPhase::Move, PenButton::Primary, None);
                     }
                     _ => {}
@@ -1003,6 +1029,11 @@ impl<A: ShellApp> ApplicationHandler for Shell<A> {
                             self.events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, modifiers: self.modifiers });
                             self.events.push(egui::Event::PointerGone);
                         }
+                        if pressed {
+                            self.touch_pos.insert(id, pos);
+                        } else {
+                            self.touch_pos.remove(&id);
+                        }
                         self.push_pen(pos, PenKind::Touch(id), phase, PenButton::Primary, None);
                     }
                     _ => {}
@@ -1015,7 +1046,10 @@ impl<A: ShellApp> ApplicationHandler for Shell<A> {
                         let id = finger_hash(&f);
                         if self.primary_touch == Some(id) {
                             self.primary_touch = None;
+                            self.events.push(egui::Event::PointerGone);
                         }
+                        // Der Finger ist weg, ohne dass ein Loslassen kam (z. B. Touch-Abbruch).
+                        self.cancel_touch(id);
                     }
                     _ => {
                         self.pointer = None;

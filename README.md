@@ -154,7 +154,6 @@ Where things live:
 - `rust/app/`: window and pen input, user interface (egui), GPU ink, PDF, audio, updater
 - `rust/packaging/`: deb, rpm, AppImage, Windows installer and Flatpak
 - `rust/PARITY.md`: feature-by-feature comparison with the Electron version
-- `src/`: the Electron version (26.x), kept for reference until it is removed
 - `flatpak/`, `build/`: desktop file, metainfo, MIME types and icons used by the packages
 
 Please read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.

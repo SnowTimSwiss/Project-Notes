@@ -29,7 +29,7 @@ cargo test            # must pass before you open a PR
 ```
 
 Packaging (`rust/packaging/`) is usually only needed for releases; see
-[rust/README.md](rust/README.md). The Electron version in `src/` (26.x) is no longer developed.
+[rust/README.md](rust/README.md).
 
 The [README](README.md#development) has an overview of where things live in the source.
 

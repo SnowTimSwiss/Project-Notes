@@ -162,7 +162,6 @@ Wo was liegt:
 - `rust/app/`: Fenster und Stifteingabe, Oberfläche (egui), Tinte auf der GPU, PDF, Audio, Updater
 - `rust/packaging/`: deb, rpm, AppImage, Windows-Installer und Flatpak
 - `rust/PARITY.md`: Vergleich Funktion für Funktion mit der Electron-Fassung
-- `src/`: die Electron-Fassung (26.x), bleibt als Referenz, bis sie entfernt wird
 - `flatpak/`, `build/`: Desktop-Datei, Metainfo, MIME-Typen und Symbole für die Pakete
 
 ## KI-Offenlegung
