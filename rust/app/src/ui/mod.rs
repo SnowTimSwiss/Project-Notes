@@ -22,6 +22,7 @@ pub mod search;
 pub mod linkpicker;
 pub mod tagspanel;
 pub mod shapes;
+pub mod splitview;
 pub mod state;
 pub mod theme;
 pub mod widgets;
@@ -131,6 +132,8 @@ pub struct App {
     rail: rail::Rail,
     pages: pagelist::PageList,
     canvas: canvas::Canvas,
+    /// Geteilte Ansicht: Anlage (PDF/Bild) neben der Seite.
+    split: splitview::SplitView,
     backstage: backstage::BackstageView,
     styled_dark: Option<bool>,
     title: String,
@@ -193,6 +196,7 @@ impl App {
             rail: rail::Rail::default(),
             pages: pagelist::PageList::default(),
             canvas: canvas::Canvas::default(),
+            split: splitview::SplitView::default(),
             title_edit: None,
             title_focus: false,
             backstage: backstage::BackstageView::default(),
@@ -789,6 +793,10 @@ impl App {
     /// Anlage im Programm des Systems öffnen; ausführbare Dateien erst nach Rückfrage.
     fn open_attachment(&mut self, asset: String, name: String) {
         let Some(section) = self.st.section_path() else { return };
+        self.open_attachment_in(section, asset, name);
+    }
+
+    fn open_attachment_in(&mut self, section: String, asset: String, name: String) {
         let Ok(path) = self.st.vault.asset_file(&section, &asset) else { return };
         let tx = self.open_errors.0.clone();
         let ctx = self.ctx.clone();
@@ -1091,6 +1099,18 @@ impl ShellApp for App {
         let ai_r = Rect::from_min_max(pos2(body.right() - ai_w, body.top()), body.max);
         let main_r = Rect::from_min_max(pos2(x, body.top()), pos2(ai_r.left() - if self.st.ai_open { 2.0 } else { 0.0 }, body.bottom()));
 
+        // Geteilte Ansicht: rechts neben der Seite eine Anlage (nur bei genug Platz).
+        let full_main_w = main_r.width();
+        let (main_r, split_r) = if self.split.is_open() && !focus && full_main_w > 640.0 {
+            let w = (full_main_w * self.split.frac).clamp(280.0, full_main_w - 320.0);
+            (
+                Rect::from_min_max(main_r.min, pos2(main_r.right() - w - 4.0, main_r.bottom())),
+                Some(Rect::from_min_max(pos2(main_r.right() - w, main_r.top()), main_r.max)),
+            )
+        } else {
+            (main_r, None)
+        };
+
         self.env.popup_closed_this_frame = false;
 
         // Hauptbereich zuerst (unterste Ebene), damit die Spalten darüber liegen.
@@ -1113,6 +1133,22 @@ impl ShellApp for App {
         } else {
             self.stage = Rect::NOTHING;
             self.welcome(ui, main_r);
+        }
+
+        if let Some(sr) = split_r {
+            let act = self.split.show(ui, &p, &self.st.vault, self.st.dark, sr);
+            if let Some(nw) = widgets::pane_handle(ui, &p, sr.left() - 2.0, sr.top(), sr.bottom(), sr.width(), 280.0, full_main_w - 320.0, true, "split-h") {
+                self.split.frac = nw / full_main_w;
+            }
+            match act {
+                splitview::Action::Close => self.split.close(),
+                splitview::Action::External => {
+                    if let Some((section, asset, name)) = self.split.current() {
+                        self.open_attachment_in(section, asset, name);
+                    }
+                }
+                splitview::Action::None => {}
+            }
         }
 
         // Notizbücher
@@ -1246,6 +1282,13 @@ impl ShellApp for App {
         }
         if let Some((asset, name)) = self.canvas.open_file.take() {
             self.open_attachment(asset, name);
+        }
+        if let Some((asset, name)) = self.canvas.open_split.take() {
+            if let Some(section) = self.st.section_path() {
+                if let Err(e) = self.split.open(&self.ctx, &self.st.vault, &section, &asset, &name) {
+                    self.st.set_notice(&e, None);
+                }
+            }
         }
         if let Ok(msg) = self.open_errors.1.try_recv() {
             self.st.set_notice(&msg, None);

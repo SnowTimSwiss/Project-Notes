@@ -209,6 +209,8 @@ pub struct Canvas {
     pub rect: Option<Rect>,
     /// Doppelt angeklickte Anlage (Asset, Name) — öffnet die App.
     pub open_file: Option<(String, String)>,
+    /// Anlage in der geteilten Ansicht zeigen (Asset, Name).
+    pub open_split: Option<(String, String)>,
     /// Die laufende oder zuletzt benutzte Wiedergabe.
     pub audio: Option<crate::audio::Player>,
     /// Lautstärke, stumm und Geschwindigkeit des Players (gilt für jede Aufnahme, bis zum Beenden).
@@ -1906,7 +1908,12 @@ impl Canvas {
                 let double = now - self.last_click.0 < 0.5 && self.last_click.1.distance(e.pos) < 5.0;
                 self.last_click = (now, e.pos, if double { 2 } else { 1 });
                 if double {
-                    self.open_file = Some((f.asset.clone(), f.name.clone()));
+                    // PDFs und Bilder öffnen neben der Seite, alles andere im Programm des Systems.
+                    if super::splitview::previewable(&f.name) {
+                        self.open_split = Some((f.asset.clone(), f.name.clone()));
+                    } else {
+                        self.open_file = Some((f.asset.clone(), f.name.clone()));
+                    }
                     return;
                 }
             }
@@ -2443,8 +2450,25 @@ impl Canvas {
         }
         let p = env.pal.clone();
         let Some((_, has_target, (px, py))) = self.menu_at else { return };
+        // Eine einzelne markierte Anlage: im Programm oder neben der Seite öffnen.
+        let file_target = st.doc.as_ref().filter(|_| st.selection.len() == 1).and_then(|d| match d.element(&st.selection[0]) {
+            Some(PageElement::File(f)) => Some((f.asset.clone(), f.name.clone())),
+            _ => None,
+        });
+        let mut pick: Option<(bool, (String, String))> = None;
         resp.pn_menu(&p, None, |ui| {
             use super::rail::{menu_item, menu_sep};
+            if let Some(t) = &file_target {
+                if super::splitview::previewable(&t.1) && menu_item(ui, "Neben der Seite öffnen", false, &p) {
+                    pick = Some((true, t.clone()));
+                    ui.close();
+                }
+                if menu_item(ui, "Im Programm öffnen", false, &p) {
+                    pick = Some((false, t.clone()));
+                    ui.close();
+                }
+                menu_sep(ui, &p);
+            }
             if has_target {
                 if menu_item(ui, "Assistent fragen …", false, &p) {
                     env.ai_compose = Some("Zur Auswahl: ".into());
@@ -2483,6 +2507,11 @@ impl Canvas {
                 }
             }
         });
+        match pick {
+            Some((true, t)) => self.open_split = Some(t),
+            Some((false, t)) => self.open_file = Some(t),
+            None => {}
+        }
         let _ = ui;
     }
 }
