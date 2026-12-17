@@ -197,6 +197,9 @@ pub struct Canvas {
     cells: HashMap<String, Vec<(usize, usize, [f64; 4])>>,
     /// Für Doppel- und Dreifachklick.
     last_click: (f64, Pos2, u32),
+    /// Touch: Beginn des laufenden Fingers und das letzte kurze Tippen (für Doppeltippen).
+    touch_start: (f64, Pos2),
+    last_tap: (f64, Pos2),
     /// Angeklickter Link (öffnet die App).
     pub follow_link: Option<String>,
     /// Knöpfe unter Tabellen (Bildschirm, Tabellen-ID, Aktion 0–3), vom letzten Bild.
@@ -1612,6 +1615,7 @@ impl Canvas {
                 }
                 self.touches.insert(id, e.pos);
                 if self.touches.len() == 1 {
+                    self.touch_start = (e.time, e.pos);
                     self.gesture = Some(Gesture::Pan { last: e.pos });
                     self.gesture_device = Some(e.kind);
                 } else if self.touches.len() == 2 {
@@ -1921,12 +1925,7 @@ impl Canvas {
             // Doppelklick auf ein Bild, eine PDF-Seite oder eine Form: Textblock direkt darauf
             // setzen (Folien beschriften, Bilder kommentieren). Der neue Block liegt obenauf und
             // nimmt ab dann die Klicks an, das Bild darunter bleibt unberührt.
-            let text_on_top = match &el {
-                PageElement::Image(_) | PageElement::Pdf(_) => true,
-                PageElement::Shape(sh) => !sh.shape.is_linear(),
-                _ => false,
-            };
-            if text_on_top && e.kind == PenKind::Mouse {
+            if takes_overlay_text(&el) && e.kind == PenKind::Mouse {
                 let now = ui.input(|i| i.time);
                 let double = now - self.last_click.0 < 0.5 && self.last_click.1.distance(e.pos) < 5.0;
                 if double {
@@ -2302,7 +2301,25 @@ impl Canvas {
                     }
                 }
             }
-            Some(Gesture::Pan { .. }) | Some(Gesture::Pinch { .. }) | Some(Gesture::ScrollThumb { .. }) | None => {}
+            Some(Gesture::Pan { .. }) => {
+                // Kurzes Tippen mit dem Finger; zweimal kurz hintereinander auf einem Bild, einer
+                // PDF-Seite oder einer Form setzt dort einen Textblock (wie der Doppelklick).
+                let tap = matches!(e.kind, PenKind::Touch(_)) && e.time - self.touch_start.0 < 0.35 && e.pos.distance(self.touch_start.1) < 12.0;
+                if tap {
+                    let double = e.time - self.last_tap.0 < 0.5 && e.pos.distance(self.last_tap.1) < 30.0;
+                    if double {
+                        self.last_tap = (0.0, Pos2::ZERO);
+                        let hit = st.doc.as_ref().and_then(|d| self.hit_element(d, px, py));
+                        if hit.map(|el| takes_overlay_text(&el)).unwrap_or(false) {
+                            st.selected_strokes.clear();
+                            st.add_text_at(px, py - 14.0);
+                        }
+                    } else {
+                        self.last_tap = (e.time, e.pos);
+                    }
+                }
+            }
+            Some(Gesture::Pinch { .. }) | Some(Gesture::ScrollThumb { .. }) | None => {}
         }
         let _ = e;
     }
@@ -2521,6 +2538,15 @@ impl Canvas {
             }
         });
         let _ = ui;
+    }
+}
+
+/// Elemente, auf die man per Doppelklick/Doppeltippen einen Textblock setzen kann.
+fn takes_overlay_text(el: &PageElement) -> bool {
+    match el {
+        PageElement::Image(_) | PageElement::Pdf(_) => true,
+        PageElement::Shape(sh) => !sh.shape.is_linear(),
+        _ => false,
     }
 }
 
