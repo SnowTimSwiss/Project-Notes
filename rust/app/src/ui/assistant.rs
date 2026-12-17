@@ -644,7 +644,7 @@ impl Assistant {
             let enabled = !self.messages.is_empty();
             let nresp = nresp.tip("Neuer Chat (der bisherige Verlauf wird gelöscht)");
             ui.painter().rect_filled(nr, 6.0, if enabled && nresp.hovered() { p.hover } else { p.paper });
-            ui.painter().rect_stroke(nr, 6.0, egui::Stroke::new(1.0, p.divider_soft), egui::StrokeKind::Inside);
+            ui.painter().rect_stroke(nr, 6.0, egui::Stroke::new(1.0, p.control()), egui::StrokeKind::Inside);
             let pc = if !enabled { p.dim.gamma_multiply(0.4) } else if nresp.hovered() { p.text } else { p.dim };
             let c = nr.center();
             ui.painter().line_segment([c - vec2(5.0, 0.0), c + vec2(5.0, 0.0)], egui::Stroke::new(1.5, pc));
@@ -770,18 +770,19 @@ fn mono(size: f32) -> FontId {
 
 fn small_btn(ui: &mut Ui, p: &Palette, label: &str, primary: bool, enabled: bool) -> bool {
     let font = if primary { theme::semibold(12.5) } else { theme::body(12.5) };
-    let g = ui.fonts_mut(|f| f.layout_no_wrap(label.to_string(), font, if primary { Color32::WHITE } else { p.text }));
+    let g = ui.fonts_mut(|f| f.layout_no_wrap(label.to_string(), font, if primary { p.on_btn() } else { p.text }));
     let (r, resp) = ui.allocate_exact_size(vec2(g.size().x + 24.0, 26.0), if enabled { Sense::click() } else { Sense::hover() });
     let hov = enabled && resp.hovered();
     if primary {
-        let fill = if !enabled { p.accent.gamma_multiply(0.45) } else if hov { p.accent600 } else { p.accent };
-        ui.painter().rect_filled(r, 7.0, fill);
+        let fill = if !enabled { p.btn_fill(false).gamma_multiply(0.45) } else { p.btn_fill(hov) };
+        ui.painter().rect_filled(r, theme::R_MD, fill);
     } else {
-        ui.painter().rect_filled(r, 7.0, if hov { p.hover } else { Color32::TRANSPARENT });
-        ui.painter().rect_stroke(r, 7.0, egui::Stroke::new(1.0, p.divider_soft), egui::StrokeKind::Inside);
+        ui.painter().rect_filled(r, theme::R_MD, if hov { p.hover } else { Color32::TRANSPARENT });
+        ui.painter().rect_stroke(r, theme::R_MD, egui::Stroke::new(1.0, p.control()), egui::StrokeKind::Inside);
     }
     let gs = g.size();
-    ui.painter().galley(r.center() - gs / 2.0, g, Color32::WHITE);
+    ui.painter().galley(r.center() - gs / 2.0, g, Color32::PLACEHOLDER);
+    super::widgets::focus_ring(ui, &resp, r, theme::R_MD, p);
     enabled && resp.clicked()
 }
 
@@ -880,7 +881,7 @@ fn msg_ui(ui: &mut Ui, p: &Palette, m: &Msg, open: &mut HashSet<String>, actions
         let w = ui.available_width();
         let g = ui.fonts_mut(|f| f.layout(t, theme::semibold(13.0), p.text, w - 18.0 - 2.0));
         let (r, _) = ui.allocate_exact_size(vec2(w, g.size().y + 12.0), Sense::hover());
-        ui.painter().rect_filled(r, 0.0, p.accent_tint);
+        ui.painter().rect_filled(r, theme::R_SM, p.accent_tint);
         ui.painter().rect_filled(Rect::from_min_size(r.min, vec2(2.0, r.height())), 0.0, p.accent);
         ui.painter().galley(pos2(r.left() + 11.0, r.top() + 6.0), g, p.text);
         return;
@@ -907,7 +908,7 @@ fn msg_ui(ui: &mut Ui, p: &Palette, m: &Msg, open: &mut HashSet<String>, actions
             let g = ui.fonts_mut(|f| f.layout(msg, theme::body(11.5), p.dim, w - 18.0 - btn_w));
             let (r, _) = ui.allocate_exact_size(vec2(w, (g.size().y + 10.0).max(26.0)), Sense::hover());
             if !c.undone {
-                ui.painter().rect_filled(r, 0.0, p.accent_tint);
+                ui.painter().rect_filled(r, theme::R_SM, p.accent_tint);
             }
             ui.painter().rect_filled(Rect::from_min_size(r.min, vec2(2.0, r.height())), 0.0, if c.undone { p.divider } else { p.accent });
             ui.painter().galley(pos2(r.left() + 10.0, r.center().y - g.size().y / 2.0), g, p.dim);
@@ -947,7 +948,7 @@ fn tool_row(ui: &mut Ui, p: &Palette, run: &ToolRun, is_open: bool, actions: &mu
     put(ui.painter(), lg, pos2(r.left() + 20.0, r.center().y), Align2::LEFT_CENTER);
     let ngs = ng.size();
     ui.painter().galley(pos2(nx, r.center().y - ngs.y / 2.0), ng, p.dim);
-    text(ui, ui.painter(), pos2(r.right() - 6.0 - cw / 2.0, r.center().y), Align2::CENTER_CENTER, chev, theme::body(9.0), fg);
+    text(ui, ui.painter(), pos2(r.right() - 6.0 - cw / 2.0, r.center().y), Align2::CENTER_CENTER, chev, theme::body(11.0), fg);
     if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
         actions.push(Action::ToggleTool(run.id.clone()));
     }
@@ -1176,7 +1177,7 @@ fn command_menu(ui: &mut Ui, p: &Palette, items: &[(&'static str, String)], sel:
                     let (r, resp) = ui.allocate_exact_size(vec2(w - 8.0, 40.0), Sense::click());
                     let active = i == sel || resp.hovered();
                     if active {
-                        ui.painter().rect_filled(r, 0.0, p.accent_tint);
+                        ui.painter().rect_filled(r, theme::R_SM, p.accent_tint);
                     }
                     text(ui, ui.painter(), pos2(r.left() + 10.0, r.top() + 12.0), Align2::LEFT_CENTER, &format!("/{}", label.to_lowercase()), theme::semibold(12.5), if active { p.accent700 } else { p.text });
                     let g = galley_elided(ui, prompt, theme::body(11.0), p.dim, r.width() - 20.0);

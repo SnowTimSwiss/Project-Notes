@@ -148,7 +148,7 @@ pub fn pane_add(ui: &mut Ui, icons: &mut Icons, p: &Palette, rect: Rect, label: 
     let painter = ui.painter();
     let hovered = resp.hovered();
     let fg = if hovered { p.accent } else { p.dim };
-    painter.rect_stroke(rect, 8.0, egui::Stroke::new(1.0, if hovered { p.accent } else { p.divider_soft }), egui::StrokeKind::Inside);
+    painter.rect_stroke(rect, 8.0, egui::Stroke::new(1.0, if hovered { p.accent } else { p.control() }), egui::StrokeKind::Inside);
     let g = galley(ui, label, theme::body(12.5), fg);
     let total = 15.0 + 7.0 + g.size().x;
     let x0 = rect.center().x - total / 2.0;
@@ -241,10 +241,11 @@ pub fn ghost_btn(ui: &mut Ui, p: &Palette, label: &str, size: f32, h: f32, enabl
     let g = galley(ui, label, theme::body(size), p.text);
     let (r, resp) = ui.allocate_exact_size(egui::vec2(g.size().x + 24.0, h), if enabled { Sense::click() } else { Sense::hover() });
     let hov = enabled && resp.hovered();
-    ui.painter().rect_filled(r, 7.0, if hov { p.hover } else { p.paper });
-    ui.painter().rect_stroke(r, 7.0, Stroke::new(1.0, if hov { p.divider } else { p.divider_soft }), egui::StrokeKind::Inside);
+    ui.painter().rect_filled(r, theme::R_MD, if hov { p.hover } else { p.paper });
+    ui.painter().rect_stroke(r, theme::R_MD, Stroke::new(1.0, if !enabled { p.divider } else if hov { p.text } else { p.control() }), egui::StrokeKind::Inside);
     let c = if enabled { p.text } else { p.dim };
     ui.painter().galley(r.center() - g.size() / 2.0, g, c);
+    focus_ring(ui, &resp, r, theme::R_MD, p);
     if enabled {
         resp.on_hover_cursor(egui::CursorIcon::PointingHand)
     } else {
@@ -254,9 +255,18 @@ pub fn ghost_btn(ui: &mut Ui, p: &Palette, label: &str, size: f32, h: f32, enabl
 
 /// `.primary`-Knopf: Akzentfläche, beim Hover `--color-accent-600`.
 pub fn primary_btn(ui: &mut Ui, p: &Palette, label: &str, size: f32, h: f32) -> Response {
-    let g = galley(ui, label, theme::bold(size), Color32::WHITE);
+    let g = galley(ui, label, theme::bold(size), p.on_btn());
     let (r, resp) = ui.allocate_exact_size(egui::vec2(g.size().x + 28.0, h), Sense::click());
-    ui.painter().rect_filled(r, 7.0, if resp.hovered() { p.accent600 } else { p.accent });
-    ui.painter().galley(r.center() - g.size() / 2.0, g, Color32::WHITE);
+    ui.painter().rect_filled(r, theme::R_MD, p.btn_fill(resp.hovered()));
+    ui.painter().galley(r.center() - g.size() / 2.0, g, p.on_btn());
+    focus_ring(ui, &resp, r, theme::R_MD, p);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+
+/// Sichtbarer Tastaturfokus (WCAG 2.4.7/2.4.13): doppelter Ring in Akzentfarbe um den Knopf.
+pub fn focus_ring(ui: &Ui, resp: &Response, r: Rect, radius: f32, p: &Palette) {
+    if resp.has_focus() {
+        ui.painter().rect_stroke(r.expand(2.0), radius + 2.0, Stroke::new(2.0, p.accent), egui::StrokeKind::Outside);
+    }
 }

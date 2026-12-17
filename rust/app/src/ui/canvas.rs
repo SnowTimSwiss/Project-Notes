@@ -1710,7 +1710,7 @@ impl Canvas {
         let doc = st.doc.as_ref()?;
         if let Some(b) = self.selection_box(st) {
             let r = Rect::from_two_pos(to_s(b[0], b[1]), to_s(b[2], b[3]));
-            if Rect::from_center_size(r.right_bottom(), vec2(18.0, 18.0)).contains(pos) {
+            if Rect::from_center_size(r.right_bottom(), vec2(24.0, 24.0)).contains(pos) {
                 return Some(C::ResizeNwSe);
             }
             if r.contains(pos) {
@@ -1723,10 +1723,10 @@ impl Canvas {
                 if matches!(el, PageElement::Shape(_) | PageElement::Image(_) | PageElement::Pdf(_)) {
                     let rs = Rect::from_two_pos(to_s(r[0], r[1]), to_s(r[2], r[3]));
                     let a = rotation_deg(el) as f32;
-                    if Rect::from_center_size(rot_about(rs.right_bottom(), rs.center(), a), vec2(18.0, 18.0)).contains(pos) {
+                    if Rect::from_center_size(rot_about(rs.right_bottom(), rs.center(), a), vec2(24.0, 24.0)).contains(pos) {
                         return Some(C::ResizeNwSe);
                     }
-                    if rot_handle_pos(rs, a).distance(pos) <= 11.0 {
+                    if rot_handle_pos(rs, a).distance(pos) <= 12.0 {
                         return Some(C::Grab);
                     }
                 }
@@ -1795,7 +1795,7 @@ impl Canvas {
             let r = Rect::from_two_pos(to_s(b[0], b[1]), to_s(b[2], b[3]));
             let els: Vec<PageElement> = doc.page.elements.iter().filter(|el| st.selection.iter().any(|s| s == el.id())).cloned().collect();
             let strokes: Vec<Arc<Stroke>> = doc.strokes.iter().filter(|s| st.selected_strokes.contains(&s.id)).cloned().collect();
-            if Rect::from_center_size(r.right_bottom(), vec2(18.0, 18.0)).contains(e.pos) {
+            if Rect::from_center_size(r.right_bottom(), vec2(24.0, 24.0)).contains(e.pos) {
                 let (ox, oy) = (b[0] + 8.0, b[1] + 8.0);
                 self.gesture = Some(Gesture::Scale { origin: e.pos, ox, oy, w: (b[2] - b[0] - 16.0).max(1.0), h: (b[3] - b[1] - 16.0).max(1.0), els, strokes, k: 1.0 });
                 return true;
@@ -1813,11 +1813,11 @@ impl Canvas {
                 let a = rotation_deg(&el) as f32;
                 let br = rot_about(rs.right_bottom(), rs.center(), a);
                 let resizable = matches!(el, PageElement::Shape(_) | PageElement::Image(_) | PageElement::Pdf(_));
-                if resizable && Rect::from_center_size(br, vec2(18.0, 18.0)).contains(e.pos) {
+                if resizable && Rect::from_center_size(br, vec2(24.0, 24.0)).contains(e.pos) {
                     self.gesture = Some(Gesture::Resize { origin: e.pos, before: el });
                     return true;
                 }
-                if resizable && rot_handle_pos(rs, a).distance(e.pos) <= 11.0 {
+                if resizable && rot_handle_pos(rs, a).distance(e.pos) <= 12.0 {
                     let c = rs.center();
                     let ang = ((e.pos.y - c.y) as f64).atan2((e.pos.x - c.x) as f64);
                     self.gesture = Some(Gesture::Rotate { center: c, start_ang: ang, start_rot: a as f64, before: el });

@@ -185,8 +185,8 @@ pub fn dialog(ui: &mut Ui, prompt: &ImportPrompt, p: &Palette, dark: bool) -> Op
         }
 
         shadow_md(&painter, r, dark);
-        painter.rect_filled(r, 12.0, p.paper);
-        painter.rect_stroke(r, 12.0, (1.0, p.divider_soft), egui::StrokeKind::Inside);
+        painter.rect_filled(r, theme::R_LG, p.paper);
+        painter.rect_stroke(r, theme::R_LG, (1.0, p.divider_soft), egui::StrokeKind::Inside);
 
         let id = egui::Id::unique("import-dialog");
         let x = r.left() + 16.0;
@@ -205,7 +205,7 @@ pub fn dialog(ui: &mut Ui, prompt: &ImportPrompt, p: &Palette, dark: bool) -> Op
             if hov {
                 painter.rect_filled(or, 8.0, p.hover);
             }
-            painter.rect_stroke(or, 8.0, (1.0, if hov { p.divider } else { p.divider_soft }), egui::StrokeKind::Inside);
+            painter.rect_stroke(or, 8.0, (1.0, if hov { p.text } else { p.control() }), egui::StrokeKind::Inside);
             let tty = t.size().y;
             painter.galley(pos2(or.left() + 12.0, or.top() + 9.0), t, Color32::PLACEHOLDER);
             painter.galley(pos2(or.left() + 12.0, or.top() + 9.0 + tty + 2.0), hg, Color32::PLACEHOLDER);

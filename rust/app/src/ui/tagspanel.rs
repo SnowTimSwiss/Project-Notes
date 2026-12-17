@@ -143,8 +143,8 @@ impl TagsPanel {
             let shadow = egui::epaint::Shadow { offset: [0, 12], blur: 40, spread: 0, color: Color32::from_black_alpha(64) };
             ui.painter().add(shadow.as_shape(card, 0));
             shadow_md(ui.painter(), card, st.dark);
-            ui.painter().rect_filled(card, 12.0, p.paper);
-            ui.painter().rect_stroke(card, 12.0, egui::Stroke::new(1.0, p.divider_soft), egui::StrokeKind::Inside);
+            ui.painter().rect_filled(card, theme::R_LG, p.paper);
+            ui.painter().rect_stroke(card, theme::R_LG, egui::Stroke::new(1.0, p.divider_soft), egui::StrokeKind::Inside);
             let inner = card.shrink(1.0);
             // Kopf
             text(ui, ui.painter(), pos2(inner.left() + 14.0, inner.top() + 10.0 + 12.0), Align2::LEFT_CENTER, "Aufgaben und Tags", theme::bold(16.0), p.text);
@@ -184,10 +184,10 @@ impl TagsPanel {
             let enabled = active_nb.is_some();
             let srr = hit(ui, sr, "tags-scope");
             let boxr = Rect::from_center_size(pos2(sr.left() + 6.5, sr.center().y), vec2(13.0, 13.0));
-            ui.painter().rect_filled(boxr, 2.0, if self.only_notebook { p.accent } else { p.paper });
+            ui.painter().rect_filled(boxr, 2.0, if self.only_notebook { p.btn_fill(false) } else { p.paper });
             ui.painter().rect_stroke(boxr, 2.0, egui::Stroke::new(1.0, if self.only_notebook { p.accent } else { p.dim }), egui::StrokeKind::Inside);
             if self.only_notebook {
-                text(ui, ui.painter(), boxr.center(), Align2::CENTER_CENTER, "✓", theme::bold(10.0), Color32::WHITE);
+                text(ui, ui.painter(), boxr.center(), Align2::CENTER_CENTER, "✓", theme::bold(10.0), p.on_btn());
             }
             text(ui, ui.painter(), pos2(sr.left() + 18.0, sr.center().y), Align2::LEFT_CENTER, "nur dieses Notizbuch", theme::body(12.0), if enabled { p.dim } else { p.dim.gamma_multiply(0.5) });
             if enabled && srr.clicked() {

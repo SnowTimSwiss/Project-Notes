@@ -481,9 +481,9 @@ impl BackstageView {
                     let w = ui.available_width() - 130.0;
                     let (r, resp) = ui.allocate_exact_size(vec2(w, 40.0), egui::Sense::click());
                     if is_sel {
-                        ui.painter().rect_filled(r, 0.0, p.accent_tint);
+                        ui.painter().rect_filled(r, theme::R_SM, p.accent_tint);
                     } else if resp.hovered() {
-                        ui.painter().rect_filled(r, 0.0, p.hover);
+                        ui.painter().rect_filled(r, theme::R_SM, p.hover);
                     }
                     text(ui, ui.painter(), r.left_top() + vec2(8.0, 4.0), Align2::LEFT_TOP, &prof.label, theme::semibold(13.0), p.text);
                     let sub = format!(
@@ -755,7 +755,7 @@ fn activity_chart(ui: &mut Ui, p: &theme::Palette, days: &std::collections::Hash
     let painter = ui.painter_at(r);
     const MONTHS: [&str; 12] = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
     for (row, label) in [(0, "Mo"), (2, "Mi"), (4, "Fr")] {
-        painter.text(pos2(r.left(), r.top() + TOP + row as f32 * (CELL + GAP) + CELL / 2.0), Align2::LEFT_CENTER, label, theme::body(10.5), p.dim);
+        painter.text(pos2(r.left(), r.top() + TOP + row as f32 * (CELL + GAP) + CELL / 2.0), Align2::LEFT_CENTER, label, theme::body(11.5), p.dim);
     }
     let empty = p.hover_strong;
     let level = |n: u32| -> Color32 {
@@ -774,7 +774,7 @@ fn activity_chart(ui: &mut Ui, p: &theme::Palette, days: &std::collections::Hash
         let x = r.left() + LEFT + wk as f32 * (CELL + GAP);
         if last_month != Some(monday.month()) {
             if last_month.is_some() || monday.day() <= 7 {
-                painter.text(pos2(x, r.top()), Align2::LEFT_TOP, MONTHS[monday.month0() as usize], theme::body(10.5), p.dim);
+                painter.text(pos2(x, r.top()), Align2::LEFT_TOP, MONTHS[monday.month0() as usize], theme::body(11.5), p.dim);
             }
             last_month = Some(monday.month());
         }

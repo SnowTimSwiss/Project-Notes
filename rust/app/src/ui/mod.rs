@@ -432,7 +432,7 @@ impl App {
         let h = g.size().y.max(18.0) + 14.0 + 1.0;
         let r = Rect::from_min_size(rect.min, vec2(rect.width(), h));
         let painter = ui.painter();
-        painter.rect_filled(r, 0.0, p.accent_tint);
+        painter.rect_filled(r, theme::R_SM, p.accent_tint);
         hline(painter, r.left(), r.right(), r.bottom() - 1.0, 1.0, p.accent);
         put(painter, g, pos2(r.left() + 14.0, r.center().y), Align2::LEFT_CENTER);
         let mut x = r.right() - 14.0;
@@ -500,7 +500,7 @@ impl App {
                     ui.horizontal(|ui| {
                         if check {
                             let (r, _) = ui.allocate_exact_size(vec2(20.0, 20.0), egui::Sense::hover());
-                            ui.painter().circle_filled(r.center(), 10.0, Color32::from_rgb(0x2e, 0x9d, 0x5b));
+                            ui.painter().circle_filled(r.center(), 10.0, Color32::from_rgb(0x1f, 0x7a, 0x44));
                             widgets::text(ui, ui.painter(), r.center(), Align2::CENTER_CENTER, "✓", theme::bold(12.0), Color32::WHITE);
                         }
                         // Knöpfe rechts, Text nimmt den Rest (flex: 1).
@@ -626,15 +626,16 @@ impl App {
             let h = 20.0 + g.size().y + 18.0 + btn_h + 20.0;
             let r = Rect::from_center_size(screen.center(), vec2(w, h));
             widgets::shadow_md(&painter, r, dark);
-            painter.rect_filled(r, 12.0, p.paper);
-            painter.rect_stroke(r, 12.0, (1.0, p.divider_soft), egui::StrokeKind::Inside);
+            painter.rect_filled(r, theme::R_LG, p.paper);
+            painter.rect_stroke(r, theme::R_LG, (1.0, p.divider_soft), egui::StrokeKind::Inside);
             painter.galley(r.min + vec2(20.0, 20.0), g, Color32::PLACEHOLDER);
             let by = r.bottom() - 20.0 - btn_h;
-            let ok_g = widgets::galley(ui, &ok, theme::semibold(13.0), Color32::WHITE);
+            let ok_g = widgets::galley(ui, &ok, theme::semibold(13.0), p.on_btn());
             let ok_w = ok_g.size().x + 28.0;
             let ok_r = Rect::from_min_size(pos2(r.right() - 20.0 - ok_w, by), vec2(ok_w, btn_h));
             let ok_resp = ui.interact(ok_r, egui::Id::unique("confirm-ok"), egui::Sense::click());
-            painter.rect_filled(ok_r, 7.0, if ok_resp.hovered() { p.accent600 } else { p.accent });
+            painter.rect_filled(ok_r, theme::R_MD, p.btn_fill(ok_resp.hovered()));
+            widgets::focus_ring(ui, &ok_resp, ok_r, theme::R_MD, &p);
             widgets::put(&painter, ok_g, ok_r.center(), egui::Align2::CENTER_CENTER);
             let c_g = widgets::galley(ui, "Abbrechen", theme::semibold(13.0), p.text);
             let c_w = c_g.size().x + 28.0;
@@ -643,7 +644,7 @@ impl App {
             if c_resp.hovered() {
                 painter.rect_filled(c_r, 7.0, p.hover);
             }
-            painter.rect_stroke(c_r, 7.0, (1.0, p.divider_soft), egui::StrokeKind::Inside);
+            painter.rect_stroke(c_r, theme::R_MD, (1.0, p.control()), egui::StrokeKind::Inside);
             widgets::put(&painter, c_g, c_r.center(), egui::Align2::CENTER_CENTER);
             if ok_resp.clicked() {
                 result = Some(true);

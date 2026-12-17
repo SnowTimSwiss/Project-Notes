@@ -50,6 +50,11 @@ pub fn list_bg(p: &Palette) -> Color32 {
     if p.paper.r() > 128 { mix(p.surface, 0.8, p.paper) } else { mix(p.paper, 0.6, p.bg) }
 }
 
+/// Ecken: kleine Elemente (Zeilen, Knöpfe), Karten und Felder, Fenster und Dialoge.
+pub const R_SM: f32 = 6.0;
+pub const R_MD: f32 = 8.0;
+pub const R_LG: f32 = 12.0;
+
 pub const fn hex(v: u32) -> Color32 {
     Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
 }
@@ -72,7 +77,7 @@ impl Palette {
             divider_soft: mix_t(text, 0.09),
             hover: mix_t(text, 0.05),
             hover_strong: mix_t(text, 0.09),
-            dim: mix_t(text, 0.58),
+            dim: mix_t(text, 0.66),
         }
     }
     pub fn dark() -> Palette {
@@ -97,6 +102,28 @@ impl Palette {
     }
     pub fn dark_mode(&self) -> bool {
         self.mode == Mode::Dark
+    }
+
+    /// Füllung eines Akzent-Knopfs. Hell etwas dunkler als der Akzent, damit weisse Schrift
+    /// mindestens 4,5:1 erreicht (WCAG AA); dunkel bleibt der helle Akzent.
+    pub fn btn_fill(&self, hover: bool) -> Color32 {
+        match (self.dark_mode(), hover) {
+            (false, false) => self.accent600,
+            (false, true) => self.accent700,
+            (true, false) => self.accent,
+            (true, true) => self.accent600,
+        }
+    }
+
+    /// Schrift und Symbole auf `btn_fill`: hell weiss, dunkel fast schwarz (5,9:1 statt 3,1:1).
+    pub fn on_btn(&self) -> Color32 {
+        if self.dark_mode() { hex(0x141518) } else { Color32::WHITE }
+    }
+
+    /// Rahmen von Knöpfen und Eingabefeldern: mindestens 3:1 zum Untergrund (WCAG 1.4.11).
+    /// Trennlinien und Kartenränder bleiben bewusst leiser (`divider`, `divider_soft`).
+    pub fn control(&self) -> Color32 {
+        mix_t(self.text, if self.dark_mode() { 0.50 } else { 0.55 })
     }
 }
 
@@ -327,7 +354,7 @@ pub fn apply_style(ctx: &egui::Context, p: &Palette) {
     v.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, p.divider_soft);
     v.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
     v.widgets.inactive.bg_fill = p.surface;
-    v.widgets.inactive.bg_stroke = egui::Stroke::NONE;
+    v.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, p.control());
     v.widgets.hovered.weak_bg_fill = p.hover;
     v.widgets.hovered.bg_fill = p.hover_strong;
     v.widgets.hovered.bg_stroke = egui::Stroke::NONE;

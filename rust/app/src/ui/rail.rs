@@ -98,8 +98,8 @@ pub fn menu_item(ui: &mut Ui, label: &str, danger: bool, p: &theme::Palette) -> 
     let hovered = resp.hovered();
     let fg = match (hovered, danger) {
         (true, true) => {
-            ui.painter().rect_filled(r, 6.0, p.accent);
-            Color32::WHITE
+            ui.painter().rect_filled(r, 6.0, p.btn_fill(false));
+            p.on_btn()
         }
         (true, false) => {
             ui.painter().rect_filled(r, 6.0, p.hover_strong);
@@ -339,7 +339,7 @@ impl Rail {
 
         // Kopf
         let head = Rect::from_min_size(rect.min, egui::vec2(rect.width(), HEADER_H));
-        text_spaced(ui, &painter, pos2(head.left() + 18.0, head.center().y), Align2::LEFT_CENTER, "NOTIZBÜCHER", theme::body(10.5), p.dim, 0.08);
+        text_spaced(ui, &painter, pos2(head.left() + 18.0, head.center().y), Align2::LEFT_CENTER, "NOTIZBÜCHER", theme::body(11.5), p.dim, 0.08);
         let cb = Rect::from_center_size(pos2(head.right() - 12.0 - 12.0, head.center().y), egui::vec2(24.0, 24.0));
         let cresp = hit(ui, cb, "rail-collapse").tip("Notizbücher einklappen");
         if cresp.hovered() {
@@ -426,7 +426,7 @@ impl Rail {
                     self.renaming_space = None;
                 }
             } else {
-                let g = galley_spaced(ui, &sp.name.to_uppercase(), theme::body(10.5), dim, 0.08);
+                let g = galley_spaced(ui, &sp.name.to_uppercase(), theme::body(11.5), dim, 0.08);
                 let r = put(&painter, g, pos2(x0 + 50.0, row.center().y), Align2::LEFT_CENTER);
                 if !sp.available {
                     text(ui, &painter, pos2(r.right() + 6.0, row.center().y), Align2::LEFT_CENTER, "nicht erreichbar", egui::FontId::new(11.0, egui::FontFamily::Name(theme::ITALIC.into())), Color32::from_rgb(0xb4, 0x53, 0x09));
@@ -688,8 +688,8 @@ impl Rail {
             }
             // Seite aus der Seitenliste hierher ziehen: Abschnitt als Ziel hervorheben.
             if env.drag_page.is_some() && ui.rect_contains_pointer(vis) && !current {
-                painter.rect_filled(row, 0.0, p.accent_tint);
-                rect_stroke_inside(painter, row, 1.0, p.accent);
+                painter.rect_filled(row, theme::R_SM, p.accent_tint);
+                painter.rect_stroke(row, theme::R_SM, egui::Stroke::new(1.0, p.accent), egui::StrokeKind::Inside);
                 if ui.input(|i| i.pointer.any_released()) {
                     if let Some(file) = env.drag_page.take() {
                         actions.push(Action::MovePage(file, sec.path.clone()));

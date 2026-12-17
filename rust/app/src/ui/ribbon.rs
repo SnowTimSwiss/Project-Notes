@@ -100,6 +100,7 @@ impl Bar {
         } else if resp.hovered() && self.enabled {
             painter.rect_filled(r, 7.0, p.hover);
         }
+        super::widgets::focus_ring(ui, &resp, r, 7.0, p);
         let resp = if tip.is_empty() { resp } else { resp.tip(tip) };
         (r, resp)
     }
@@ -117,6 +118,7 @@ fn select_box(ui: &mut Ui, p: &theme::Palette, bar: &mut Bar, id: &str, w: f32, 
     painter.rect_filled(r, 7.0, if resp.hovered() && bar.enabled { p.surface2 } else { p.surface });
     text(ui, painter, pos2(r.left() + 10.0, r.center().y), Align2::LEFT_CENTER, label, theme::semibold(12.5), p.text);
     chevron(painter, pos2(r.right() - 11.0, r.center().y + 1.0), vec2(0.0, 1.0), 3.5, p.text);
+    super::widgets::focus_ring(ui, &resp, r, 7.0, p);
     resp.tip(tip)
 }
 
@@ -156,9 +158,9 @@ fn color_menu(ui: &mut Ui, p: &theme::Palette, bar: &mut Bar, id: &str, label: &
     }
     if wide {
         // Breite Knöpfe: Pfeil neben der Beschriftung, nicht in der Ecke.
-        text(ui, painter, pos2(r.right() - 8.0, r.center().y - 2.0), Align2::RIGHT_CENTER, "▾", theme::body(9.0), p.dim);
+        text(ui, painter, pos2(r.right() - 8.0, r.center().y - 2.0), Align2::RIGHT_CENTER, "▾", theme::body(11.0), p.dim);
     } else {
-        text(ui, painter, pos2(r.right() - 1.0, r.bottom()), Align2::RIGHT_BOTTOM, "▾", theme::body(8.0), p.dim);
+        text(ui, painter, pos2(r.right() - 1.0, r.bottom()), Align2::RIGHT_BOTTOM, "▾", theme::body(11.0), p.dim);
     }
     let mut picked = None;
     egui::Popup::menu(&resp).show(|ui| {
@@ -284,7 +286,7 @@ impl Ribbon {
                 painter.rect_filled(r, 6.0, p.accent_tint);
             }
             let (f, c) = match tab {
-                None => (theme::semibold(12.5), p.accent),
+                None => (theme::semibold(12.5), p.btn_fill(false)),
                 Some(_) if active => (theme::semibold(12.5), p.text),
                 Some(_) => (font.clone(), if resp.hovered() { p.text } else { p.dim }),
             };
@@ -380,8 +382,8 @@ impl Ribbon {
             let br = Rect::from_min_size(pos2(quick_start - 8.0 - w, tabs.top() + 4.0 + 4.0), vec2(w, tabs.height() - 16.0));
             let resp = ui.interact(br, ui.scope_id().with("recording-badge"), Sense::click()).tip(format!("Aufnahme läuft auf „{}“. Zum Stoppen klicken", rec.page_title));
             let bg = theme::mix_t(red, if resp.hovered() { 0.18 } else { 0.10 });
-            ui.painter().rect_filled(br, 0.0, bg);
-            ui.painter().rect_stroke(br, 0.0, (1.0, theme::mix_t(red, 0.35)), egui::StrokeKind::Inside);
+            ui.painter().rect_filled(br, theme::R_SM, bg);
+            ui.painter().rect_stroke(br, theme::R_SM, (1.0, theme::mix_t(red, 0.35)), egui::StrokeKind::Inside);
             // Pulsierender Punkt (recording-pulse 1.4 s)
             let t = ui.input(|i| i.time);
             let a = 0.55 + 0.45 * ((t * std::f64::consts::TAU / 1.4).cos() as f32 * 0.5 + 0.5);
@@ -451,7 +453,7 @@ impl Ribbon {
         if self.search.is_empty() && !focused {
             let kr = Rect::from_min_size(pos2(r.right() - 8.0 - 46.0, r.center().y - 9.0), vec2(46.0, 18.0));
             painter.rect_filled(kr, 4.0, p.paper);
-            text(ui, painter, kr.center(), Align2::CENTER_CENTER, "Strg F", theme::body(10.5), p.dim);
+            text(ui, painter, kr.center(), Align2::CENTER_CENTER, "Strg F", theme::body(11.5), p.dim);
         }
         let te_rect = Rect::from_min_max(pos2(r.left() + 35.0, r.top() + 4.0), pos2(r.right() - 60.0, r.bottom() - 4.0));
         let resp = ui.put(
@@ -593,13 +595,13 @@ impl Ribbon {
         }
         bar.x -= 4.0;
         let (r, resp) = bar.btn(ui, &p, "tag-more", 18.0, false, "Weitere Tags");
-        text(ui, ui.painter(), r.center(), Align2::CENTER_CENTER, "▾", theme::body(10.0), p.dim);
+        text(ui, ui.painter(), r.center(), Align2::CENTER_CENTER, "▾", theme::body(11.0), p.dim);
         egui::Popup::menu(&resp).show(|ui| {
             ui.set_min_width(210.0);
             for t in &TAGS {
                 let (rr, rresp) = ui.allocate_exact_size(vec2(210.0, 28.0), Sense::click());
                 if rresp.hovered() {
-                    ui.painter().rect_filled(rr, 0.0, p.surface2);
+                    ui.painter().rect_filled(rr, theme::R_SM, p.surface2);
                 }
                 tag_chip(ui, ui.painter(), pos2(rr.left() + 12.0 + 8.0, rr.center().y), 16.0, t);
                 text(ui, ui.painter(), pos2(rr.left() + 38.0, rr.center().y), Align2::LEFT_CENTER, t.label, theme::body(13.0), p.text);
