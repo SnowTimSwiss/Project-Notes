@@ -68,10 +68,9 @@ a local folder into Nextcloud.
 If a folder can't be reached right now, it's shown as *unreachable* and never silently recreated.
 Removing a storage location only takes it off the list. The files stay where they are.
 
-**Updates:** New versions download in the background. On Windows and with the AppImage they're
-installed when you quit. With deb and rpm you'll see an "Install and restart" notice, and since
+**Updates:** New versions download in the background. On Windows they're installed when you quit. With deb and rpm you'll see an "Install and restart" notice, and since
 that needs root, your system asks for your password. Flatpak updates come through your software
-manager, so the app only tells you that a new version exists.
+manager and Nix installs through your flake, so the app doesn't check for them.
 
 **Export:** Right-click a notebook, section or page and choose *Export as PDF*. A notebook can
 also be exported as a single `.projectnotes` file for sharing or backup. Double-click such a file,
@@ -124,8 +123,14 @@ is sent to that provider. With local Ollama, nothing leaves your computer.
 
 ## Installation
 
-Ready-made packages (rpm, deb, AppImage, Flatpak and a Windows installer) are attached to each
+Ready-made packages (rpm, deb, Flatpak and a Windows installer) are attached to each
 [GitHub release](https://github.com/SnowTimSwiss/Project-Notes/releases).
+
+On Nix or NixOS, run it straight from the repository, or add the flake to your configuration:
+
+```bash
+nix run github:SnowTimSwiss/Project-Notes
+```
 
 From version 27 on, Project Notes is written in Rust instead of Electron. Your notes, settings
 and the update path stay the same: an installed 26.x updates itself to 27 like any other update.
@@ -152,7 +157,7 @@ Where things live:
 
 - `rust/core/`: data model, vault, search, tags, archive, assistant providers, Office formats
 - `rust/app/`: window and pen input, user interface (egui), GPU ink, PDF, audio, updater
-- `rust/packaging/`: deb, rpm, AppImage, Windows installer and Flatpak
+- `rust/packaging/`: deb, rpm, Windows installer and Flatpak; `flake.nix` in the root builds the Nix package
 - `rust/PARITY.md`: feature-by-feature comparison with the Electron version
 - `flatpak/`, `build/`: desktop file, metainfo, MIME types and icons used by the packages
 

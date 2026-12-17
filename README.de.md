@@ -70,8 +70,8 @@ Ist ein Ordner gerade nicht erreichbar, wird er als *nicht erreichbar* angezeigt
 neu angelegt. Wenn du einen Speicherort entfernst, verschwindet er nur aus der Liste. Die Dateien
 bleiben, wo sie sind.
 
-**Updates:** Neue Versionen werden im Hintergrund heruntergeladen. Unter Windows und beim
-AppImage werden sie beim Beenden installiert. Bei deb und rpm erscheint der Hinweis «Installieren
+**Updates:** Neue Versionen werden im Hintergrund heruntergeladen. Unter Windows werden sie
+beim Beenden installiert. Bei deb und rpm erscheint der Hinweis «Installieren
 und neu starten». Weil dafür Root-Rechte nötig sind, fragt das System nach deinem Passwort.
 Flatpak-Updates kommen über die Software-Verwaltung, die App weist dann nur auf die neue Version
 hin.
@@ -129,8 +129,15 @@ verlässt nichts deinen Rechner.
 
 ## Installation
 
-Fertige Pakete (rpm, deb, AppImage, Flatpak und ein Windows-Installer) hängen an jedem
+Fertige Pakete (rpm, deb, Flatpak und ein Windows-Installer) hängen an jedem
 [GitHub-Release](https://github.com/SnowTimSwiss/Project-Notes/releases).
+
+Unter Nix und NixOS startest du die App direkt aus dem Repository oder nimmst das Flake in
+deine Konfiguration auf:
+
+```bash
+nix run github:SnowTimSwiss/Project-Notes
+```
 
 Ab Version 27 ist Project Notes in Rust statt mit Electron geschrieben. Notizen, Einstellungen und
 der Update-Weg bleiben gleich: Eine installierte 26.x aktualisiert sich wie bei jedem anderen
@@ -160,7 +167,7 @@ Wo was liegt:
 
 - `rust/core/`: Datenmodell, Vault, Suche, Tags, Archiv, Assistent-Anbieter, Office-Formate
 - `rust/app/`: Fenster und Stifteingabe, Oberfläche (egui), Tinte auf der GPU, PDF, Audio, Updater
-- `rust/packaging/`: deb, rpm, AppImage, Windows-Installer und Flatpak
+- `rust/packaging/`: deb, rpm, Windows-Installer und Flatpak; `flake.nix` im Hauptordner baut das Nix-Paket
 - `rust/PARITY.md`: Vergleich Funktion für Funktion mit der Electron-Fassung
 - `flatpak/`, `build/`: Desktop-Datei, Metainfo, MIME-Typen und Symbole für die Pakete
 

@@ -27,7 +27,7 @@ body:
     id: package
     attributes:
       label: Package type
-      options: [Windows installer, AppImage, deb, rpm, Flatpak, Built from source]
+      options: [Windows installer, deb, rpm, Flatpak, Nix, Built from source]
     validations:
       required: true
   - type: input

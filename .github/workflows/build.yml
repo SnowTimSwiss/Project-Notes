@@ -23,7 +23,7 @@ run-name: "Testbuild ${{ inputs.branch }} (${{ inputs.target }})"
 
 jobs:
   linux:
-    name: Linux (deb, rpm, AppImage)
+    name: Linux (deb, rpm)
     if: ${{ inputs.target == 'alle' || inputs.target == 'linux' }}
     runs-on: ubuntu-22.04
     steps:
@@ -36,20 +36,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libasound2-dev libxkbcommon-dev libwayland-dev pkg-config rpm
 
-      - name: Install appimagetool
-        run: |
-          curl -fsSL -o "$RUNNER_TEMP/appimagetool" https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
-          chmod +x "$RUNNER_TEMP/appimagetool"
-
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
 
-      - name: Build deb/rpm/AppImage
-        env:
-          APPIMAGETOOL: ${{ runner.temp }}/appimagetool
+      - name: Build deb/rpm
         run: rust/packaging/linux/build.sh rust/target/dist
 
       - name: Name for the download
@@ -64,7 +57,7 @@ jobs:
           path: |
             rust/target/dist/*.deb
             rust/target/dist/*.rpm
-            rust/target/dist/*.AppImage
+           
           if-no-files-found: error
 
   windows:

@@ -2,11 +2,11 @@
 //! electron-builder bei GitHub ablegt (latest.yml, latest-linux.yml mit SHA-512). Damit kann die
 //! Electron-Fassung auf diese Fassung aktualisieren, und diese sich selbst weiter.
 //!
-//! - Windows (NSIS) und AppImage: im Hintergrund laden, beim Beenden installieren; der Hinweis
+//! - Windows (NSIS): im Hintergrund laden, beim Beenden installieren; der Hinweis
 //!   bietet an, es sofort zu tun.
 //! - deb und rpm: im Hintergrund laden, auf Klick mit pkexec installieren (Passwortabfrage), mit
 //!   SHA-512-Prüfung durch root, danach Neustart anbieten.
-//! - Flatpak und alles andere: nur nachsehen und auf die neue Version hinweisen.
+//! - Flatpak, Nix und alles andere (Nix-Store-Pfade haben keine `package-type`-Datei): nur nachsehen und auf die neue Version hinweisen.
 
 use base64::Engine;
 use sha2::{Digest, Sha512};
@@ -67,7 +67,6 @@ impl Status {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Windows,
-    AppImage,
     Deb,
     Rpm,
     Flatpak,
@@ -86,9 +85,6 @@ pub fn install_kind() -> Kind {
     if std::env::var_os("FLATPAK_ID").is_some() {
         return Kind::Flatpak;
     }
-    if std::env::var_os("APPIMAGE").is_some() {
-        return Kind::AppImage;
-    }
     let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) else { return Kind::Other };
     for f in [dir.join("resources").join("package-type"), dir.join("package-type")] {
         if let Ok(t) = std::fs::read_to_string(&f) {
@@ -101,7 +97,6 @@ pub fn install_kind() -> Kind {
 fn kind_from(s: &str) -> Kind {
     match s {
         "nsis" | "windows" => Kind::Windows,
-        "appimage" => Kind::AppImage,
         "deb" => Kind::Deb,
         "rpm" => Kind::Rpm,
         "flatpak" => Kind::Flatpak,
@@ -111,7 +106,7 @@ fn kind_from(s: &str) -> Kind {
 
 impl Kind {
     fn self_updating(self) -> bool {
-        matches!(self, Kind::Windows | Kind::AppImage | Kind::Deb | Kind::Rpm)
+        matches!(self, Kind::Windows | Kind::Deb | Kind::Rpm)
     }
     fn needs_password(self) -> bool {
         matches!(self, Kind::Deb | Kind::Rpm)
@@ -122,7 +117,6 @@ impl Kind {
     fn ext(self) -> &'static str {
         match self {
             Kind::Windows => ".exe",
-            Kind::AppImage => ".AppImage",
             Kind::Deb => ".deb",
             Kind::Rpm => ".rpm",
             _ => "",
@@ -375,7 +369,7 @@ impl Updater {
     }
 
     /// „Installieren“ bzw. „Jetzt neu starten“. Liefert true, wenn die App jetzt beenden soll
-    /// (Windows/AppImage: die neue Version startet von selbst).
+    /// (Windows: die neue Version startet von selbst).
     pub fn install_now(&self) -> bool {
         let (status, file) = {
             let i = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -389,7 +383,7 @@ impl Updater {
                 std::thread::spawn(move || me.install_package(&version, &file));
                 false
             }
-            Kind::Windows | Kind::AppImage => {
+            Kind::Windows => {
                 let ok = self.install_self(&file, true).is_ok();
                 if ok {
                     // Nicht beim Beenden ein zweites Mal einspielen.
@@ -401,9 +395,9 @@ impl Updater {
         }
     }
 
-    /// Beim Beenden: ein geladenes Windows-/AppImage-Update einspielen (autoInstallOnAppQuit).
+    /// Beim Beenden: ein geladenes Windows-Update einspielen (autoInstallOnAppQuit).
     pub fn on_quit(&self) {
-        if !matches!(self.kind, Kind::Windows | Kind::AppImage) {
+        if self.kind != Kind::Windows {
             return;
         }
         let (status, file) = {
@@ -425,22 +419,6 @@ impl Updater {
                     cmd.arg("--force-run");
                 }
                 cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
-            }
-            Kind::AppImage => {
-                let target = PathBuf::from(std::env::var_os("APPIMAGE").ok_or("APPIMAGE fehlt")?);
-                let tmp = target.with_extension("update");
-                std::fs::copy(file, &tmp).map_err(|e| e.to_string())?;
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755));
-                }
-                std::fs::rename(&tmp, &target).map_err(|e| e.to_string())?;
-                let _ = std::fs::remove_file(file);
-                if run_after {
-                    relaunch_later(&target)?;
-                }
-                Ok(())
             }
             _ => Err("nicht unterstützt".into()),
         }
@@ -633,6 +611,7 @@ mod tests {
     }
 
     const OPENSSL_PUB: &str = "fSAKWm/sxtjus3YMw8wBb43hlPPBvQBt1+5mm+q2jYM=";
+    // Fester Testwert, mit dem Schlüssel signiert; der Dateiname darin ist beliebig.
     const OPENSSL_FEED: &str = "version: 27.0.1\nfiles:\n  - url: x.AppImage\n    sha512: abc==\n";
     const OPENSSL_SIG: &str = "C/vb6npYkMR+GY6BKoJsgV9k2b7uOgnHuSvnA+pihWjP1vjSJELhmYNkJmzoUU4/i+odCBIIkkaoq6rRTzCOCQ==";
 
@@ -652,7 +631,7 @@ mod tests {
 
     #[test]
     fn feed() {
-        let yml = "version: 27.0.1\nfiles:\n  - url: Project-Notes-27.0.1.AppImage\n    sha512: abc==\n    size: 10\n    blockMapSize: 5\n  - url: project-notes_27.0.1_amd64.deb\n    sha512: 'def=='\n    size: 20\npath: Project-Notes-27.0.1.AppImage\nsha512: abc==\nreleaseDate: '2026-12-11T10:00:00.000Z'\n";
+        let yml = "version: 27.0.1\nfiles:\n  - url: project-notes-27.0.1.rpm\n    sha512: abc==\n    size: 10\n    blockMapSize: 5\n  - url: project-notes_27.0.1_amd64.deb\n    sha512: 'def=='\n    size: 20\npath: project-notes-27.0.1.rpm\nsha512: abc==\nreleaseDate: '2026-12-11T10:00:00.000Z'\n";
         let (v, f) = parse_feed(yml);
         assert_eq!(v, "27.0.1");
         assert_eq!(f.len(), 2);

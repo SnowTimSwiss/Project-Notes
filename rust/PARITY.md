@@ -19,7 +19,7 @@ Legende: ✅ fertig · 🟡 teilweise · ⬜ offen
 - ✅ Datei-Ansicht (Informationen, Speicherorte, Assistent-Profile, Tastenkürzel)
 - ✅ Hinweiszeile, Willkommensbildschirm, Bestätigungsdialoge
 - ✅ Suche mit Ergebnisliste (Umlaut-/Tippfehler-tolerant, eigener Thread), Tag-Übersicht, Verknüpfungs-Auswahl (@ und Ctrl+K), PDF-Import-Dialog
-- ✅ Updates wie main/updater.ts: GitHub-Release, latest(-linux).yml, SHA-512, Download mit Fortschritt; AppImage/Windows beim Beenden oder „Jetzt neu starten“, deb/rpm per pkexec mit Prüfung durch root, Flatpak/sonst nur Hinweis. Hinweis unten links wie UpdateBanner.tsx. Getestet mit lokalem Release-Server (AppImage und deb)
+- ✅ Updates wie main/updater.ts: GitHub-Release, latest(-linux).yml, SHA-512, Download mit Fortschritt; Windows beim Beenden oder „Jetzt neu starten“, deb/rpm per pkexec mit Prüfung durch root, Flatpak/sonst nur Hinweis. Hinweis unten links wie UpdateBanner.tsx. Getestet mit lokalem Release-Server (AppImage und deb)
 
 ## Seite
 - ✅ Hintergrund liniert/Raster/Punkte, Pan, Zoom (Strg+Rad, Pinch), Bildlaufleisten
@@ -51,5 +51,5 @@ Legende: ✅ fertig · 🟡 teilweise · ⬜ offen
 - ✅ System-Dateidialoge (Öffnen, Speichern, Ordner) ohne das Fenster zu blockieren
 - ✅ PDF-Export (Seite, Abschnitt, Notizbuch): derselbe Zeichencode in ein unsichtbares GPU-Bild, A4-Blätter, JPEG 92, PDF-Aufbau wie main/pdf.ts
 - ✅ KI-Assistent: Panel (Verlauf, Werkzeugzeilen zum Aufklappen, Kurzbefehle, Modellwahl, „vorher fragen“, Rückfrage-Karte, „zurücknehmen“), alle 24 Werkzeuge, Ollama und OpenAI-kompatible Dienste, Rastern über die Offscreen-Fläche, Handschrift-Transkripte (.ink.json), Office-Bearbeitung, „Verbindung prüfen“ und „Assistent testen“. Mit nachgebautem Ollama-Server getestet, noch nicht mit einem echten Modell
-- ✅ Updater-kompatible Pakete (`rust/packaging/`): deb/rpm/AppImage mit `latest-linux.yml` (`linux/build.sh`), NSIS-Installer mit `latest.yml` (`windows/installer.nsi`, `build.ps1`), Flatpak im Freedesktop-SDK (`flatpak/`). Gleicher Paketname, Ort (`/opt/Project Notes`, `%LOCALAPPDATA%\Programs\project-notes`), gleiche Registry-GUID und Dateinamen wie electron-builder, damit die Electron-Fassung sich per Update hierher aktualisiert. Wechsel von einem Electron-deb (mit dessen echten Skripten) auf das neue deb getestet; NSIS nur mit makensis unter Linux gebaut, nicht unter Windows ausgeführt
+- ✅ Updater-kompatible Pakete (`rust/packaging/`): deb/rpm mit `latest-linux.yml` (`linux/build.sh`), NSIS-Installer mit `latest.yml` (`windows/installer.nsi`, `build.ps1`), Flatpak im Freedesktop-SDK (`flatpak/`). Gleicher Paketname, Ort (`/opt/Project Notes`, `%LOCALAPPDATA%\Programs\project-notes`), gleiche Registry-GUID und Dateinamen wie electron-builder, damit die Electron-Fassung sich per Update hierher aktualisiert. Wechsel von einem Electron-deb (mit dessen echten Skripten) auf das neue deb getestet; NSIS nur mit makensis unter Linux gebaut, nicht unter Windows ausgeführt
 - ✅ Release-Workflow baut die Rust-Fassung; eigener Workflow für Build und Tests (Linux, Windows)

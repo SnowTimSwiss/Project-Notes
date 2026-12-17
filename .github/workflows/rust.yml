@@ -2,9 +2,9 @@ name: Rust
 
 on:
   push:
-    paths: ['rust/**', '.github/workflows/rust.yml']
+    paths: ['rust/**', 'flake.nix', 'flake.lock', '.github/workflows/rust.yml']
   pull_request:
-    paths: ['rust/**', '.github/workflows/rust.yml']
+    paths: ['rust/**', 'flake.nix', 'flake.lock', '.github/workflows/rust.yml']
 
 jobs:
   test:
@@ -28,3 +28,14 @@ jobs:
       - name: Test
         working-directory: rust
         run: cargo test --locked
+
+  nix:
+    name: Nix build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - name: Build flake
+        run: nix build .#project-notes -L
+      - name: Check start
+        run: test -x result/bin/project-notes && test -f result/share/applications/ch.tim.projectnotes.desktop
