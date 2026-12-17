@@ -38,7 +38,7 @@ You're welcome to contribute with AI help. The same rules apply as for any other
    "drafted with an AI assistant, reviewed and tested by me".
 2. **Understand what you submit.** You need to be able to explain every change. Don't submit code
    you haven't read.
-3. **Test it.** Run `npm run typecheck` and try the change in the running app.
+3. **Test it.** Run `cargo test` (in `rust/`) and try the change in the running app.
 4. **You're responsible for it.** By submitting, you confirm that you have the right to
    contribute the code under GPL-3.0-or-later and that it doesn't copy code under an
    incompatible licence.

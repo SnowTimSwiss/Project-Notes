@@ -1,11 +1,3 @@
-# Dependencies
-node_modules/
-
-# Electron/Vite build output
-out/
-dist/
-release/
-.vite/
 
 # Local environment and secrets
 .env
