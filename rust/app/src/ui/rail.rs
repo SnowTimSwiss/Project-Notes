@@ -466,8 +466,9 @@ impl Rail {
             if sp.available && open {
                 let nbs: Vec<NotebookNode> = st.tree.notebooks.iter().filter(|nb| nb.space_id == sp.id).cloned().collect();
                 if nbs.is_empty() {
+                    let label = if st.loading() { "wird geladen …" } else { "noch kein Notizbuch" };
                     let it = egui::FontId::new(12.0, egui::FontFamily::Name(theme::ITALIC.into()));
-                    text(ui, &painter, pos2(x0 + RAIL_X1, y + 4.0), Align2::LEFT_TOP, "noch kein Notizbuch", it, p.dim);
+                    text(ui, &painter, pos2(x0 + RAIL_X1, y + 4.0), Align2::LEFT_TOP, label, it, p.dim);
                     y += 26.0;
                 }
                 // Umsortieren: die anderen Notizbücher machen Platz (siehe dnd.rs).

@@ -376,7 +376,7 @@ pub struct SpaceInfo {
     pub available: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct VaultTree {
     pub spaces: Vec<SpaceInfo>,
     pub notebooks: Vec<NotebookNode>,

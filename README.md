@@ -33,6 +33,7 @@ machine via [Ollama](https://ollama.com), or through any OpenAI-compatible API.
 - **Assistant** in the right-hand column. Ask it questions, let it search or let it make changes
   (more below).
 - **Undo** for everything the app does, including whatever the assistant changed.
+- **Version history** per page: right-click a page to restore an earlier state or open it as a copy.
 
 ## How notes are stored
 
@@ -46,6 +47,7 @@ Vault/
       Derivatives.ink.json   ← recognised handwriting (derived, safe to delete)
       .strokes/<page-id>/    ← the page's strokes, in chunks of 250 strokes
       assets/                ← images, PDFs, attachments, content-addressed
+      .history/<page-id>/    ← earlier versions of a page (safe to delete)
   .trash/                    ← deleted items, by timestamp
 ```
 
@@ -58,6 +60,10 @@ converted the next time they're saved.
 Pages **must** be inside a section. A file placed directly in a notebook folder won't show up in
 the app. All writes are atomic, and if the same page was changed on two devices, the app creates
 a conflict copy instead of overwriting anything.
+
+While you edit, the app keeps the previous state about every ten minutes. Versions are thinned out
+over time (all from the last day, then one per day, then one per week) and are left out of
+exported notebooks.
 
 A **storage location** is one such `Vault/` folder. You can add several, for example one in
 Nextcloud and one on a company server (*File → Storage locations*). Notebooks from all locations

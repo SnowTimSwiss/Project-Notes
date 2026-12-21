@@ -16,6 +16,7 @@ pub mod rail;
 pub mod ribbon;
 pub mod pdf;
 pub mod export_pdf;
+pub mod history;
 pub mod import;
 pub mod richtext;
 pub mod search;
@@ -93,6 +94,8 @@ pub struct Env {
     pub archive: Option<ArchiveReq>,
     /// PDF-Export aus einem Kontextmenü.
     pub export_pdf: Option<export_pdf::Scope>,
+    /// Versionsverlauf einer Seite öffnen (Datei, Titel).
+    pub show_history: Option<(String, String)>,
     /// Assistent: Text ins Eingabefeld setzen bzw. gleich fragen (Kontextmenü der Fläche).
     pub ai_compose: Option<String>,
     pub ai_quick: Option<String>,
@@ -111,6 +114,7 @@ pub struct App {
     env: Env,
     ribbon: ribbon::Ribbon,
     linkpicker: linkpicker::LinkPicker,
+    history: Option<history::HistoryDialog>,
     /// Offene Nachfrage beim Einfügen eines PDFs.
     import_prompt: Option<import::ImportPrompt>,
     /// Laufender Dateidialog („Datei einfügen“).
@@ -128,6 +132,8 @@ pub struct App {
     ctx: egui::Context,
     recorder: Option<crate::audio::Recorder>,
     watcher: Option<crate::watcher::Watcher>,
+    /// Ein Dateiwächter, der gerade im Hintergrund eingerichtet wird.
+    watcher_starting: Option<std::sync::mpsc::Receiver<crate::watcher::Watcher>>,
     tagspanel: tagspanel::TagsPanel,
     rail: rail::Rail,
     pages: pagelist::PageList,
@@ -145,6 +151,8 @@ impl App {
         crate::mark("Schriften");
         let mut st = State::new();
         crate::mark("State::new");
+        let c = ctx.clone();
+        st.start_loading(move || c.request_repaint());
         crate::secrets::init(&st.settings);
         crate::shell::set_pen_device(st.settings.ui("penDevice").and_then(|v| v.as_str()).map(String::from));
         // Ist die App beim letzten Mal abgestürzt (Marke aus on_crash), einmal darauf hinweisen.
@@ -167,6 +175,7 @@ impl App {
                 toggle_recording: false,
                 archive: None,
                 export_pdf: None,
+                show_history: None,
                 ai_compose: None,
                 ai_quick: None,
                 format: None,
@@ -176,6 +185,7 @@ impl App {
             },
             st,
             linkpicker: Default::default(),
+            history: None,
             import_prompt: None,
             jobs: Vec::new(),
             instance: None,
@@ -191,6 +201,7 @@ impl App {
             ctx: ctx.clone(),
             recorder: None,
             watcher: None,
+            watcher_starting: None,
             tagspanel: Default::default(),
             ribbon: ribbon::Ribbon { searcher: Some(search::Searcher::new(ctx)), ..Default::default() },
             rail: rail::Rail::default(),
@@ -317,6 +328,8 @@ impl App {
         ];
         let msg = if self.st.spaces.is_empty() {
             "Wähle zuerst einen Ordner für deine Notizen. Ein synchronisierter Ordner macht sie auf allen Geräten verfügbar."
+        } else if self.st.loading() {
+            "Deine Notizen werden geladen …"
         } else {
             "Lege links ein Notizbuch mit einem Abschnitt an und öffne dann eine Seite."
         };
@@ -670,9 +683,21 @@ impl App {
     /// Dateiwächter an die Speicherorte anpassen und seine Meldungen verarbeiten (App.tsx).
     fn watch_vault(&mut self) {
         let roots = self.st.vault.space_roots();
-        if self.watcher.as_ref().map(|w| w.targets != roots).unwrap_or(true) {
+        // Das Einrichten geht unter Linux durch alle Ordner: auf einem Netzlaufwerk dauert das,
+        // deshalb in einem eigenen Thread.
+        if let Some(w) = self.watcher_starting.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.watcher = Some(w);
+            self.watcher_starting = None;
+        }
+        if self.watcher_starting.is_none() && self.watcher.as_ref().map(|w| w.targets != roots).unwrap_or(true) {
             let ctx = self.ctx.clone();
-            self.watcher = Some(crate::watcher::Watcher::start(roots, move || ctx.request_repaint()));
+            let (tx, rx) = std::sync::mpsc::channel();
+            self.watcher_starting = Some(rx);
+            std::thread::spawn(move || {
+                let wake = ctx.clone();
+                let _ = tx.send(crate::watcher::Watcher::start(roots, move || wake.request_repaint()));
+                ctx.request_repaint();
+            });
         }
         let Some(w) = &self.watcher else { return };
         let changes: Vec<_> = w.rx.try_iter().collect();
@@ -1019,6 +1044,7 @@ impl ShellApp for App {
     }
 
     fn update(&mut self, ui: &mut Ui, pen: &[PenEvent], out: &mut FrameOutput) {
+        self.st.poll_loading();
         // Nur Debug-Builds: F12 mit PN_DEBUG_PANIC=1 löst einen Absturz aus, um
         // crash.log und das Notspeichern zu prüfen.
         #[cfg(debug_assertions)]
@@ -1235,6 +1261,14 @@ impl ShellApp for App {
         if self.st.backstage.is_some() {
             self.backstage.show(ui, &mut self.st, &mut self.env, body);
         }
+        if let Some((file, title)) = self.env.show_history.take() {
+            self.history = Some(history::HistoryDialog::open(&mut self.st, file, title));
+        }
+        if let Some(h) = &mut self.history {
+            if !h.show(ui, &mut self.st, &self.env) {
+                self.history = None;
+            }
+        }
         self.update_banner(ui);
         self.confirm_dialog(ui);
 
@@ -1332,6 +1366,9 @@ impl ShellApp for App {
 
     fn on_exit(&mut self) {
         self.st.save();
+        if !self.st.loading() {
+            self.st.save_tree_cache();
+        }
         self.updates.on_quit();
     }
 

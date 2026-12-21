@@ -37,7 +37,8 @@ fn list_files(root: &Path, dir: &str, out: &mut Vec<FileEntry>) -> Result<()> {
         let rel = if dir.is_empty() { name.clone() } else { format!("{dir}/{name}") };
         let ft = e.file_type()?;
         if ft.is_dir() {
-            if name != ".trash" {
+            // Kein Papierkorb und kein Versionsverlauf: beim Weitergeben soll nichts Gelöschtes mitgehen.
+            if name != ".trash" && name != crate::history::HISTORY_DIR {
                 list_files(root, &rel, out)?;
             }
         } else if ft.is_file() {
