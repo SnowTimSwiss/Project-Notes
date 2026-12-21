@@ -35,6 +35,7 @@ enum Action {
     Trash(String, String),
     Reorder(String, String),
     ExportPdf(String, String),
+    History(String, String),
 }
 
 impl PageList {
@@ -166,6 +167,10 @@ impl PageList {
                     self.renaming = Some((pg.file.clone(), pg.title.clone()));
                     ui.close();
                 }
+                if menu_item(ui, "Versionsverlauf …", false, &p) {
+                    actions.push(Action::History(pg.file.clone(), pg.title.clone()));
+                    ui.close();
+                }
                 if menu_item(ui, "Als PDF exportieren …", false, &p) {
                     actions.push(Action::ExportPdf(pg.file.clone(), pg.title.clone()));
                     ui.close();
@@ -235,6 +240,7 @@ impl PageList {
                     let sibs: Vec<String> = section.pages.iter().map(|p| p.file.clone()).collect();
                     st.set_order(&section.path, reorder(&sibs, &from, &target));
                 }
+                Action::History(file, title) => env.show_history = Some((file, title)),
                 Action::ExportPdf(file, title) => env.export_pdf = Some(super::export_pdf::Scope::Page { file, title }),
             }
         }

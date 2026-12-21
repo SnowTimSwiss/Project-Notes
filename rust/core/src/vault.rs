@@ -102,6 +102,40 @@ fn order_by(mut names: Vec<String>, order: Option<&Vec<String>>) -> Vec<String> 
     }
 }
 
+/// `f` für jeden Eintrag, in mehreren Threads und in der ursprünglichen Reihenfolge. Auf einem
+/// Netzlaufwerk kostet jede Anfrage Wartezeit; gleichzeitig gestellt, überlappen sie sich.
+fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    const THREADS: usize = 8;
+    if items.len() < 2 {
+        return items.iter().map(f).collect();
+    }
+    let size = items.len().div_ceil(THREADS);
+    std::thread::scope(|s| {
+        let parts: Vec<_> = items.chunks(size).map(|c| s.spawn(|| c.iter().map(&f).collect::<Vec<_>>())).collect();
+        parts.into_iter().flat_map(|h| h.join().unwrap_or_else(|p| std::panic::resume_unwind(p))).collect()
+    })
+}
+
+/// Ordner? Verknüpfungen werden verfolgt, alles andere weiss der Verzeichniseintrag schon.
+fn is_dir_entry(e: &std::fs::DirEntry) -> bool {
+    match e.file_type() {
+        Ok(t) if !t.is_symlink() => t.is_dir(),
+        _ => e.path().is_dir(),
+    }
+}
+
+fn entry_mtime_ms(e: &std::fs::DirEntry) -> f64 {
+    match e.metadata() {
+        Ok(m) if !m.file_type().is_symlink() => m
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs_f64() * 1000.0)
+            .unwrap_or(0.0),
+        _ => mtime_ms(&e.path()).unwrap_or(0.0),
+    }
+}
+
 fn subdirs(dir: &Path) -> Vec<String> {
     let mut out = Vec::new();
     if let Ok(rd) = std::fs::read_dir(dir) {
@@ -110,7 +144,7 @@ fn subdirs(dir: &Path) -> Vec<String> {
             if n.starts_with('.') || n == "assets" {
                 continue;
             }
-            if e.path().is_dir() {
+            if is_dir_entry(&e) {
                 out.push(n);
             }
         }
@@ -150,6 +184,16 @@ impl Vault {
                 let path = absolutize(Path::new(&e.path));
                 Space { id: e.id.clone(), name: e.name.clone(), available: path.is_dir(), path }
             })
+            .collect();
+    }
+
+    /// Wie [`Self::configure_spaces`], aber ohne auf die Platte zu schauen: beim Start darf ein
+    /// langsames oder fehlendes Netzlaufwerk das Fenster nicht aufhalten. Ob ein Speicherort
+    /// erreichbar ist, klärt erst das nächste [`Self::read_tree`].
+    pub fn configure_spaces_lazy(&mut self, entries: &[SpaceEntry]) {
+        self.spaces = entries
+            .iter()
+            .map(|e| Space { id: e.id.clone(), name: e.name.clone(), available: true, path: absolutize(Path::new(&e.path)) })
             .collect();
     }
 
@@ -261,10 +305,22 @@ impl Vault {
     fn read_section(&self, dir: &Path, depth: usize) -> SectionNode {
         let _ = ensure_local(&dir.join(".section.json"), 5_000);
         let meta: Meta = read_json(&dir.join(".section.json")).unwrap_or_default();
+        // Ein einziges Auflisten liefert Namen und Unterordner; die Änderungszeit kommt aus dem
+        // Verzeichniseintrag (unter Windows ohne zusätzliche Anfrage ans Laufwerk).
         let mut names = Vec::new();
+        let mut dirs = Vec::new();
+        let mut modified = std::collections::HashMap::new();
         if let Ok(rd) = std::fs::read_dir(dir) {
             for e in rd.flatten() {
-                names.push(e.file_name().to_string_lossy().to_string());
+                let n = e.file_name().to_string_lossy().to_string();
+                if is_dir_entry(&e) {
+                    if !n.starts_with('.') && n != "assets" {
+                        dirs.push(n.clone());
+                    }
+                } else if n.ends_with(PAGE_SUFFIX) {
+                    modified.insert(n.clone(), entry_mtime_ms(&e));
+                }
+                names.push(n);
             }
         }
         for f in &names {
@@ -283,15 +339,12 @@ impl Vault {
                 Some(PageRef {
                     title: f[..f.len() - PAGE_SUFFIX.len()].to_string(),
                     file: self.rel(&p).ok()?,
-                    modified: mtime_ms(&p).unwrap_or(0.0),
+                    modified: modified.get(f).copied().unwrap_or(0.0),
                 })
             })
             .collect();
         let sections = if depth < MAX_SECTION_DEPTH {
-            order_by(subdirs(dir), meta.section_order.as_ref())
-                .iter()
-                .map(|n| self.read_section(&dir.join(n), depth + 1))
-                .collect()
+            par_map(&order_by(dirs, meta.section_order.as_ref()), |n| self.read_section(&dir.join(n), depth + 1))
         } else {
             Vec::new()
         };
@@ -307,16 +360,11 @@ impl Vault {
     fn read_space_notebooks(&self, space: &Space) -> Vec<NotebookNode> {
         let _ = ensure_local(&space.path.join("vault.json"), 5_000);
         let vmeta: Meta = read_json(&space.path.join("vault.json")).unwrap_or_default();
-        order_by(subdirs(&space.path), vmeta.notebook_order.as_ref())
-            .into_iter()
-            .map(|nb| {
-                let nb_dir = space.path.join(&nb);
+        par_map(&order_by(subdirs(&space.path), vmeta.notebook_order.as_ref()), |nb| {
+                let nb_dir = space.path.join(nb);
                 let _ = ensure_local(&nb_dir.join(".notebook.json"), 5_000);
                 let meta: Meta = read_json(&nb_dir.join(".notebook.json")).unwrap_or_default();
-                let sections = order_by(subdirs(&nb_dir), meta.section_order.as_ref())
-                    .iter()
-                    .map(|s| self.read_section(&nb_dir.join(s), 1))
-                    .collect();
+                let sections = par_map(&order_by(subdirs(&nb_dir), meta.section_order.as_ref()), |s| self.read_section(&nb_dir.join(s), 1));
                 NotebookNode {
                     name: nb.clone(),
                     path: self.rel(&nb_dir).unwrap_or_default(),
@@ -325,8 +373,7 @@ impl Vault {
                     space_name: space.name.clone(),
                     sections,
                 }
-            })
-            .collect()
+        })
     }
 
     pub fn read_tree(&mut self) -> VaultTree {
@@ -423,11 +470,64 @@ impl Vault {
         if page.id.is_empty() {
             page.id = ulid::Ulid::generate().to_string();
         }
+        // Vor dem Überschreiben den bisherigen Stand in den Verlauf legen (höchstens alle paar
+        // Minuten). Ein Fehler dabei darf das Speichern nicht verhindern.
+        let _ = self.record_version(&path, &page.id, false);
         let files = self.ink.write_strokes(&path, &page.id, upserts, removes, || Self::inline_strokes(&path))?;
         written.extend(files);
         written.push(path.clone());
         write_atomic(&path, &page_json(&page, &file_title(&path))?)?;
         Ok(SaveResult { mtime_ms: mtime_ms(&path).unwrap_or(0.0), conflict_file, id: Some(page.id) })
+    }
+
+    /// Der Stand auf der Platte, mit allen Strichen. Liest mit eigenem Tintenspeicher, damit das
+    /// Merken des Speicherns unberührt bleibt.
+    fn page_on_disk(&self, path: &Path, page_id: &str) -> Option<Page> {
+        let raw = std::fs::read_to_string(path).ok()?;
+        let mut page = parse_page(&raw).ok()?;
+        if page.id != page_id {
+            return None;
+        }
+        let inline = std::mem::take(&mut page.strokes);
+        page.strokes = InkStore::new("reader").read_strokes(path, page_id, inline);
+        Some(page)
+    }
+
+    fn record_version(&self, path: &Path, page_id: &str, force: bool) -> Result<bool> {
+        let now = chrono::Utc::now().timestamp_millis();
+        crate::history::record(path, page_id, self.ink.device(), now, force, || self.page_on_disk(path, page_id))
+    }
+
+    /// Den gespeicherten Stand sofort als Version festhalten (vor dem Wiederherstellen).
+    pub fn snapshot_now(&self, rel: &str) -> Result<()> {
+        let path = self.abs(rel)?;
+        if let Some(id) = peek_page_id(&path) {
+            self.record_version(&path, &id, true)?;
+        }
+        Ok(())
+    }
+
+    /// Frühere Versionen einer Seite, neueste zuerst.
+    pub fn versions(&self, rel: &str) -> Vec<crate::history::VersionInfo> {
+        let Ok(path) = self.abs(rel) else { return Vec::new() };
+        peek_page_id(&path).map(|id| crate::history::list(&path, &id)).unwrap_or_default()
+    }
+
+    pub fn load_version(&self, rel: &str, version: &str) -> Result<Page> {
+        let base = self.read_page(rel, false)?.page;
+        crate::history::load(&self.abs(rel)?, &base.id, version, &base)
+    }
+
+    /// Eine frühere Version als eigene Seite neben das Original legen.
+    pub fn copy_version(&self, rel: &str, version: &str, title: &str) -> Result<String> {
+        let mut page = self.load_version(rel, version)?;
+        let section = rel.rsplit_once('/').map(|(a, _)| a).ok_or_else(|| anyhow!("Ungültiger Pfad: {rel}"))?;
+        let file = unique_path(&self.abs(section)?, &sanitize_name(title), PAGE_SUFFIX);
+        page.id = ulid::Ulid::generate().to_string();
+        page.title = file_title(&file);
+        let new_rel = self.rel(&file)?;
+        self.write_page(&new_rel, &page, None, &mut Vec::new())?;
+        Ok(new_rel)
     }
 
     /// Speichert eine vollständige Seite: Unterschied zu den Häppchen wird hier ermittelt.
@@ -458,6 +558,7 @@ impl Vault {
             }
         }
         let _ = self.ink.move_strokes(from_page, to_page, &id, share);
+        crate::history::carry(from_page, to_page, &id, share);
         self.ink.forget(from_page, &id);
     }
 

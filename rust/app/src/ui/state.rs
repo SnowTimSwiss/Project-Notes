@@ -91,6 +91,36 @@ pub struct RecordingInfo {
     pub started: std::time::Instant,
 }
 
+/// Was beim Start im Hintergrund vom (vielleicht langsamen) Laufwerk kommt.
+enum StartupMsg {
+    Tree(VaultTree),
+    Page(Box<anyhow::Result<pn_core::types::LoadedPage>>),
+}
+
+struct Startup {
+    rx: std::sync::mpsc::Receiver<StartupMsg>,
+    /// Inzwischen wurde der Baum direkt neu gelesen: das Ergebnis vom Start ist veraltet.
+    tree_stale: bool,
+    tree_done: bool,
+    page_done: bool,
+}
+
+/// Zuletzt gelesener Baum, damit die Spalten beim Start sofort gefüllt sind.
+fn tree_cache_file() -> std::path::PathBuf {
+    pn_core::platform::user_data_dir().join("tree-cache.json")
+}
+
+fn load_tree_cache(entries: &[SpaceEntry]) -> VaultTree {
+    let mut tree: VaultTree = pn_core::fsutil::read_json(&tree_cache_file()).unwrap_or_default();
+    // Nur Speicherorte, die noch eingerichtet sind, mit dem heutigen Namen.
+    tree.spaces = entries
+        .iter()
+        .map(|e| SpaceInfo { id: e.id.clone(), name: e.name.clone(), path: e.path.clone(), available: true })
+        .collect();
+    tree.notebooks.retain(|n| entries.iter().any(|e| e.id == n.space_id && n.path.starts_with(&format!("{}/", e.id))));
+    tree
+}
+
 pub struct State {
     pub settings: Settings,
     pub vault: Vault,
@@ -142,6 +172,9 @@ pub struct State {
     pub undo_stack: Vec<Vec<Op>>,
     pub redo_stack: Vec<Vec<Op>>,
 
+    startup: Option<Startup>,
+    /// Zuletzt offene Seite, solange sie noch geladen wird.
+    pending_page: Option<String>,
     save_due: Option<Instant>,
     /// Striche, wie sie zuletzt auf der Platte standen (für das Delta beim Speichern).
     saved_ink: Option<(String, Vec<Arc<Stroke>>)>,
@@ -177,10 +210,7 @@ impl State {
         let device = settings.device_tag();
         let entries = settings.space_entries();
         let mut vault = Vault::new(&device);
-        vault.configure_spaces(&entries);
-        for e in &entries {
-            let _ = Vault::init_space(std::path::Path::new(&e.path));
-        }
+        vault.configure_spaces_lazy(&entries);
         let prefs = settings.ui("prefs").cloned().unwrap_or(json!({}));
         let last = settings.ui("lastOpen").cloned().unwrap_or(json!({}));
         let viewports: HashMap<String, Viewport> = settings
@@ -242,6 +272,8 @@ impl State {
             viewport: Viewport::default(),
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
+            startup: None,
+            pending_page: None,
             save_due: None,
             saved_ink: None,
             viewports,
@@ -258,13 +290,87 @@ impl State {
             settings,
             vault,
         };
-        st.refresh_tree();
-        if let Some(file) = last.get("file").and_then(|v| v.as_str()) {
-            if st.open_page(file).is_err() {
-                st.remember_last();
+        st.tree = load_tree_cache(&entries);
+        st.spaces = st.tree.spaces.clone();
+        st.pending_page = last.get("file").and_then(|v| v.as_str()).map(String::from);
+        st
+    }
+
+    /// Baum und zuletzt offene Seite im Hintergrund lesen. `wake` weckt die Oberfläche.
+    pub fn start_loading(&mut self, wake: impl Fn() + Send + Sync + 'static) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let wake = Arc::new(wake);
+        let entries = self.space_entries();
+        let mut vault = self.vault.shared();
+        let (tx2, wake2) = (tx.clone(), wake.clone());
+        let _ = std::thread::Builder::new().name("start-baum".into()).spawn(move || {
+            for e in &entries {
+                let _ = Vault::init_space(std::path::Path::new(&e.path));
+            }
+            let _ = tx2.send(StartupMsg::Tree(vault.read_tree()));
+            wake2();
+        });
+        let page = self.pending_page.clone();
+        if let Some(file) = page.clone() {
+            let vault = self.vault.shared();
+            let _ = std::thread::Builder::new().name("start-seite".into()).spawn(move || {
+                let _ = tx.send(StartupMsg::Page(Box::new(vault.read_page(&file, true))));
+                wake();
+            });
+        }
+        self.startup = Some(Startup { rx, tree_stale: false, tree_done: false, page_done: page.is_none() });
+        // Tests erwarten den geladenen Stand sofort.
+        if cfg!(test) {
+            while self.startup.is_some() {
+                std::thread::sleep(Duration::from_millis(5));
+                self.poll_loading();
             }
         }
-        st
+    }
+
+    /// Läuft das Einlesen beim Start noch?
+    pub fn loading(&self) -> bool {
+        self.startup.as_ref().map(|s| !s.tree_done).unwrap_or(false)
+    }
+
+    /// Ergebnisse vom Start übernehmen (jedes Bild aufrufen).
+    pub fn poll_loading(&mut self) {
+        let Some(mut startup) = self.startup.take() else { return };
+        loop {
+            match startup.rx.try_recv() {
+                Ok(StartupMsg::Tree(tree)) => {
+                    startup.tree_done = true;
+                    crate::mark("Baum gelesen");
+                    if !startup.tree_stale {
+                        self.tree = tree;
+                        self.spaces = self.tree.spaces.clone();
+                        self.save_tree_cache();
+                    }
+                }
+                Ok(StartupMsg::Page(res)) => {
+                    startup.page_done = true;
+                    crate::mark("Seite gelesen");
+                    // Nicht übernehmen, wenn inzwischen selbst eine Seite geöffnet wurde.
+                    if self.pending_page.take().is_some() && self.current_file.is_none() {
+                        match *res {
+                            Ok(loaded) => self.show_loaded(loaded),
+                            Err(_) => self.remember_last(),
+                        }
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => return,
+            }
+        }
+        if !(startup.tree_done && startup.page_done) {
+            self.startup = Some(startup);
+        }
+    }
+
+    pub fn save_tree_cache(&self) {
+        if let Ok(json) = serde_json::to_string(&self.tree) {
+            let _ = pn_core::fsutil::write_atomic(&tree_cache_file(), &json);
+        }
     }
 
     /* ---------- Einstellungen ---------- */
@@ -296,7 +402,8 @@ impl State {
     }
 
     fn remember_last(&mut self) {
-        let v = json!({"file": self.current_file, "notebook": self.active_notebook, "section": self.active_section});
+        let file = self.current_file.as_ref().or(self.pending_page.as_ref());
+        let v = json!({"file": file, "notebook": self.active_notebook, "section": self.active_section});
         self.settings.set_ui("lastOpen", v);
     }
 
@@ -308,6 +415,9 @@ impl State {
     /* ---------- Speicherorte und Baum ---------- */
 
     pub fn refresh_tree(&mut self) {
+        if let Some(s) = &mut self.startup {
+            s.tree_stale = true;
+        }
         self.tree = self.vault.read_tree();
         self.spaces = self.tree.spaces.clone();
     }
@@ -379,6 +489,12 @@ impl State {
             self.save();
         }
         let loaded = self.vault.read_page(file, true)?;
+        self.pending_page = None;
+        self.show_loaded(loaded);
+        Ok(())
+    }
+
+    fn show_loaded(&mut self, loaded: pn_core::types::LoadedPage) {
         let parts: Vec<&str> = loaded.file.split('/').collect();
         let doc = Doc::from_page(loaded.page);
         self.saved_ink = if doc.page.id.is_empty() { None } else { Some((doc.page.id.clone(), doc.strokes.clone())) };
@@ -400,7 +516,6 @@ impl State {
             self.set_notice("Diese Seite wurde mit einer neueren Version von Project Notes gespeichert. Bitte aktualisiere die App, damit nichts verloren geht.", None);
         }
         self.remember_last();
-        Ok(())
     }
 
     /// Ein leerer Textblock, der gerade bearbeitet wird, verschwindet beim Verlassen der Seite
@@ -427,6 +542,53 @@ impl State {
             self.dirty = false;
             self.undo_stack.clear();
             self.redo_stack.clear();
+        }
+    }
+
+    /// Eine frühere Version in die Seite übernehmen. Der jetzige Stand kommt vorher in den
+    /// Verlauf, und Strg+Z macht das Wiederherstellen rückgängig.
+    pub fn restore_version(&mut self, file: &str, version: &str) {
+        if self.current_file.as_deref() != Some(file) {
+            if let Err(e) = self.open_page(file) {
+                self.set_notice(&format!("Seite konnte nicht geöffnet werden: {e}"), None);
+                return;
+            }
+        }
+        self.editing_id = None;
+        self.save();
+        let loaded = self.vault.snapshot_now(file).and_then(|_| self.vault.load_version(file, version));
+        let page = match loaded {
+            Ok(p) => p,
+            Err(e) => {
+                self.set_notice(&format!("Wiederherstellen fehlgeschlagen: {e}"), None);
+                return;
+            }
+        };
+        let Some(doc) = self.doc.as_mut() else { return };
+        doc.page.background = page.background;
+        doc.page.foreign = page.foreign;
+        let mut ops: Vec<Op> = doc.page.elements.iter().cloned().map(Op::DelEl).collect();
+        ops.extend(doc.strokes.iter().cloned().map(Op::DelStroke));
+        ops.extend(page.elements.into_iter().map(Op::AddEl));
+        ops.extend(page.strokes.into_iter().map(|s| Op::AddStroke(Arc::new(s))));
+        self.selection.clear();
+        self.selected_strokes.clear();
+        if ops.is_empty() {
+            self.touch();
+        } else {
+            self.commit(ops);
+        }
+        self.save();
+        self.set_notice("Version wiederhergestellt. Mit Strg+Z machst du das rückgängig.", None);
+    }
+
+    pub fn copy_version(&mut self, file: &str, version: &str, title: &str) {
+        match self.vault.copy_version(file, version, title) {
+            Ok(next) => {
+                self.refresh_tree();
+                let _ = self.open_page(&next);
+            }
+            Err(e) => self.set_notice(&format!("Kopie konnte nicht angelegt werden: {e}"), None),
         }
     }
 

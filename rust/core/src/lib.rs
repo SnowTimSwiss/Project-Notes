@@ -1,6 +1,7 @@
 //! Kern von Project Notes: Datenmodell, Vault, Suche, Tags — ohne Oberfläche.
 
 pub mod fsutil;
+pub mod history;
 pub mod inkstore;
 pub mod localstorage;
 pub mod placeholders;
