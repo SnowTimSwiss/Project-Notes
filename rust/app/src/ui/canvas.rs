@@ -178,7 +178,12 @@ pub struct Canvas {
     pen_hover: bool,
     space_down: bool,
     texts: HashMap<String, TextCache>,
+    /// Zoom des letzten Bilds und seit wann er sich nicht mehr geändert hat.
+    zoom_seen: f32,
+    zoom_since: f64,
+    zoom_settled: bool,
     images: HashMap<String, Option<egui::TextureHandle>>,
+    images_loading: HashMap<String, std::sync::mpsc::Receiver<Option<egui::ColorImage>>>,
     image_section: String,
     /// Höhe jedes Elements in Seitenpixeln, wie zuletzt gezeichnet (Textblöcke wachsen mit dem Inhalt).
     heights: HashMap<String, f64>,
@@ -262,9 +267,14 @@ fn geo_key(t: &Target) -> String {
     }
 }
 
-/// Zoom für das Textlayout, in 5-%-Stufen (sonst füllt jeder Zoomschritt den Schriftatlas).
-fn text_scale(z: f32) -> f32 {
-    ((z * 20.0).round() / 20.0).max(0.1)
+/// Zoom für das Textlayout. Während gezoomt wird in 5-%-Stufen (sonst füllt jeder Zoomschritt
+/// den Schriftatlas); ruht der Zoom, genau — ein nachträglich gestrecktes Schriftbild ist unscharf.
+fn text_scale(z: f32, settled: bool) -> f32 {
+    if settled {
+        z.max(0.1)
+    } else {
+        ((z * 20.0).round() / 20.0).max(0.1)
+    }
 }
 
 fn hash_of<T: std::hash::Hash>(t: &T) -> u64 {
@@ -343,6 +353,7 @@ impl Canvas {
     /// erzeugt (Bilder, PDF-Seiten, Tinte).
     pub fn gpu_lost(&mut self) {
         self.images.clear();
+        self.images_loading.clear();
         self.pdf = None;
         if let Some(r) = &self.renderer {
             r.gpu_lost();
@@ -592,9 +603,20 @@ impl Canvas {
         let dark = st.dark;
         self.rect = Some(rect);
         let Some(page_bg) = st.doc.as_ref().map(|d| d.page.background) else { return };
+        let (zoom, now) = (st.viewport.zoom as f32, ui.input(|i| i.time));
+        if zoom != self.zoom_seen {
+            // Der erste Zoom überhaupt (Seite geöffnet) gilt sofort.
+            self.zoom_since = if self.zoom_seen == 0.0 { f64::NEG_INFINITY } else { now };
+            self.zoom_seen = zoom;
+        }
+        self.zoom_settled = now - self.zoom_since > 0.15;
+        if !self.zoom_settled {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(160));
+        }
         let section = st.section_path().unwrap_or_default();
         if section != self.image_section {
             self.images.clear();
+            self.images_loading.clear();
             self.image_section = section.clone();
         }
 
@@ -977,7 +999,7 @@ impl Canvas {
         let text_c = ink(Color32::from_rgb(0x20, 0x1e, 0x1d));
         match el {
             PageElement::Text(t) => {
-                let ts = text_scale(z);
+                let ts = text_scale(z, self.zoom_settled);
                 let k = z / ts;
                 let doc = match self.editor.as_ref().filter(|e| e.target.el_id == t.id && e.target.cell.is_none()) {
                     Some(e) => Arc::new(e.doc.clone()),
@@ -1043,7 +1065,7 @@ impl Canvas {
                 let border = ink(border);
                 let mut total_h = 0.0f64;
                 let mut rows_laid = Vec::new();
-                let ts = text_scale(z);
+                let ts = text_scale(z, self.zoom_settled);
                 let k = z / ts;
                 for (ri, row) in t.rows.iter().enumerate() {
                     let mut row_h: f64 = 26.0 + 8.0;
@@ -1124,8 +1146,11 @@ impl Canvas {
                     painter.rect_filled(r.translate(vec2(0.0, 1.0)), 0.0, Color32::from_black_alpha(14));
                 }
                 match tex {
-                    Some(t) => paint_tex(painter, t.id(), r, a),
+                    Some(Some(t)) => paint_tex(painter, t.id(), r, a),
                     None => {
+                        painter.rect_filled(r, 0.0, p.surface2);
+                    }
+                    Some(None) => {
                         painter.rect_filled(r, 0.0, p.surface2);
                         text(ui, painter, r.center(), Align2::CENTER_CENTER, "Bild nicht gefunden", theme::body(12.0), p.dim);
                     }
@@ -1297,21 +1322,38 @@ impl Canvas {
         None
     }
 
-    fn image_texture(&mut self, ui: &Ui, st: &State, section: &str, asset: &str) -> Option<egui::TextureHandle> {
+    /// Bilder werden im Hintergrund gelesen und dekodiert. `None` = noch unterwegs,
+    /// `Some(None)` = nicht vorhanden oder unlesbar.
+    fn image_texture(&mut self, ui: &Ui, st: &State, section: &str, asset: &str) -> Option<Option<egui::TextureHandle>> {
         if let Some(t) = self.images.get(asset) {
-            return t.clone();
+            return Some(t.clone());
         }
-        let tex = st.vault.read_asset(section, asset).ok().and_then(|bytes| {
-            let img = crate::assets::decode_image(&bytes, 2400)?;
-            // Grosse Bilder für die Anzeige verkleinern: spart Grafikspeicher.
-            let img = if img.width() > 2400 || img.height() > 2400 { img.thumbnail(2400, 2400) } else { img };
-            let rgba = img.to_rgba8();
-            let size = [rgba.width() as usize, rgba.height() as usize];
-            let ci = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
-            Some(ui.ctx().load_texture(format!("asset-{asset}"), ci, egui::TextureOptions::LINEAR))
-        });
-        self.images.insert(asset.to_string(), tex.clone());
-        tex
+        if let Some(rx) = self.images_loading.get(asset) {
+            let image = rx.try_recv().ok()?;
+            self.images_loading.remove(asset);
+            let tex = image.map(|ci| ui.ctx().load_texture(format!("asset-{asset}"), ci, egui::TextureOptions::LINEAR));
+            self.images.insert(asset.to_string(), tex.clone());
+            return Some(tex);
+        }
+        {
+            let (tx, rx) = std::sync::mpsc::channel();
+            self.images_loading.insert(asset.to_string(), rx);
+            let (ctx, vault) = (ui.ctx().clone(), st.vault.shared());
+            let (section, asset) = (section.to_string(), asset.to_string());
+            std::thread::spawn(move || {
+                let image = vault.read_asset(&section, &asset).ok().and_then(|bytes| {
+                    let img = crate::assets::decode_image(&bytes, 2400)?;
+                    // Grosse Bilder für die Anzeige verkleinern: spart Grafikspeicher.
+                    let img = if img.width() > 2400 || img.height() > 2400 { img.thumbnail(2400, 2400) } else { img };
+                    let rgba = img.to_rgba8();
+                    let size = [rgba.width() as usize, rgba.height() as usize];
+                    Some(egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw()))
+                });
+                let _ = tx.send(image);
+                ctx.request_repaint();
+            });
+        }
+        None
     }
 
     /// Auswahlrahmen über mehreren Zielen oder Strichen (SelectionOverlay).

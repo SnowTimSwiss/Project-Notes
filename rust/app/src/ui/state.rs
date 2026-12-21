@@ -92,6 +92,17 @@ pub struct RecordingInfo {
 }
 
 /// Was beim Start im Hintergrund vom (vielleicht langsamen) Laufwerk kommt.
+/// So viele Seiten bleiben im Speicher.
+const PAGE_CACHE: usize = 32;
+use pn_core::types::LoadedPage;
+
+pub const MAX_CUSTOM_COLORS: usize = 4;
+
+fn color_list(v: Option<&serde_json::Value>) -> Vec<String> {
+    let all = v.and_then(|v| v.as_array()).into_iter().flatten();
+    all.filter_map(|c| c.as_str()).filter(|c| super::theme::parse_css_color(c).is_some()).map(String::from).take(MAX_CUSTOM_COLORS).collect()
+}
+
 enum StartupMsg {
     Tree(VaultTree),
     Page(Box<anyhow::Result<pn_core::types::LoadedPage>>),
@@ -155,6 +166,9 @@ pub struct State {
     pub pen_color: String,
     pub pen_size: f64,
     pub highlighter_color: String,
+    /// Selbst gewählte Farben, neueste zuletzt.
+    pub custom_pens: Vec<String>,
+    pub custom_highlighters: Vec<String>,
     pub shape_kind: ShapeKind,
     pub shape_stroke: String,
     pub shape_fill: Option<String>,
@@ -182,6 +196,19 @@ pub struct State {
     saved_ink: Option<(String, Vec<Arc<Stroke>>)>,
     viewports: HashMap<String, Viewport>,
     viewport_save_due: Option<Instant>,
+    /// Laufendes Neulesen des Baums mit der Nummer des Stands, von dem es ausging.
+    tree_job: Option<(std::sync::mpsc::Receiver<VaultTree>, u64)>,
+    tree_again: bool,
+    tree_generation: u64,
+    /// Zuletzt gesehene und vorausgeladene Seiten: damit ein Klick sofort etwas zeigt.
+    page_cache: std::collections::VecDeque<LoadedPage>,
+    /// Laufendes Lesen der angeklickten Seite.
+    page_job: Option<std::sync::mpsc::Receiver<(String, anyhow::Result<LoadedPage>)>>,
+    prefetch_job: Option<std::sync::mpsc::Receiver<LoadedPage>>,
+    prefetched: Option<(String, u64)>,
+    pub pending_since: Instant,
+    /// Weckt das Fenster, wenn ein Hintergrund-Thread fertig ist.
+    wake: Arc<dyn Fn() + Send + Sync>,
     /// Eigene Schreibvorgänge (für den Dateiwächter).
     pub own_writes: Vec<(std::path::PathBuf, Instant)>,
 
@@ -262,6 +289,8 @@ impl State {
             pen_color: s(prefs.get("penColor"), "#1b1d22"),
             pen_size: n(prefs.get("penSize"), 1.0, 12.0, 3.2),
             highlighter_color: s(prefs.get("highlighterColor"), "#ffe066"),
+            custom_pens: color_list(prefs.get("customPens")),
+            custom_highlighters: color_list(prefs.get("customHighlighters")),
             shape_kind,
             shape_stroke: s(prefs.get("shapeStroke"), "#1b1d22"),
             shape_fill: prefs.get("shapeFill").and_then(|v| v.as_str()).map(String::from),
@@ -281,6 +310,15 @@ impl State {
             saved_ink: None,
             viewports,
             viewport_save_due: None,
+            page_cache: Default::default(),
+            page_job: None,
+            prefetch_job: None,
+            prefetched: None,
+            pending_since: Instant::now(),
+            wake: Arc::new(|| {}),
+            tree_job: None,
+            tree_again: false,
+            tree_generation: 0,
             own_writes: Vec::new(),
             nb_width: uif(&settings, "nbWidth", 216.0),
             nb_collapsed: uib(&settings, "nbCollapsed"),
@@ -303,6 +341,7 @@ impl State {
     pub fn start_loading(&mut self, wake: impl Fn() + Send + Sync + 'static) {
         let (tx, rx) = std::sync::mpsc::channel();
         let wake = Arc::new(wake);
+        self.wake = wake.clone();
         let entries = self.space_entries();
         let mut vault = self.vault.shared();
         let (tx2, wake2) = (tx.clone(), wake.clone());
@@ -354,10 +393,18 @@ impl State {
                     startup.page_done = true;
                     crate::mark("Seite gelesen");
                     // Nicht übernehmen, wenn inzwischen selbst eine Seite geöffnet wurde.
-                    if self.pending_page.take().is_some() && self.current_file.is_none() {
+                    // Nur, solange noch auf genau diese Seite gewartet wird.
+                    if self.current_file.is_none() {
                         match *res {
-                            Ok(loaded) => self.show_loaded(loaded),
-                            Err(_) => self.remember_last(),
+                            Ok(loaded) if self.pending_page.as_deref() == Some(loaded.file.as_str()) => {
+                                self.pending_page = None;
+                                self.show_loaded(loaded);
+                            }
+                            Err(_) if self.page_job.is_none() => {
+                                self.pending_page = None;
+                                self.remember_last();
+                            }
+                            _ => {}
                         }
                     }
                 }
@@ -383,6 +430,8 @@ impl State {
             "penColor": self.pen_color,
             "penSize": self.pen_size,
             "highlighterColor": self.highlighter_color,
+            "customPens": self.custom_pens,
+            "customHighlighters": self.custom_highlighters,
             "shapeKind": self.shape_kind,
             "shapeStroke": self.shape_stroke,
             "shapeFill": self.shape_fill,
@@ -392,6 +441,24 @@ impl State {
             "ribbonTab": self.ribbon_tab.key(),
         });
         self.settings.set_ui("prefs", prefs);
+    }
+
+    /// Eigene Farbe merken und gleich verwenden.
+    pub fn add_color(&mut self, highlighter: bool, color: String) {
+        let (list, current) = if highlighter { (&mut self.custom_highlighters, &mut self.highlighter_color) } else { (&mut self.custom_pens, &mut self.pen_color) };
+        list.retain(|c| *c != color);
+        list.push(color.clone());
+        if list.len() > MAX_CUSTOM_COLORS {
+            list.remove(0);
+        }
+        *current = color;
+        self.save_prefs();
+    }
+
+    pub fn remove_color(&mut self, highlighter: bool, color: &str) {
+        let list = if highlighter { &mut self.custom_highlighters } else { &mut self.custom_pens };
+        list.retain(|c| c != color);
+        self.save_prefs();
     }
 
     pub fn save_layout(&mut self) {
@@ -417,7 +484,48 @@ impl State {
 
     /* ---------- Speicherorte und Baum ---------- */
 
+    /// Baum im Hintergrund neu lesen (Meldungen des Dateiwächters): auf einem Netzlaufwerk dauert
+    /// das, und Klicks sollen solange nicht hängen.
+    pub fn refresh_tree_background(&mut self, wake: impl Fn() + Send + 'static) {
+        if self.tree_job.is_some() {
+            self.tree_again = true;
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut vault = self.vault.shared();
+        let generation = self.tree_generation;
+        let ok = std::thread::Builder::new().name("baum".into()).spawn(move || {
+            let _ = tx.send(vault.read_tree());
+            wake();
+        });
+        if ok.is_ok() {
+            self.tree_job = Some((rx, generation));
+        }
+    }
+
+    /// Ergebnis von [`Self::refresh_tree_background`] übernehmen. `true`, wenn inzwischen neue
+    /// Änderungen gemeldet wurden und noch einmal gelesen werden muss.
+    pub fn poll_tree(&mut self) -> bool {
+        let Some((rx, generation)) = &self.tree_job else { return false };
+        match rx.try_recv() {
+            Ok(tree) => {
+                // Wurde seither direkt gelesen, ist dieses Ergebnis veraltet.
+                if *generation == self.tree_generation {
+                    self.tree = tree;
+                    self.spaces = self.tree.spaces.clone();
+                    self.page_cache.clear();
+                }
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => return false,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
+        }
+        self.tree_job = None;
+        std::mem::take(&mut self.tree_again)
+    }
+
     pub fn refresh_tree(&mut self) {
+        self.tree_generation += 1;
+        self.page_cache.clear();
         if let Some(s) = &mut self.startup {
             s.tree_stale = true;
         }
@@ -495,6 +603,124 @@ impl State {
         self.pending_page = None;
         self.show_loaded(loaded);
         Ok(())
+    }
+
+    /// Die Seite, die gerade angezeigt wird oder gleich erscheint.
+    pub fn shown_file(&self) -> Option<&str> {
+        self.current_file.as_deref().or(self.pending_page.as_deref())
+    }
+
+    /// Wie [`Self::open_page`], aber ohne zu warten: eine schon bekannte Seite erscheint sofort
+    /// und wird im Hintergrund mit der Datei abgeglichen, eine unbekannte folgt, sobald sie
+    /// gelesen ist. Auf Netzlaufwerken dauert das Lesen spürbar.
+    pub fn open_page_fast(&mut self, file: &str) {
+        if self.current_file.as_deref() == Some(file) {
+            return;
+        }
+        self.drop_empty_editing();
+        if self.dirty {
+            self.save();
+        }
+        self.remember_current();
+        if let Some(loaded) = self.page_cache.iter().find(|p| p.file == file).cloned() {
+            self.pending_page = None;
+            self.show_loaded(loaded);
+        } else {
+            self.close_page();
+            self.pending_page = Some(file.to_string());
+            self.pending_since = Instant::now();
+            self.remember_last();
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (vault, wake, file) = (self.vault.shared(), self.wake.clone(), file.to_string());
+        std::thread::spawn(move || {
+            let res = vault.read_page(&file, true);
+            let _ = tx.send((file, res));
+            wake();
+        });
+        self.page_job = Some(rx);
+    }
+
+    /// Den jetzigen Stand der offenen Seite merken (nur wenn er gespeichert ist).
+    fn remember_current(&mut self) {
+        let (Some(doc), Some(file), Some(mtime_ms)) = (self.doc.as_ref(), self.current_file.clone(), self.mtime_ms) else { return };
+        if !self.dirty {
+            let page = LoadedPage { page: doc.to_page(), file, mtime_ms };
+            self.cache_page(page, true);
+        }
+    }
+
+    fn cache_page(&mut self, page: LoadedPage, replace: bool) {
+        if let Some(i) = self.page_cache.iter().position(|p| p.file == page.file) {
+            if !replace {
+                return;
+            }
+            self.page_cache.remove(i);
+        }
+        self.page_cache.push_front(page);
+        self.page_cache.truncate(PAGE_CACHE);
+    }
+
+    /// Die Seiten des offenen Abschnitts im Hintergrund lesen, eine nach der anderen.
+    pub fn prefetch(&mut self, section: &str, files: impl Iterator<Item = String>) {
+        let key = (section.to_string(), self.tree_generation);
+        if self.prefetched.as_ref() == Some(&key) || self.loading() {
+            return;
+        }
+        self.prefetched = Some(key);
+        let files: Vec<String> = files.filter(|f| !self.page_cache.iter().any(|p| p.file == *f)).take(PAGE_CACHE / 2).collect();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (vault, wake) = (self.vault.shared(), self.wake.clone());
+        std::thread::spawn(move || {
+            for f in files {
+                let Ok(page) = vault.read_page(&f, true) else { continue };
+                // Niemand wartet mehr: ein anderer Abschnitt ist offen.
+                if tx.send(page).is_err() {
+                    return;
+                }
+                wake();
+            }
+        });
+        self.prefetch_job = Some(rx);
+    }
+
+    /// Ergebnisse von [`Self::open_page_fast`] und [`Self::prefetch`] übernehmen.
+    pub fn poll_pages(&mut self) {
+        let ready: Vec<LoadedPage> = self.prefetch_job.as_ref().map(|rx| rx.try_iter().collect()).unwrap_or_default();
+        for p in ready {
+            self.cache_page(p, false);
+        }
+        let Some((file, res)) = self.page_job.as_ref().and_then(|rx| rx.try_recv().ok()) else { return };
+        self.page_job = None;
+        let waiting = self.pending_page.as_deref() == Some(file.as_str());
+        match res {
+            Ok(loaded) if waiting => {
+                self.pending_page = None;
+                self.show_loaded(loaded);
+            }
+            Ok(loaded) if self.current_file.as_deref() == Some(file.as_str()) => {
+                // Aus dem Zwischenspeicher gezeigt: nur ersetzen, wenn sich die Datei geändert
+                // hat und hier noch nichts bearbeitet wurde.
+                let Some(doc) = self.doc.as_ref() else { return };
+                let ids = |s: &[Arc<Stroke>]| s.iter().map(|s| s.id.clone()).collect::<HashSet<_>>();
+                let fresh: HashSet<String> = loaded.page.strokes.iter().map(|s| s.id.clone()).collect();
+                let same = self.mtime_ms == Some(loaded.mtime_ms) && ids(&doc.strokes) == fresh;
+                if !same && !self.dirty && self.editing_id.is_none() {
+                    let viewport = self.viewport;
+                    self.show_loaded(loaded);
+                    self.viewport = viewport;
+                }
+            }
+            Err(e) if waiting || self.current_file.as_deref() == Some(file.as_str()) => {
+                self.page_cache.retain(|p| p.file != file);
+                if !self.dirty {
+                    self.pending_page = None;
+                    self.close_page();
+                    self.set_notice(&format!("Seite konnte nicht geöffnet werden: {e}"), None);
+                }
+            }
+            _ => {}
+        }
     }
 
     fn show_loaded(&mut self, loaded: pn_core::types::LoadedPage) {
@@ -1178,5 +1404,51 @@ mod insert_tests {
         let sibs = s(&["A", "B", "C", "Neu"]);
         assert_eq!(super::insert_after(&sibs, "S/nb/Neu", "S/nb/A").unwrap(), vec!["A", "Neu", "B", "C"]);
         assert!(super::insert_after(&s(&["A", "Neu"]), "S/nb/Neu", "S/nb/A").is_none());
+    }
+}
+
+#[cfg(test)]
+mod open_tests {
+    use super::*;
+
+    fn wait(st: &mut State, mut done: impl FnMut(&State) -> bool) {
+        for _ in 0..400 {
+            st.poll_pages();
+            if done(st) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("Seite kam nicht an");
+    }
+
+    #[test]
+    fn fast_open_waits_for_new_pages_and_shows_known_ones_at_once() {
+        let dir = std::env::temp_dir().join(format!("pn-fast-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("vault/NB/S")).unwrap();
+        // Nie die echten Einstellungen anfassen.
+        std::env::set_var("PROJECT_NOTES_USER_DATA", dir.join("daten"));
+        let mut st = State::new();
+        st.vault.configure_spaces(&[pn_core::vault::SpaceEntry { id: "S".into(), name: "S".into(), path: dir.join("vault").to_string_lossy().to_string() }]);
+        let section = "S/NB/S".to_string();
+        let a = st.vault.create_page(&section, "A").unwrap();
+        let b = st.vault.create_page(&section, "B").unwrap();
+
+        st.open_page_fast(&a);
+        assert_eq!(st.shown_file(), Some(a.as_str()));
+        wait(&mut st, |s| s.current_file.as_deref() == Some(a.as_str()));
+        st.open_page_fast(&b);
+        wait(&mut st, |s| s.current_file.as_deref() == Some(b.as_str()));
+        // Zurück zu A: ohne Warten da.
+        st.open_page_fast(&a);
+        assert_eq!(st.current_file.as_deref(), Some(a.as_str()));
+
+        // Gelöschte Datei: wird aus dem Speicher gezeigt, dann geschlossen.
+        st.open_page_fast(&b);
+        std::fs::remove_file(st.vault.abs(&a).unwrap()).unwrap();
+        st.open_page_fast(&a);
+        wait(&mut st, |s| s.current_file.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

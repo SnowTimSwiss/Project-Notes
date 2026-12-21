@@ -73,6 +73,8 @@ struct Bar {
     group_x: f32,
     first: bool,
     enabled: bool,
+    /// Die Aktiv-Fläche zeichnet der Aufrufer selbst (gleitende Markierung).
+    own_active: bool,
 }
 
 impl Bar {
@@ -95,10 +97,13 @@ impl Bar {
         self.x += w + 4.0;
         let resp = if self.enabled { ui.interact(r, ui.scope_id().with(("rb", id)), Sense::click()) } else { ui.interact(r, ui.scope_id().with(("rb", id)), Sense::hover()) };
         let painter = ui.painter();
-        if active {
-            painter.rect_filled(r, 7.0, p.accent_tint);
-        } else if resp.hovered() && self.enabled {
-            painter.rect_filled(r, 7.0, p.hover);
+        let on = fade(ui.ctx(), resp.id.with("an"), active && !self.own_active);
+        let hover = fade(ui.ctx(), resp.id.with("maus"), resp.hovered() && self.enabled && !active);
+        if hover > 0.0 {
+            painter.rect_filled(r, 7.0, p.hover.gamma_multiply(hover));
+        }
+        if on > 0.0 {
+            painter.rect_filled(r, 7.0, p.accent_tint.gamma_multiply(on));
         }
         super::widgets::focus_ring(ui, &resp, r, 7.0, p);
         let resp = if tip.is_empty() { resp } else { resp.tip(tip) };
@@ -271,14 +276,22 @@ impl Ribbon {
         let seg = Rect::from_min_size(pos2(tabs.left() + 12.0, cy - 16.0), vec2(widths.iter().sum::<f32>() + 6.0 + 2.0 * (items.len() - 1) as f32, 32.0));
         painter.rect_filled(seg, 8.0, p.surface);
         let mut x = seg.left() + 3.0;
+        let mut left = x;
+        for ((tab, _), w) in items.iter().zip(&widths) {
+            if matches!(tab, Some(t) if st.ribbon_tab == *t && !st.ribbon_collapsed) {
+                let gx = glide(ui.ctx(), egui::Id::unique("tab-x"), left - seg.left());
+                let gw = glide(ui.ctx(), egui::Id::unique("tab-w"), *w);
+                let r = Rect::from_min_size(pos2(seg.left() + gx, seg.top() + 3.0), vec2(gw, seg.height() - 6.0));
+                painter.rect_filled(r.translate(vec2(0.0, 1.0)), 6.0, p.divider_soft);
+                painter.rect_filled(r, 6.0, p.paper);
+            }
+            left += w + 2.0;
+        }
         for ((tab, label), w) in items.iter().zip(widths) {
             let r = Rect::from_min_size(pos2(x, seg.top() + 3.0), vec2(w, seg.height() - 6.0));
             let resp = hit(ui, r, ("tab", *label));
             let active = matches!(tab, Some(t) if st.ribbon_tab == *t && !st.ribbon_collapsed);
-            if active {
-                painter.rect_filled(r.translate(vec2(0.0, 1.0)), 6.0, p.divider_soft);
-                painter.rect_filled(r, 6.0, p.paper);
-            } else if resp.hovered() && tab.is_none() {
+            if !active && resp.hovered() && tab.is_none() {
                 painter.rect_filled(r, 6.0, p.accent_tint);
             }
             let (f, c) = match tab {
@@ -421,7 +434,7 @@ impl Ribbon {
             return;
         }
         let bar_r = Rect::from_min_max(pos2(rect.left(), tabs.bottom() + 1.0), pos2(rect.right(), rect.bottom() - 2.0));
-        let mut bar = Bar { x: bar_r.left() + 12.0, cy: bar_r.center().y, group_x: 0.0, first: true, enabled: has_page };
+        let mut bar = Bar { x: bar_r.left() + 12.0, cy: bar_r.center().y, group_x: 0.0, first: true, enabled: has_page, own_active: false };
         // Rückgängig / Wiederholen vorne in jeder Zeile
         bar.begin();
         if icon_btn(ui, env, &mut bar, "undo", "Undo", "Rückgängig (Strg+Z)").clicked() {
@@ -432,11 +445,25 @@ impl Ribbon {
         }
         bar.x -= 4.0;
         bar.end(ui, &p, "Verlauf");
+        let now = ui.input(|i| i.time);
+        let id = egui::Id::unique("ribbon-wechsel");
+        let (tab, since) = ui.data(|d| d.get_temp::<(RibbonTab, f64)>(id)).unwrap_or((st.ribbon_tab, f64::NEG_INFINITY));
+        let since = if tab == st.ribbon_tab { since } else { now };
+        ui.data_mut(|d| d.insert_temp(id, (st.ribbon_tab, since)));
+        let t = ((now - since) / 0.18).clamp(0.0, 1.0) as f32;
+        let t = 1.0 - (1.0 - t).powi(3);
+        let content_left = bar.x;
+        bar.x += (1.0 - t) * 14.0;
         match st.ribbon_tab {
             RibbonTab::Start => self.start_tab(ui, st, env, &mut bar),
             RibbonTab::Draw => self.draw_tab(ui, st, env, &mut bar),
             RibbonTab::Insert => self.insert_tab(ui, st, env, &mut bar),
             RibbonTab::View => self.view_tab(ui, st, env, &mut bar),
+        }
+        if t < 1.0 {
+            let content = Rect::from_min_max(pos2(content_left, bar_r.top()), bar_r.max);
+            ui.painter().rect_filled(content, 0.0, p.paper.gamma_multiply(1.0 - t));
+            ui.ctx().request_repaint();
         }
         if !has_page {
             // .ribbon-bar.is-disabled { opacity: 0.55 }
@@ -646,12 +673,13 @@ impl Ribbon {
         bar.x -= 4.0;
         let (r, resp) = bar.btn(ui, &p, "pen-colors", 18.0, false, "Stiftfarbe");
         text(ui, ui.painter(), r.center(), Align2::CENTER_CENTER, "▾", theme::body(11.0), p.dim);
-        egui::Popup::menu(&resp).show(|ui| {
+        egui::Popup::menu(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+            let mut picked = None;
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
-                for c in PEN_COLORS {
+                for c in PEN_COLORS.iter().map(|c| c.to_string()).chain(st.custom_pens.clone()) {
                     let (sr, sresp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
-                    let col = theme::parse_css_color(c).unwrap_or(Color32::GRAY);
+                    let col = theme::parse_css_color(&c).unwrap_or(Color32::GRAY);
                     let col = if p.dark_mode() && c == PEN_COLORS[0] { p.text } else { col };
                     if st.pen_color == c {
                         ui.painter().circle_stroke(sr.center(), 12.0, egui::Stroke::new(2.0, p.text));
@@ -660,15 +688,25 @@ impl Ribbon {
                     }
                     ui.painter().circle_filled(sr.center(), 9.0, col);
                     if sresp.clicked() {
-                        st.pen_color = c.to_string();
-                        st.save_prefs();
-                        if !inking {
-                            st.set_tool(Tool::Pen);
-                        }
-                        ui.close();
+                        picked = Some(c);
                     }
                 }
             });
+            ui.collapsing("Eigene Farbe", |ui| {
+                let start = theme::parse_css_color(&st.pen_color).unwrap_or(p.text);
+                if let Some(c) = super::colorpick::show(ui, &p, start) {
+                    st.add_color(false, c.clone());
+                    picked = Some(c);
+                }
+            });
+            if let Some(c) = picked {
+                st.pen_color = c;
+                st.save_prefs();
+                if !inking {
+                    st.set_tool(Tool::Pen);
+                }
+                ui.close();
+            }
         });
         bar.x -= 4.0;
         bar.end(ui, &p, "Stift");
@@ -677,18 +715,37 @@ impl Ribbon {
     fn draw_tab(&mut self, ui: &mut Ui, st: &mut State, env: &mut Env, bar: &mut Bar) {
         let p = env.pal.clone();
         bar.begin();
+        let slot = ui.painter().add(egui::Shape::Noop);
+        let origin = bar.x;
+        let mut chosen = None;
+        bar.own_active = true;
         for (tool, label, icon, hint) in [
             (Tool::Pen, "Stift", "Pen", "Freihand zeichnen"),
             (Tool::Highlighter, "Marker", "Marker", "Transparent markieren"),
             (Tool::Eraser, "Radierer", "Eraser", "Striche löschen, ganz oder mit „Teilradierer“ nur den berührten Teil"),
             (Tool::Lasso, "Lasso", "Lasso", "Handschrift und Objekte einkreisen"),
         ] {
-            if wide_btn(ui, env, bar, label, Some(icon), label, st.tool == tool, hint).clicked() {
+            let resp = wide_btn(ui, env, bar, label, Some(icon), label, st.tool == tool, hint);
+            if st.tool == tool {
+                chosen = Some(resp.rect);
+            }
+            if resp.clicked() {
                 st.set_tool(tool);
             }
         }
-        if wide_btn(ui, env, bar, "Auswahl", Some("Cursor"), "Auswahl", st.tool == Tool::Select, "Zurück zum Auswählen und Schreiben").clicked() {
+        let resp = wide_btn(ui, env, bar, "Auswahl", Some("Cursor"), "Auswahl", st.tool == Tool::Select, "Zurück zum Auswählen und Schreiben");
+        if st.tool == Tool::Select {
+            chosen = Some(resp.rect);
+        }
+        if resp.clicked() {
             st.set_tool(Tool::Select);
+        }
+        bar.own_active = false;
+        if let Some(r) = chosen {
+            let x = glide(ui.ctx(), egui::Id::unique("werkzeug-x"), r.left() - origin);
+            let w = glide(ui.ctx(), egui::Id::unique("werkzeug-w"), r.width());
+            let r = Rect::from_min_size(pos2(origin + x, r.top()), vec2(w, r.height()));
+            ui.painter().set(slot, egui::Shape::rect_filled(r, 7.0, p.accent_tint));
         }
         bar.x -= 4.0;
         bar.end(ui, &p, "Werkzeuge");
@@ -696,17 +753,44 @@ impl Ribbon {
         bar.begin();
         let hl = st.tool == Tool::Highlighter;
         let colors: &[&str] = if hl { &HIGHLIGHT_COLORS } else { &PEN_COLORS };
-        for c in colors {
-            let active = if hl { st.highlighter_color == *c } else { st.pen_color == *c };
-            if swatch(ui, &p, bar, c, active, c).clicked() {
+        let custom = if hl { st.custom_highlighters.clone() } else { st.custom_pens.clone() };
+        let current = if hl { st.highlighter_color.clone() } else { st.pen_color.clone() };
+        let ring = ui.painter().add(egui::Shape::Noop);
+        let origin = bar.x;
+        let mut chosen = None;
+        for (i, c) in colors.iter().map(|c| c.to_string()).chain(custom).enumerate() {
+            let own = i >= colors.len();
+            let tip = if own { "Eigene Farbe · Rechtsklick entfernt sie" } else { c.as_str() };
+            let resp = swatch(ui, &p, bar, &c, false, tip);
+            if current == c {
+                chosen = Some(resp.rect.center());
+            }
+            if resp.clicked() {
                 if hl {
-                    st.highlighter_color = c.to_string();
+                    st.highlighter_color = c.clone();
                 } else {
-                    st.pen_color = c.to_string();
+                    st.pen_color = c.clone();
                 }
                 st.save_prefs();
             }
+            if own && resp.secondary_clicked() {
+                st.remove_color(hl, &c);
+            }
         }
+        if let Some(c) = chosen {
+            let x = glide(ui.ctx(), egui::Id::unique("farbe-x"), c.x - origin);
+            ui.painter().set(ring, egui::Shape::circle_stroke(pos2(origin + x, c.y), 12.5, egui::Stroke::new(2.0, p.text)));
+        }
+        let (r, resp) = bar.btn(ui, &p, "eigene-farbe", 28.0, false, "Eigene Farbe wählen");
+        ui.painter().circle_stroke(r.center(), 9.0, egui::Stroke::new(1.0, p.dim));
+        text(ui, ui.painter(), r.center(), Align2::CENTER_CENTER, "+", theme::body(14.0), p.dim);
+        egui::Popup::menu(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+            let start = theme::parse_css_color(&current).unwrap_or(p.text);
+            if let Some(c) = super::colorpick::show(ui, &p, start) {
+                st.add_color(hl, c);
+                ui.close();
+            }
+        });
         bar.x += 4.0;
         // Schieberegler 1..12 (Schritt 0.2)
         let inking = matches!(st.tool, Tool::Pen | Tool::Highlighter);

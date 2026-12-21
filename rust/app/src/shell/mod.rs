@@ -589,7 +589,9 @@ impl<A: ShellApp> Shell<A> {
             .unwrap_or(std::time::Duration::MAX);
         if delay.is_zero() {
             self.request_redraw();
-            self.next_repaint = None;
+            // Netz für den Fall, dass diese Anforderung verloren geht: sonst bliebe das Ergebnis
+            // eines Klicks unsichtbar, bis Maus oder Tooltip-Uhr (0,5 s) wieder wecken.
+            self.next_repaint = Some(Instant::now() + std::time::Duration::from_millis(40));
         } else if delay < std::time::Duration::from_secs(3600) {
             self.next_repaint = Some(Instant::now() + delay);
         } else {
