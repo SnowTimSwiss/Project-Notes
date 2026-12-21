@@ -2724,7 +2724,7 @@ checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
 
 [[package]]
 name = "pn_core"
-version = "27.1.0"
+version = "27.1.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2802,7 +2802,7 @@ checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
 
 [[package]]
 name = "project-notes"
-version = "27.1.0"
+version = "27.1.1"
 dependencies = [
  "anyhow",
  "arboard",

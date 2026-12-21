@@ -79,8 +79,22 @@ pub struct BackstageView {
     /// Je Speicherort: Papierkorb (Einträge, Bytes) und ob ein Verlauf geführt wird; alle paar
     /// Sekunden neu gelesen.
     trash: Option<(std::time::Instant, std::collections::HashMap<String, (usize, u64, bool)>)>,
+    /// Beides wird im Hintergrund gelesen: auf Netzlaufwerken dauert es.
+    trash_job: Option<std::sync::mpsc::Receiver<std::collections::HashMap<String, (usize, u64, bool)>>>,
+    activity_job: Option<std::sync::mpsc::Receiver<std::collections::HashMap<chrono::NaiveDate, u32>>>,
     /// Aktivität je Tag (Änderungen), alle paar Minuten neu gezählt.
     activity: Option<(std::time::Instant, std::collections::HashMap<chrono::NaiveDate, u32>)>,
+}
+
+/// `work` in einem eigenen Thread; das Fenster wird geweckt, sobald das Ergebnis da ist.
+fn in_background<T: Send + 'static>(ctx: &egui::Context, work: impl FnOnce() -> T + Send + 'static) -> std::sync::mpsc::Receiver<T> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let ctx = ctx.clone();
+    std::thread::spawn(move || {
+        let _ = tx.send(work());
+        ctx.request_repaint();
+    });
+    rx
 }
 
 fn card<R>(ui: &mut Ui, p: &theme::Palette, add: impl FnOnce(&mut Ui) -> R) -> R {
@@ -273,8 +287,13 @@ impl BackstageView {
         });
 
         // Aktivität wie bei GitHub: ein Kästchen je Tag, je dunkler, desto mehr geändert.
-        if self.activity.as_ref().map(|(t, _)| t.elapsed() > std::time::Duration::from_secs(120)).unwrap_or(true) {
-            self.activity = Some((std::time::Instant::now(), activity_days(&st.vault.reachable_spaces())));
+        if let Some(days) = self.activity_job.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.activity = Some((std::time::Instant::now(), days));
+            self.activity_job = None;
+        }
+        if self.activity_job.is_none() && self.activity.as_ref().map(|(t, _)| t.elapsed() > std::time::Duration::from_secs(120)).unwrap_or(true) {
+            let spaces = st.vault.reachable_spaces();
+            self.activity_job = Some(in_background(ui.ctx(), move || activity_days(&spaces)));
         }
         let days = self.activity.as_ref().map(|(_, d)| d.clone()).unwrap_or_default();
         ui.add_space(18.0);
@@ -354,14 +373,24 @@ impl BackstageView {
         let p = env.pal.clone();
         let spaces = st.spaces.clone();
         let mut action: Option<Box<dyn FnOnce(&mut State, &mut Env)>> = None;
-        if self.trash.as_ref().is_none_or(|(t, _)| t.elapsed() > std::time::Duration::from_secs(2)) {
-            let map = spaces.iter().filter(|s| s.available).map(|s| {
-                let (n, bytes) = st.vault.trash_info(&s.id);
-                (s.id.clone(), (n, bytes, st.vault.history_enabled(&s.id)))
-            }).collect();
+        if let Some(map) = self.trash_job.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.trash = Some((std::time::Instant::now(), map));
-            ui.ctx().request_repaint_after(std::time::Duration::from_secs(2));
+            self.trash_job = None;
         }
+        if self.trash_job.is_none() && self.trash.as_ref().is_none_or(|(t, _)| t.elapsed() > std::time::Duration::from_secs(2)) {
+            let vault = st.vault.shared();
+            let ids: Vec<String> = spaces.iter().filter(|s| s.available).map(|s| s.id.clone()).collect();
+            self.trash_job = Some(in_background(ui.ctx(), move || {
+                ids.into_iter()
+                    .map(|id| {
+                        let (n, bytes) = vault.trash_info(&id);
+                        let history = vault.history_enabled(&id);
+                        (id, (n, bytes, history))
+                    })
+                    .collect()
+            }));
+        }
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs(2));
         let trash = self.trash.as_ref().map(|(_, m)| m.clone()).unwrap_or_default();
         let mut history = None;
         card(ui, &p, |ui| {
@@ -399,8 +428,10 @@ impl BackstageView {
                         ui.add(egui::Label::new(RichText::new(&sp.path).size(12.0).color(p.text)).wrap());
                         if sp.available {
                             ui.add_space(8.0);
-                            let mut on = trash.get(&sp.id).map(|t| t.2).unwrap_or(true);
-                            if ui.checkbox(&mut on, RichText::new("Versionsverlauf führen").size(12.5).color(p.text)).changed() {
+                            let known = trash.get(&sp.id).map(|t| t.2);
+                            let mut on = known.unwrap_or(true);
+                            let check = egui::Checkbox::new(&mut on, RichText::new("Versionsverlauf führen").size(12.5).color(p.text));
+                            if ui.add_enabled(known.is_some(), check).changed() {
                                 history = Some((sp.id.clone(), on));
                             }
                             ui.add_space(6.0);
@@ -427,7 +458,7 @@ impl BackstageView {
                                             });
                                         }));
                                     }
-                                } else {
+                                } else if trash.contains_key(&sp.id) {
                                     ui.label(RichText::new("Papierkorb leer").size(12.0).color(p.dim));
                                 }
                             });
@@ -466,8 +497,11 @@ impl BackstageView {
         if let Some((id, on)) = history {
             if let Err(e) = st.vault.set_history_enabled(&id, on) {
                 st.set_notice(&format!("Einstellung konnte nicht gespeichert werden: {e}"), None);
+            } else if let Some(t) = self.trash.as_mut().and_then(|(_, m)| m.get_mut(&id)) {
+                t.2 = on;
             }
-            self.trash = None;
+            // Ein laufendes Lesen könnte noch den alten Stand bringen.
+            self.trash_job = None;
         }
         if let Some(a) = action {
             a(st, env);

@@ -124,7 +124,7 @@ impl PageList {
             if vis.height() <= 0.0 {
                 continue;
             }
-            let current = st.current_file.as_deref() == Some(pg.file.as_str());
+            let current = st.shown_file() == Some(pg.file.as_str());
             let resp = ui.interact(vis, ui.scope_id().with(("page", &pg.file)), Sense::click_and_drag());
             let hover = fade(ui.ctx(), resp.id.with("hover"), resp.hovered() && !current);
             if hover > 0.0 {
@@ -208,13 +208,11 @@ impl PageList {
             actions.push(Action::Add);
         }
 
+        st.prefetch(&section.path, section.pages.iter().map(|p| p.file.clone()));
+
         for a in actions {
             match a {
-                Action::Open(f) => {
-                    if let Err(e) = st.open_page(&f) {
-                        st.set_notice(&format!("Seite konnte nicht geöffnet werden: {e}"), None);
-                    }
-                }
+                Action::Open(f) => st.open_page_fast(&f),
                 Action::Add => {
                     let order: Vec<String> = section.pages.iter().map(|p| p.file.clone()).collect();
                     let at = st.current_file.as_ref().and_then(|c| order.iter().position(|f| f == c));

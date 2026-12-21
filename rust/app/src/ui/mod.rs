@@ -4,6 +4,7 @@ pub mod assistant;
 pub mod backstage;
 pub mod chatmd;
 pub mod canvas;
+pub mod colorpick;
 pub mod doc;
 pub mod dnd;
 pub mod island;
@@ -330,6 +331,15 @@ impl App {
             "Der Stift zeichnet immer direkt auf der Seite, unabhängig vom gewählten Werkzeug.",
             "Ein Finger verschiebt die Seite, zwei Finger zoomen.",
         ];
+        // Die Seite kommt gleich: erst nach einem Moment etwas dazu sagen, sonst flackert es.
+        if self.st.shown_file().is_some() {
+            if self.st.pending_since.elapsed() > std::time::Duration::from_millis(250) {
+                text(ui, &painter, c, Align2::CENTER_CENTER, "Seite wird geladen …", theme::body(14.0), p.dim);
+            } else {
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(60));
+            }
+            return;
+        }
         let msg = if self.st.spaces.is_empty() {
             "Wähle zuerst einen Ordner für deine Notizen. Ein synchronisierter Ordner macht sie auf allen Geräten verfügbar."
         } else if self.st.loading() {
@@ -784,8 +794,9 @@ impl App {
                 self.st.reload_page();
             }
         }
-        if tree {
-            self.st.refresh_tree();
+        if self.st.poll_tree() || tree {
+            let ctx = self.ctx.clone();
+            self.st.refresh_tree_background(move || ctx.request_repaint());
         }
     }
 
@@ -1087,6 +1098,7 @@ impl ShellApp for App {
 
     fn update(&mut self, ui: &mut Ui, pen: &[PenEvent], out: &mut FrameOutput) {
         self.st.poll_loading();
+        self.st.poll_pages();
         // Nur Debug-Builds: F12 mit PN_DEBUG_PANIC=1 löst einen Absturz aus, um
         // crash.log und das Notspeichern zu prüfen.
         #[cfg(debug_assertions)]

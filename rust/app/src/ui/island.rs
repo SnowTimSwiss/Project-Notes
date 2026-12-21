@@ -23,7 +23,7 @@ pub struct IslandOut {
 
 enum Slot {
     Tool(Tool, &'static str, &'static str),
-    Color(&'static str),
+    Color(String),
     Size(f64),
     Undo,
     Redo,
@@ -52,7 +52,8 @@ pub fn show(ui: &mut Ui, st: &mut State, env: &mut Env, area: Rect) -> IslandOut
         Slot::Sep,
     ];
     let colors: &[&'static str] = if hl { &HIGHLIGHT_COLORS } else { &PEN_COLORS };
-    slots.extend(colors.iter().map(|c| Slot::Color(c)));
+    let custom = if hl { &st.custom_highlighters } else { &st.custom_pens };
+    slots.extend(colors.iter().map(|c| c.to_string()).chain(custom.iter().cloned()).map(Slot::Color));
     slots.push(Slot::Sep);
     slots.extend(SIZES.iter().map(|s| Slot::Size(*s)));
     slots.extend([Slot::Sep, Slot::Undo, Slot::Redo, Slot::Sep, Slot::Ai, Slot::Exit]);
@@ -125,11 +126,11 @@ fn paint(ui: &mut Ui, st: &mut State, env: &mut Env, pill: Rect, slots: &[Slot],
                 // Dunkle Stiftfarben auf dem dunklen Grund mit hellem Rand sichtbar halten.
                 painter.circle_filled(r.center(), 8.0, col);
                 painter.circle_stroke(r.center(), 8.0, egui::Stroke::new(1.0, Color32::from_white_alpha(110)));
-                if resp.tip(*c).clicked() {
+                if resp.tip(c.as_str()).clicked() {
                     if hl {
-                        st.highlighter_color = c.to_string();
+                        st.highlighter_color = c.clone();
                     } else {
-                        st.pen_color = c.to_string();
+                        st.pen_color = c.clone();
                         if !matches!(st.tool, Tool::Pen) {
                             st.set_tool(Tool::Pen);
                         }
