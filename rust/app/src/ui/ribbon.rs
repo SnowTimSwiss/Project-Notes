@@ -347,6 +347,16 @@ impl Ribbon {
             })
         };
         if let Some(s) = &status {
+            // Der Speicherstand führt zum Versionsverlauf (wie in Google Docs).
+            let resp = hit(ui, sr.expand2(vec2(2.0, 5.0)), "save-status").tip("Versionsverlauf dieser Seite öffnen").on_hover_cursor(egui::CursorIcon::PointingHand);
+            if resp.hovered() {
+                ui.painter().rect_filled(sr.expand2(vec2(2.0, 5.0)), theme::R_MD, p.hover_strong);
+            }
+            if resp.clicked() {
+                if let (Some(file), Some(d)) = (st.current_file.clone(), st.doc.as_ref()) {
+                    env.show_history = Some((file, d.page.title.clone()));
+                }
+            }
             let g = galley_elided(ui, s, theme::body(12.0), p.dim, sr.width() - 16.0);
             let tr = put(ui.painter(), g, pos2(sr.right() - 4.0, sr.center().y), Align2::RIGHT_CENTER);
             let dot = if st.dirty { theme::hex(0xf5a524) } else { theme::hex(0x3ecf8e) };
@@ -813,7 +823,7 @@ impl Ribbon {
             st.set_viewport(Viewport { zoom: (v.zoom + 0.15).min(6.0), ..v });
         }
         if wide_btn(ui, env, bar, "zreset", None, "100 % · Anfang", false, "").clicked() {
-            st.set_viewport(Viewport { tx: 0.0, ty: 0.0, zoom: 1.0 });
+            st.set_viewport(Viewport { tx: 0.0, ty: st.head_h, zoom: 1.0 });
         }
         bar.x -= 4.0;
         bar.end(ui, &p, "Zoom");
@@ -829,5 +839,14 @@ impl Ribbon {
         bar.enabled = was;
         bar.x -= 4.0;
         bar.end(ui, &p, "Darstellung");
+
+        bar.begin();
+        if wide_btn(ui, env, bar, "historybtn", None, "Versionsverlauf", false, "Frühere Stände dieser Seite ansehen und wiederherstellen").clicked() {
+            if let (Some(file), Some(d)) = (st.current_file.clone(), st.doc.as_ref()) {
+                env.show_history = Some((file, d.page.title.clone()));
+            }
+        }
+        bar.x -= 4.0;
+        bar.end(ui, &p, "Versionen");
     }
 }

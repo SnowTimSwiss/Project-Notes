@@ -108,6 +108,8 @@ pub struct Env {
 pub struct App {
     /// Puffer des Titelfelds auf der Seite.
     page_title: Option<TitleBuf>,
+    /// Breite von Titel bzw. Datum im letzten Bild (Seiteneinheiten).
+    title_w: f32,
     /// Zuletzt gezeigte Seite und seit wann (zum Einblenden).
     shown_page: (Option<String>, f64),
     keys_migrated: bool,
@@ -210,6 +212,7 @@ impl App {
             canvas: canvas::Canvas::default(),
             split: splitview::SplitView::default(),
             page_title: None,
+            title_w: 240.0,
             shown_page: (None, 0.0),
             backstage: backstage::BackstageView::default(),
             styled_dark: None,
@@ -274,7 +277,7 @@ impl App {
                     st.ribbon_collapsed = !st.ribbon_collapsed;
                     st.save_layout();
                 }
-                Key::Num0 if ctrl => st.set_viewport(state::Viewport { tx: 0.0, ty: 0.0, zoom: 1.0 }),
+                Key::Num0 if ctrl => st.set_viewport(state::Viewport { tx: 0.0, ty: st.head_h, zoom: 1.0 }),
                 Key::Delete | Key::Backspace if !typing && st.editing_id.is_none() && (!st.selection.is_empty() || !st.selected_strokes.is_empty()) => {
                     st.remove_selected()
                 }
@@ -355,9 +358,11 @@ impl App {
     /// Seitenkopf oben auf der Seite wie in OneNote: der Titel ist immer ein Schreibfeld, darunter
     /// stehen Datum und Uhrzeit. Er liegt im Seitenraum über y = 0 und scrollt mit der Seite weg.
     fn page_head(&mut self, ui: &mut Ui, stage: Rect) {
-        let h = self.st.head_h as f32;
-        let top = stage.top() + self.st.viewport.ty as f32 - h;
-        let r = Rect::from_min_size(pos2(stage.left(), top), vec2(stage.width(), h));
+        let v = self.st.viewport;
+        let z = v.zoom as f32;
+        let h = self.st.head_h as f32 * z;
+        let top = stage.top() + v.ty as f32 - h;
+        let r = Rect::from_min_size(pos2(stage.left() + v.tx as f32, top), vec2(stage.width() - v.tx as f32, h));
         let visible = h > 0.0 && r.bottom() > stage.top() + 1.0;
         let file = self.st.current_file.clone().unwrap_or_default();
         // Seite gewechselt oder Kopf weggescrollt: Angefangenes noch übernehmen.
@@ -372,8 +377,8 @@ impl App {
         }
         let Some(doc) = &self.st.doc else { return };
         let p = self.env.pal.clone();
+        // Kein eigener Hintergrund: Linien und Raster der Seite laufen hinter dem Titel durch.
         let painter = ui.painter_at(r.intersect(stage));
-        painter.rect_filled(r, 0.0, p.paper);
 
         let id = egui::Id::unique("page-title-edit");
         let title = doc.page.title.clone();
@@ -392,10 +397,10 @@ impl App {
             ui.memory_mut(|m| m.request_focus(id));
         }
         let Some(buf) = self.page_title.as_mut() else { return };
-        let font = theme::semibold(24.0);
-        let left = r.left() + 28.0;
-        let max_w = (r.width() - 56.0).max(40.0);
-        let er = Rect::from_min_size(pos2(left, r.top() + 14.0), vec2(max_w, 36.0));
+        let font = theme::semibold(24.0 * z);
+        let left = r.left() + 28.0 * z;
+        let max_w = (stage.width() - 56.0 * z).max(40.0);
+        let er = Rect::from_min_size(pos2(left, r.top() + 14.0 * z), vec2(max_w, 36.0 * z));
         let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(er).layout(egui::Layout::left_to_right(egui::Align::Center)));
         cui.set_clip_rect(er.intersect(stage));
         let resp = cui.add(
@@ -410,17 +415,20 @@ impl App {
         );
         // Linie unter dem Titel: wächst mit ihm und leuchtet beim Schreiben.
         let shown = if buf.text.is_empty() { "Ohne Titel" } else { &buf.text };
-        let want = (text_width(ui, shown, font) + 36.0).clamp(240.0f32.min(max_w), max_w);
-        let w = widgets::glide(ui.ctx(), egui::Id::unique(("title-line", &file)), want);
+        // In Seiteneinheiten rechnen, damit die Linie beim Zoomen nicht nachzieht.
+        let want = (text_width(ui, shown, font) / z + 36.0).max(240.0).min(max_w / z);
+        let line = widgets::glide(ui.ctx(), egui::Id::unique(("title-line", &file)), want);
+        let w = line * z;
         let on = widgets::fade(ui.ctx(), egui::Id::unique("title-line-on"), resp.has_focus());
         let soft = if resp.hovered() { p.control() } else { p.divider };
-        hline(&painter, left, left + w, r.top() + 52.0, 1.0, soft);
+        hline(&painter, left, left + w, r.top() + 52.0 * z, 1.0, soft);
         if on > 0.0 {
-            hline(&painter, left, left + w, r.top() + 51.5, 2.0, p.accent.gamma_multiply(on));
+            hline(&painter, left, left + w, r.top() + 52.0 * z - 0.5, 2.0, p.accent.gamma_multiply(on));
         }
         if !date.is_empty() {
-            text(ui, &painter, pos2(left, r.top() + 66.0), Align2::LEFT_CENTER, &date, theme::body(12.5), p.dim);
+            text(ui, &painter, pos2(left, r.top() + 66.0 * z), Align2::LEFT_CENTER, &date, theme::body(12.5 * z), p.dim);
         }
+        self.title_w = line;
         if !resp.has_focus() {
             if ui.input(|i| i.key_pressed(egui::Key::Escape)) && resp.lost_focus() {
                 buf.text = buf.orig.clone();
@@ -1186,7 +1194,7 @@ impl ShellApp for App {
             // Seitenkopf: belegt oben auf der Seite Platz und scrollt mit (Viewport darf bis head_h).
             let want = if focus { 0.0 } else { PAGE_HEAD_H };
             if want != self.st.head_h {
-                let d = want - self.st.head_h;
+                let d = (want - self.st.head_h) * self.st.viewport.zoom;
                 self.st.head_h = want;
                 let v = self.st.viewport;
                 self.st.set_viewport(Viewport { ty: v.ty + d, ..v });
@@ -1194,8 +1202,13 @@ impl ShellApp for App {
             let nh = self.notice(ui, main_r);
             let stage = Rect::from_min_max(pos2(main_r.left(), main_r.top() + nh), main_r.max);
             self.stage = stage;
-            let hb = self.st.viewport.ty as f32;
-            self.canvas.blocked = (hb > 0.0).then(|| Rect::from_min_max(stage.min, pos2(stage.right(), stage.top() + hb)));
+            // Nur Titel und Datum selbst sperren; daneben darf man im Kopf schreiben und zeichnen.
+            let v = self.st.viewport;
+            let z = v.zoom as f32;
+            self.canvas.blocked = (self.st.head_h > 0.0).then(|| {
+                let origin = stage.min + vec2(v.tx as f32, v.ty as f32 - self.st.head_h as f32 * z);
+                Rect::from_min_size(origin + vec2(20.0, 12.0) * z, vec2(self.title_w + 16.0, 66.0) * z)
+            });
             self.canvas.show(ui, &mut self.st, &mut self.env, stage, pen);
             self.page_head(ui, stage);
             self.page_fade(ui, stage);
@@ -1465,7 +1478,7 @@ impl ShellApp for App {
     }
 }
 
-/// Höhe des Seitenkopfs in Bildschirmpunkten.
+/// Höhe des Seitenkopfs in Seiteneinheiten.
 const PAGE_HEAD_H: f64 = 84.0;
 
 struct TitleBuf {

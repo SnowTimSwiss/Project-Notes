@@ -10,6 +10,8 @@ pub struct HistoryDialog {
     file: String,
     title: String,
     versions: Vec<VersionInfo>,
+    /// Für diesen Ordner eingeschaltet?
+    enabled: bool,
 }
 
 /// „Heute, 14:05“, „Gestern, 09:10“ oder „3.12.2026, 18:00“.
@@ -45,7 +47,8 @@ impl HistoryDialog {
             st.save();
         }
         let versions = st.vault.versions(&file);
-        HistoryDialog { file, title, versions }
+        let enabled = st.vault.history_enabled(&file);
+        HistoryDialog { file, title, versions, enabled }
     }
 
     /// `false`, sobald der Dialog geschlossen werden soll.
@@ -86,7 +89,11 @@ impl HistoryDialog {
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body));
             child.set_clip_rect(body);
             if self.versions.is_empty() {
-                let t = "Noch keine früheren Versionen. Ab jetzt wird beim Bearbeiten automatisch etwa alle zehn Minuten eine gesichert.";
+                let t = if self.enabled {
+                    "Noch keine früheren Versionen. Ab jetzt wird beim Bearbeiten automatisch etwa alle zehn Minuten eine gesichert."
+                } else {
+                    "Der Versionsverlauf ist für diesen Ordner ausgeschaltet. Einschalten kannst du ihn unter Datei › Speicherorte."
+                };
                 let g = galley_wrapped(&child, t, theme::body(13.0), p.dim, body.width() - 24.0);
                 child.painter().galley(pos2(body.center().x, body.top() + 12.0), g, p.dim);
                 return;

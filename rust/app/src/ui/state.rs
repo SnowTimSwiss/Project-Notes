@@ -168,7 +168,7 @@ pub struct State {
     pub selected_strokes: Vec<String>,
     pub editing_id: Option<String>,
     pub viewport: Viewport,
-    /// Höhe des Seitenkopfs über y = 0; so weit darf die Seite nach unten geschoben sein.
+    /// Höhe des Seitenkopfs in Seiteneinheiten: der Titel liegt über y = 0 auf der Seite.
     pub head_h: f64,
 
     pub undo_stack: Vec<Vec<Op>>,
@@ -514,7 +514,7 @@ impl State {
         self.viewport = self.viewports.get(&loaded.file).copied().unwrap_or_default();
         // Ganz oben (oder ältere Ansicht ohne Seitenkopf): mit sichtbarem Kopf öffnen.
         if self.viewport.ty >= 0.0 {
-            self.viewport.ty = self.head_h;
+            self.viewport.ty = self.head_h * self.viewport.zoom;
         }
         self.active_notebook = if parts.len() >= 2 { Some(parts[..2].join("/")) } else { None };
         self.active_section = if parts.len() >= 2 { Some(parts[..parts.len() - 1].join("/")) } else { None };
@@ -870,7 +870,7 @@ impl State {
     }
 
     pub fn set_viewport(&mut self, v: Viewport) {
-        let v = Viewport { tx: v.tx.min(0.0), ty: v.ty.min(self.head_h), zoom: v.zoom };
+        let v = Viewport { tx: v.tx.min(0.0), ty: v.ty.min(self.head_h * v.zoom), zoom: v.zoom };
         self.viewport = v;
         if let Some(f) = &self.current_file {
             self.viewports.insert(f.clone(), v);
