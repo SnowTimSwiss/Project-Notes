@@ -831,5 +831,14 @@ impl Ribbon {
         bar.enabled = was;
         bar.x -= 4.0;
         bar.end(ui, &p, "Darstellung");
+
+        bar.begin();
+        if wide_btn(ui, env, bar, "historybtn", None, "Versionsverlauf", false, "Frühere Stände dieser Seite ansehen und wiederherstellen").clicked() {
+            if let (Some(file), Some(d)) = (st.current_file.clone(), st.doc.as_ref()) {
+                env.show_history = Some((file, d.page.title.clone()));
+            }
+        }
+        bar.x -= 4.0;
+        bar.end(ui, &p, "Verlauf");
     }
 }

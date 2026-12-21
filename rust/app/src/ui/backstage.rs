@@ -76,8 +76,9 @@ pub struct BackstageView {
     mem: Option<(std::time::Instant, Option<u64>)>,
     /// Zeigegeräte für die Stiftwahl (`Some(None)` = System liefert den Stift selbst).
     pen_devices: Option<Option<Vec<String>>>,
-    /// Papierkorb je Speicherort (Einträge, Bytes), alle paar Sekunden neu gezählt.
-    trash: Option<(std::time::Instant, std::collections::HashMap<String, (usize, u64)>)>,
+    /// Je Speicherort: Papierkorb (Einträge, Bytes) und ob ein Verlauf geführt wird; alle paar
+    /// Sekunden neu gelesen.
+    trash: Option<(std::time::Instant, std::collections::HashMap<String, (usize, u64, bool)>)>,
 }
 
 fn card<R>(ui: &mut Ui, p: &theme::Palette, add: impl FnOnce(&mut Ui) -> R) -> R {
@@ -338,11 +339,15 @@ impl BackstageView {
         let spaces = st.spaces.clone();
         let mut action: Option<Box<dyn FnOnce(&mut State, &mut Env)>> = None;
         if self.trash.as_ref().is_none_or(|(t, _)| t.elapsed() > std::time::Duration::from_secs(2)) {
-            let map = spaces.iter().filter(|s| s.available).map(|s| (s.id.clone(), st.vault.trash_info(&s.id))).collect();
+            let map = spaces.iter().filter(|s| s.available).map(|s| {
+                let (n, bytes) = st.vault.trash_info(&s.id);
+                (s.id.clone(), (n, bytes, st.vault.history_enabled(&s.id)))
+            }).collect();
             self.trash = Some((std::time::Instant::now(), map));
             ui.ctx().request_repaint_after(std::time::Duration::from_secs(2));
         }
         let trash = self.trash.as_ref().map(|(_, m)| m.clone()).unwrap_or_default();
+        let mut history = None;
         card(ui, &p, |ui| {
             card_head(ui, env, "Folder", "Eingerichtete Ordner");
             if spaces.is_empty() {
@@ -378,6 +383,11 @@ impl BackstageView {
                         ui.add(egui::Label::new(RichText::new(&sp.path).size(12.0).color(p.text)).wrap());
                         if sp.available {
                             ui.add_space(8.0);
+                            let mut on = trash.get(&sp.id).map(|t| t.2).unwrap_or(true);
+                            if ui.checkbox(&mut on, RichText::new("Versionsverlauf führen").size(12.5).color(p.text)).changed() {
+                                history = Some((sp.id.clone(), on));
+                            }
+                            ui.add_space(6.0);
                             ui.horizontal(|ui| {
                                 if ghost(ui, &p, "Sichern …") {
                                     env.archive = Some(super::ArchiveReq::Backup(sp.id.clone(), sp.name.clone()));
@@ -385,7 +395,7 @@ impl BackstageView {
                                 if ghost(ui, &p, "Importieren …") {
                                     env.archive = Some(super::ArchiveReq::Import(sp.id.clone()));
                                 }
-                                let (n, bytes) = trash.get(&sp.id).copied().unwrap_or((0, 0));
+                                let (n, bytes) = trash.get(&sp.id).map(|t| (t.0, t.1)).unwrap_or((0, 0));
                                 if n > 0 {
                                     let label = format!("Papierkorb leeren ({}, {})", if n == 1 { "1 Eintrag".to_string() } else { format!("{n} Einträge") }, human_bytes(bytes));
                                     if ghost(ui, &p, &label) {
@@ -434,9 +444,15 @@ impl BackstageView {
             hint(
                 ui,
                 &p,
-                "Jeder Ordner ist ein Speicherort. Die Notizbücher aller Speicherorte stehen zusammen in einer Liste, jeweils unter dem Namen ihres Speicherorts. Am besten nimmst du Ordner in der Nextcloud oder auf dem Firmenserver, dann wird alles automatisch synchronisiert.\n\n„Sichern“ schreibt alle Notizbücher eines Speicherorts in eine .projectnotes-Datei. „Importieren“ holt eine solche Datei zurück, egal ob einzelnes Notizbuch oder ganze Sicherung; jedes Notizbuch darin kommt neu dazu, nichts wird überschrieben.",
+                "Jeder Ordner ist ein Speicherort. Die Notizbücher aller Speicherorte stehen zusammen in einer Liste, jeweils unter dem Namen ihres Speicherorts. Am besten nimmst du Ordner in der Nextcloud oder auf dem Firmenserver, dann wird alles automatisch synchronisiert.\n\n„Sichern“ schreibt alle Notizbücher eines Speicherorts in eine .projectnotes-Datei. „Importieren“ holt eine solche Datei zurück, egal ob einzelnes Notizbuch oder ganze Sicherung; jedes Notizbuch darin kommt neu dazu, nichts wird überschrieben.\n\nDer Versionsverlauf hält frühere Stände jeder Seite im Ordner selbst fest. Ausgeschaltet kommen keine neuen dazu, vorhandene bleiben; die Einstellung gilt für alle Geräte, die den Ordner nutzen.",
             );
         });
+        if let Some((id, on)) = history {
+            if let Err(e) = st.vault.set_history_enabled(&id, on) {
+                st.set_notice(&format!("Einstellung konnte nicht gespeichert werden: {e}"), None);
+            }
+            self.trash = None;
+        }
         if let Some(a) = action {
             a(st, env);
         }

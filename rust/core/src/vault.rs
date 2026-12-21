@@ -48,6 +48,10 @@ struct Meta {
     color: Option<String>,
 }
 
+fn history_on(space: &Path) -> bool {
+    read_json::<Value>(&space.join("vault.json")).and_then(|m| m.get("history").and_then(Value::as_bool)).unwrap_or(true)
+}
+
 pub fn sanitize_name(name: &str) -> String {
     let mut s: String = name
         .chars()
@@ -495,7 +499,35 @@ impl Vault {
 
     fn record_version(&self, path: &Path, page_id: &str, force: bool) -> Result<bool> {
         let now = chrono::Utc::now().timestamp_millis();
-        crate::history::record(path, page_id, self.ink.device(), now, force, || self.page_on_disk(path, page_id))
+        crate::history::record(path, page_id, self.ink.device(), now, force, || {
+            // Erst hier fragen: nur wenn wirklich eine Version fällig ist, wird vault.json gelesen.
+            let off = !force && self.spaces.iter().find(|s| path.starts_with(&s.path)).is_some_and(|s| !history_on(&s.path));
+            if off { None } else { self.page_on_disk(path, page_id) }
+        })
+    }
+
+    /// Wird in diesem Speicherort ein Versionsverlauf geführt? Ohne Angabe: ja.
+    pub fn history_enabled(&self, rel: &str) -> bool {
+        let id = rel.split('/').next().unwrap_or("");
+        self.spaces.iter().find(|s| s.id == id).map(|s| history_on(&s.path)).unwrap_or(true)
+    }
+
+    /// Verlauf für einen Speicherort ein- oder ausschalten. Steht in dessen `vault.json` und gilt
+    /// so auf allen Geräten. Vorhandene Versionen bleiben liegen.
+    pub fn set_history_enabled(&self, space_id: &str, on: bool) -> Result<()> {
+        let meta_file = self.abs(space_id)?.join("vault.json");
+        let mut meta: Map<String, Value> = read_json(&meta_file).unwrap_or_else(|| {
+            let mut m = Map::new();
+            m.insert("v".into(), SCHEMA_VERSION.into());
+            m
+        });
+        if on {
+            meta.remove("history");
+        } else {
+            meta.insert("history".into(), Value::Bool(false));
+        }
+        write_atomic(&meta_file, &pretty(&Value::Object(meta)))?;
+        Ok(())
     }
 
     /// Den gespeicherten Stand sofort als Version festhalten (vor dem Wiederherstellen).
@@ -953,6 +985,23 @@ mod tests {
         let mut v = Vault::new("devA");
         v.configure_spaces(&[SpaceEntry { id: "S1".into(), name: "Test".into(), path: root.to_string_lossy().into() }]);
         assert!(v.read_tree().notebooks.is_empty());
+    }
+
+    #[test]
+    fn history_switch_is_stored_per_space() {
+        let root = std::env::temp_dir().join(format!("pn-hsw-{}", ulid::Ulid::generate()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut v = Vault::new("test");
+        v.configure_spaces(&[SpaceEntry { id: "S1".into(), name: "Test".into(), path: root.to_string_lossy().into() }]);
+        Vault::init_space(&root).unwrap();
+        assert!(v.history_enabled("S1"));
+        v.set_history_enabled("S1", false).unwrap();
+        // Andere Einträge in vault.json dürfen den Schalter nicht verlieren.
+        v.set_order("S1", &[]).unwrap();
+        assert!(!v.history_enabled("S1/Mathe/A.page.json"));
+        v.set_history_enabled("S1", true).unwrap();
+        assert!(v.history_enabled("S1"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
