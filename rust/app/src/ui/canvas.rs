@@ -1417,12 +1417,42 @@ impl Canvas {
         (vthumb, hthumb, total_w, total_h)
     }
 
+    /// Schmale Leisten, die nur beim Blättern (oder mit dem Zeiger am Rand) sichtbar sind.
     fn paint_scrollbars(&self, ui: &Ui, painter: &egui::Painter, st: &State, rect: Rect, v: Viewport, p: &theme::Palette) {
         let (vt, ht, _, _) = self.scroll_geom(st, rect, v);
         let hover = ui.input(|i| i.pointer.hover_pos());
-        for t in [vt, ht].into_iter().flatten() {
-            let hov = hover.map(|h| t.contains(h)).unwrap_or(false);
-            painter.rect_filled(t, 999.0, theme::mix_t(p.text, if hov { 0.42 } else { 0.28 }));
+        let now = ui.input(|i| i.time);
+        let id = egui::Id::unique("scrollbars-moved");
+        let pos = (v.tx, v.ty, v.zoom);
+        let moved = match ui.ctx().data(|d| d.get_temp::<((f64, f64, f64), f64)>(id)) {
+            Some((last, at)) if last == pos => at,
+            _ => {
+                ui.ctx().data_mut(|d| d.insert_temp(id, (pos, now)));
+                now
+            }
+        };
+        let dragging = matches!(self.gesture, Some(Gesture::ScrollThumb { .. }));
+        let idle = (now - moved) as f32;
+        let recent = (1.0 - (idle - 0.9) / 0.4).clamp(0.0, 1.0);
+        for (t, vertical) in [(vt, true), (ht, false)] {
+            let Some(t) = t else { continue };
+            let near = hover.is_some_and(|h| rect.contains(h) && if vertical { h.x > rect.right() - 24.0 } else { h.y > rect.bottom() - 24.0 });
+            let alpha = if near || dragging { 1.0 } else { recent };
+            if alpha <= 0.0 {
+                continue;
+            }
+            let over = hover.is_some_and(|h| t.expand(2.0).contains(h));
+            let w = if near || dragging { 8.0 } else { 4.0 };
+            let bar = if vertical { Rect::from_min_max(pos2(t.right() - w, t.top()), t.max) } else { Rect::from_min_max(pos2(t.left(), t.bottom() - w), t.max) };
+            painter.rect_filled(bar, 999.0, theme::mix_t(p.text, if over || dragging { 0.42 } else { 0.24 } * alpha));
+        }
+        if idle < 1.3 && (vt.is_some() || ht.is_some()) {
+            // Erst zum Beginn des Ausblendens wieder zeichnen, dann laufend.
+            if idle < 0.9 {
+                ui.ctx().request_repaint_after(std::time::Duration::from_secs_f32(0.9 - idle));
+            } else {
+                ui.ctx().request_repaint();
+            }
         }
     }
 

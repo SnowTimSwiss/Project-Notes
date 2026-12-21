@@ -270,3 +270,41 @@ pub fn focus_ring(ui: &Ui, resp: &Response, r: Rect, radius: f32, p: &Palette) {
         ui.painter().rect_stroke(r.expand(2.0), radius + 2.0, Stroke::new(2.0, p.accent), egui::StrokeKind::Outside);
     }
 }
+
+/// Weiches Nachziehen eines Werts (z. B. die Markierung, die zur neuen Zeile gleitet): schnell los,
+/// sanft ankommen. War der Wert im letzten Bild nicht in Gebrauch, springt er direkt ans Ziel.
+pub fn glide(ctx: &egui::Context, id: egui::Id, target: f32) -> f32 {
+    let pass = ctx.cumulative_pass_nr();
+    let dt = ctx.input(|i| i.stable_dt).min(1.0 / 30.0);
+    let prev = ctx.data(|d| d.get_temp::<(f32, u64)>(id));
+    let v = match prev {
+        Some((v, at)) if pass.saturating_sub(at) <= 1 => {
+            let n = v + (target - v) * (1.0 - (-dt * 20.0).exp());
+            if (target - n).abs() < 0.5 {
+                target
+            } else {
+                ctx.request_repaint();
+                n
+            }
+        }
+        _ => target,
+    };
+    ctx.data_mut(|d| d.insert_temp(id, (v, pass)));
+    v
+}
+
+/// Überblendung 0 → 1 beim Überfahren.
+pub fn fade(ctx: &egui::Context, id: egui::Id, on: bool) -> f32 {
+    ctx.animate_bool_with_time(id, on, 0.12)
+}
+
+/// Markierung der aktuellen Zeile: helle Karte mit Farbstreifen.
+pub fn selection_pill(p: &Palette, r: Rect, color: Color32) -> egui::Shape {
+    let fill = if p.dark_mode() { p.surface2 } else { p.paper };
+    let bar = Rect::from_min_max(egui::pos2(r.left() + 3.0, r.top() + 7.0), egui::pos2(r.left() + 6.0, r.bottom() - 7.0));
+    egui::Shape::Vec(vec![
+        egui::Shape::rect_filled(r.translate(egui::vec2(0.0, 1.0)).expand(0.5), theme::R_MD, p.divider_soft),
+        egui::Shape::rect_filled(r, theme::R_MD, fill),
+        egui::Shape::rect_filled(bar, 2.0, color),
+    ])
+}

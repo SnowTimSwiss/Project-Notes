@@ -106,9 +106,10 @@ pub struct Env {
 }
 
 pub struct App {
-    /// Seitentitel wird gerade umbenannt (Puffer) und soll den Fokus bekommen.
-    title_edit: Option<String>,
-    title_focus: bool,
+    /// Puffer des Titelfelds auf der Seite.
+    page_title: Option<TitleBuf>,
+    /// Zuletzt gezeigte Seite und seit wann (zum Einblenden).
+    shown_page: (Option<String>, f64),
     keys_migrated: bool,
     st: State,
     env: Env,
@@ -208,8 +209,8 @@ impl App {
             pages: pagelist::PageList::default(),
             canvas: canvas::Canvas::default(),
             split: splitview::SplitView::default(),
-            title_edit: None,
-            title_focus: false,
+            page_title: None,
+            shown_page: (None, 0.0),
             backstage: backstage::BackstageView::default(),
             styled_dark: None,
             title: String::new(),
@@ -351,83 +352,116 @@ impl App {
         }
     }
 
-    /// Seitenkopf oben auf der Seite: grosser Titel (anklickbar zum Umbenennen) und Erstelldatum.
-    /// Er liegt im Seitenraum über y = 0 und scrollt mit der Seite weg.
+    /// Seitenkopf oben auf der Seite wie in OneNote: der Titel ist immer ein Schreibfeld, darunter
+    /// stehen Datum und Uhrzeit. Er liegt im Seitenraum über y = 0 und scrollt mit der Seite weg.
     fn page_head(&mut self, ui: &mut Ui, stage: Rect) {
         let h = self.st.head_h as f32;
-        if h <= 0.0 {
+        let top = stage.top() + self.st.viewport.ty as f32 - h;
+        let r = Rect::from_min_size(pos2(stage.left(), top), vec2(stage.width(), h));
+        let visible = h > 0.0 && r.bottom() > stage.top() + 1.0;
+        let file = self.st.current_file.clone().unwrap_or_default();
+        // Seite gewechselt oder Kopf weggescrollt: Angefangenes noch übernehmen.
+        if self.page_title.as_ref().is_some_and(|t| !visible || t.file != file) {
+            self.commit_title();
+        }
+        if !visible {
+            if h <= 0.0 {
+                self.st.just_created_page = None;
+            }
             return;
         }
         let Some(doc) = &self.st.doc else { return };
-        let top = stage.top() + self.st.viewport.ty as f32 - h;
-        let r = Rect::from_min_size(pos2(stage.left(), top), vec2(stage.width(), h));
-        if r.bottom() <= stage.top() + 1.0 {
-            return;
-        }
         let p = self.env.pal.clone();
         let painter = ui.painter_at(r.intersect(stage));
         painter.rect_filled(r, 0.0, p.paper);
-        hline(&painter, r.left() + 20.0, r.right() - 20.0, r.bottom() - 0.5, 1.0, p.divider_soft);
-        let title = if doc.page.title.trim().is_empty() { "Ohne Titel".to_string() } else { doc.page.title.clone() };
+
+        let id = egui::Id::unique("page-title-edit");
+        let title = doc.page.title.clone();
         let date = long_date(&doc.page.created);
-        let file = self.st.current_file.clone().unwrap_or_default();
-        let dw = if date.is_empty() { 0.0 } else { text_width(ui, &date, theme::body(12.5)) + 24.0 };
-        let max_w = (r.width() - 56.0 - dw).max(40.0);
-        let font = theme::semibold(21.0);
-        let tl = pos2(r.left() + 28.0, r.center().y);
-        if !date.is_empty() {
-            text(ui, &painter, pos2(r.right() - 24.0, r.center().y), Align2::RIGHT_CENTER, &date, theme::body(12.5), p.dim);
+        let focused = ui.memory(|m| m.has_focus(id));
+        if self.page_title.as_ref().map(|t| !focused && t.text == t.orig && t.orig != title).unwrap_or(true) {
+            self.page_title = Some(TitleBuf { file: file.clone(), text: title.clone(), orig: title });
         }
-        let edit_id = egui::Id::unique("page-title-edit");
-        if let Some(buf) = self.title_edit.as_mut() {
-            let er = Rect::from_min_size(pos2(tl.x - 6.0, tl.y - 17.0), vec2(max_w + 12.0, 34.0));
-            painter.rect_filled(er, 7.0, p.surface);
-            painter.rect_stroke(er, 7.0, egui::Stroke::new(1.0, p.accent), egui::StrokeKind::Inside);
-            let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(er.shrink2(vec2(6.0, 3.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
-            cui.set_clip_rect(stage);
-            let resp = cui.add(egui::TextEdit::singleline(buf).id(edit_id).font(font).text_color(p.text).frame(egui::Frame::NONE).desired_width(f32::INFINITY));
-            if !resp.has_focus() && !resp.lost_focus() && self.title_focus {
-                resp.request_focus();
-                self.title_focus = false;
-                // Ganzen Titel markieren, damit man ihn gleich überschreiben kann.
-                if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), edit_id) {
-                    let n = buf.chars().count();
-                    state.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(n))));
-                    state.store(ui.ctx(), edit_id);
-                }
+        // Neue Seite: gleich den Titel überschreiben können.
+        if !file.is_empty() && self.st.just_created_page.as_deref() == Some(file.as_str()) {
+            self.st.just_created_page = None;
+            let n = self.page_title.as_ref().map(|t| t.text.chars().count()).unwrap_or(0);
+            let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+            state.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(n))));
+            state.store(ui.ctx(), id);
+            ui.memory_mut(|m| m.request_focus(id));
+        }
+        let Some(buf) = self.page_title.as_mut() else { return };
+        let font = theme::semibold(24.0);
+        let left = r.left() + 28.0;
+        let max_w = (r.width() - 56.0).max(40.0);
+        let er = Rect::from_min_size(pos2(left, r.top() + 14.0), vec2(max_w, 36.0));
+        let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(er).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        cui.set_clip_rect(er.intersect(stage));
+        let resp = cui.add(
+            egui::TextEdit::singleline(&mut buf.text)
+                .id(id)
+                .font(font.clone())
+                .text_color(p.text)
+                .hint_text(egui::RichText::new("Ohne Titel").font(font.clone()).color(p.dim.gamma_multiply(0.6)))
+                .frame(egui::Frame::NONE)
+                .margin(egui::Margin::ZERO)
+                .desired_width(f32::INFINITY),
+        );
+        // Linie unter dem Titel: wächst mit ihm und leuchtet beim Schreiben.
+        let shown = if buf.text.is_empty() { "Ohne Titel" } else { &buf.text };
+        let want = (text_width(ui, shown, font) + 36.0).clamp(240.0f32.min(max_w), max_w);
+        let w = widgets::glide(ui.ctx(), egui::Id::unique(("title-line", &file)), want);
+        let on = widgets::fade(ui.ctx(), egui::Id::unique("title-line-on"), resp.has_focus());
+        let soft = if resp.hovered() { p.control() } else { p.divider };
+        hline(&painter, left, left + w, r.top() + 52.0, 1.0, soft);
+        if on > 0.0 {
+            hline(&painter, left, left + w, r.top() + 51.5, 2.0, p.accent.gamma_multiply(on));
+        }
+        if !date.is_empty() {
+            text(ui, &painter, pos2(left, r.top() + 66.0), Align2::LEFT_CENTER, &date, theme::body(12.5), p.dim);
+        }
+        if !resp.has_focus() {
+            if ui.input(|i| i.key_pressed(egui::Key::Escape)) && resp.lost_focus() {
+                buf.text = buf.orig.clone();
+            } else if buf.text != buf.orig {
+                self.commit_title();
             }
-            let esc = ui.input(|i| i.key_pressed(egui::Key::Escape));
-            if esc {
-                self.title_edit = None;
-            } else if resp.lost_focus() {
-                let name = self.title_edit.take().unwrap_or_default();
-                let name = name.trim();
-                if !name.is_empty() && name != title && !file.is_empty() {
-                    self.st.rename(&file, name);
-                    if self.st.current_file.as_deref() != Some(file.as_str()) {
-                        if let Some(d) = self.st.doc.as_mut() {
-                            d.page.title = name.to_string();
-                        }
-                    }
-                }
-            }
+        }
+    }
+
+    /// Geänderten Titel als neuen Seitennamen übernehmen.
+    fn commit_title(&mut self) {
+        let Some(t) = self.page_title.take() else { return };
+        let name = t.text.trim();
+        if name.is_empty() || name == t.orig || t.file.is_empty() {
             return;
         }
-        let job = egui::text::LayoutJob {
-            wrap: egui::text::TextWrapping::truncate_at_width(max_w),
-            ..egui::text::LayoutJob::single_section(title.clone(), egui::TextFormat { font_id: font, color: p.text, ..Default::default() })
-        };
-        let g = ui.fonts_mut(|f| f.layout_job(job));
-        let gs = g.size();
-        let tr = Rect::from_min_size(pos2(tl.x, tl.y - gs.y / 2.0), gs).expand2(vec2(6.0, 4.0)).intersect(stage);
-        let resp = ui.interact(tr, egui::Id::unique("page-title"), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::Text).tip("Klicken zum Umbenennen");
-        if resp.hovered() {
-            painter.rect_filled(tr, 7.0, p.hover);
+        let current = self.st.current_file.as_deref() == Some(t.file.as_str());
+        self.st.rename(&t.file, name);
+        if current && self.st.current_file.as_deref() != Some(t.file.as_str()) {
+            if let Some(d) = self.st.doc.as_mut() {
+                d.page.title = name.to_string();
+            }
         }
-        painter.galley(pos2(tl.x, tl.y - gs.y / 2.0), g, p.text);
-        if resp.clicked() && !file.is_empty() {
-            self.title_edit = Some(title);
-            self.title_focus = true;
+    }
+
+    /// Neue Seite kurz einblenden.
+    fn page_fade(&mut self, ui: &mut Ui, stage: Rect) {
+        const TIME: f64 = 0.18;
+        let now = ui.input(|i| i.time);
+        let file = self.st.doc.as_ref().and_then(|_| self.st.current_file.clone());
+        // Umbenennen ändert den Pfad, ist aber kein Seitenwechsel.
+        let key = self.st.doc.as_ref().map(|d| d.page.id.clone()).filter(|id| !id.is_empty()).or(file);
+        if key != self.shown_page.0 {
+            let first = self.shown_page.0.is_none();
+            self.shown_page = (key, if first { now - TIME } else { now });
+        }
+        let t = ((now - self.shown_page.1) / TIME) as f32;
+        if t < 1.0 {
+            let k = 1.0 - t.max(0.0);
+            ui.painter_at(stage).rect_filled(stage, 0.0, self.env.pal.paper.gamma_multiply(k * k));
+            ui.ctx().request_repaint();
         }
     }
 
@@ -1116,12 +1150,19 @@ impl ShellApp for App {
 
         // Spalten
         let mut x = body.left();
-        let nb_w = if focus { 0.0 } else if self.st.nb_collapsed { 26.0 } else { self.st.nb_width };
+        let pane = |id: &str, collapsed: bool, width: f32| -> (f32, bool) {
+            let t = ui.ctx().animate_bool_with_time(egui::Id::unique(id), collapsed, 0.18);
+            let e = t * t * (3.0 - 2.0 * t);
+            (width + (26.0 - width) * e, t >= 1.0)
+        };
+        let (nb_anim, nb_strip) = pane("nb-anim", self.st.nb_collapsed, self.st.nb_width);
+        let (pg_anim, pg_strip) = pane("pg-anim", self.st.pages_collapsed, self.st.pages_width);
+        let nb_w = if focus { 0.0 } else { nb_anim };
         let nb_r = Rect::from_min_max(pos2(x, body.top()), pos2(x + nb_w, body.bottom()));
-        x = nb_r.right() + if self.st.nb_collapsed || focus { 0.0 } else { 2.0 };
-        let pg_w = if focus { 0.0 } else if self.st.pages_collapsed { 26.0 } else { self.st.pages_width };
+        x = nb_r.right() + if nb_strip || focus { 0.0 } else { 2.0 };
+        let pg_w = if focus { 0.0 } else { pg_anim };
         let pg_r = Rect::from_min_max(pos2(x, body.top()), pos2(x + pg_w, body.bottom()));
-        x = pg_r.right() + if self.st.pages_collapsed || focus { 0.0 } else { 2.0 };
+        x = pg_r.right() + if pg_strip || focus { 0.0 } else { 2.0 };
         let ai_w = if self.st.ai_open { self.st.ai_width } else { 0.0 };
         let ai_r = Rect::from_min_max(pos2(body.right() - ai_w, body.top()), body.max);
         let main_r = Rect::from_min_max(pos2(x, body.top()), pos2(ai_r.left() - if self.st.ai_open { 2.0 } else { 0.0 }, body.bottom()));
@@ -1157,7 +1198,9 @@ impl ShellApp for App {
             self.canvas.blocked = (hb > 0.0).then(|| Rect::from_min_max(stage.min, pos2(stage.right(), stage.top() + hb)));
             self.canvas.show(ui, &mut self.st, &mut self.env, stage, pen);
             self.page_head(ui, stage);
+            self.page_fade(ui, stage);
         } else {
+            self.commit_title();
             self.stage = Rect::NOTHING;
             self.welcome(ui, main_r);
         }
@@ -1181,7 +1224,7 @@ impl ShellApp for App {
         // Notizbücher
         if focus {
             // ausgeblendet
-        } else if self.st.nb_collapsed {
+        } else if nb_strip {
             if collapsed_strip(ui, &p, nb_r, "Notizbücher", false, "nb-strip").clicked() {
                 self.st.nb_collapsed = false;
                 self.st.save_layout();
@@ -1204,7 +1247,7 @@ impl ShellApp for App {
         // Seiten
         if focus {
             // ausgeblendet
-        } else if self.st.pages_collapsed {
+        } else if pg_strip {
             if collapsed_strip(ui, &p, pg_r, "Seiten", false, "pages-strip").clicked() {
                 self.st.pages_collapsed = false;
                 self.st.save_layout();
@@ -1423,13 +1466,20 @@ impl ShellApp for App {
 }
 
 /// Höhe des Seitenkopfs in Bildschirmpunkten.
-const PAGE_HEAD_H: f64 = 64.0;
+const PAGE_HEAD_H: f64 = 84.0;
 
-/// „14. Dezember 2026“ aus einem ISO-Zeitstempel.
+struct TitleBuf {
+    file: String,
+    text: String,
+    orig: String,
+}
+
+/// „Montag, 14. Dezember 2026 · 09:30“ aus einem ISO-Zeitstempel.
 fn long_date(iso: &str) -> String {
     const M: [&str; 12] = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
     let Ok(d) = chrono::DateTime::parse_from_rfc3339(iso) else { return String::new() };
     use chrono::Datelike;
+    const W: [&str; 7] = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"];
     let d = d.with_timezone(&chrono::Local);
-    format!("{}. {} {}", d.day(), M[d.month0() as usize], d.year())
+    format!("{}, {}. {} {} · {}", W[d.weekday().num_days_from_monday() as usize], d.day(), M[d.month0() as usize], d.year(), d.format("%H:%M"))
 }

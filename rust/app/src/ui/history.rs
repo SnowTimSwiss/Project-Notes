@@ -13,7 +13,7 @@ pub struct HistoryDialog {
 }
 
 /// „Heute, 14:05“, „Gestern, 09:10“ oder „3.12.2026, 18:00“.
-fn when(ms: i64) -> String {
+pub fn when(ms: i64) -> String {
     use chrono::TimeZone;
     let Some(d) = chrono::Local.timestamp_millis_opt(ms).single() else { return String::new() };
     let today = chrono::Local::now().date_naive();
