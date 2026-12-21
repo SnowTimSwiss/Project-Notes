@@ -142,19 +142,19 @@ pub fn chevron(painter: &Painter, center: Pos2, dir: Vec2, size: f32, color: Col
     painter.line_segment([tip, tip - dir * size + n * size], st);
 }
 
-/// Knopf „+ Notizbuch“ in der Fusszeile (`.pane-add`).
+/// Knopf „Neues Notizbuch“ in der Fusszeile: eine ruhige Zeile wie die Einträge darüber.
 pub fn pane_add(ui: &mut Ui, icons: &mut Icons, p: &Palette, rect: Rect, label: &str, id: &str) -> Response {
     let resp = hit(ui, rect, id);
+    let hover = fade(ui.ctx(), resp.id.with("hover"), resp.hovered());
     let painter = ui.painter();
-    let hovered = resp.hovered();
-    let fg = if hovered { p.accent } else { p.dim };
-    painter.rect_stroke(rect, 8.0, egui::Stroke::new(1.0, if hovered { p.accent } else { p.control() }), egui::StrokeKind::Inside);
-    let g = galley(ui, label, theme::body(12.5), fg);
-    let total = 15.0 + 7.0 + g.size().x;
-    let x0 = rect.center().x - total / 2.0;
-    icons.paint(painter, "Plus", egui::pos2(x0 + 7.5, rect.center().y), 15.0, fg);
-    put(painter, g, egui::pos2(x0 + 22.0, rect.center().y), Align2::LEFT_CENTER);
-    if hovered {
+    if hover > 0.0 {
+        painter.rect_filled(rect, theme::R_MD, p.hover_strong.gamma_multiply(hover));
+    }
+    let fg = if resp.hovered() { p.text } else { p.dim };
+    icons.paint(painter, "Plus", egui::pos2(rect.left() + 16.0, rect.center().y), 15.0, fg);
+    text(ui, painter, egui::pos2(rect.left() + 30.0, rect.center().y), Align2::LEFT_CENTER, label, theme::body(13.0), fg);
+    focus_ring(ui, &resp, rect, theme::R_MD, p);
+    if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     resp

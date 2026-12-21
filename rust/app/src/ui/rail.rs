@@ -382,7 +382,7 @@ impl Rail {
             }
         });
 
-        if pane_add(ui, &mut env.icons, &p, add, "Notizbuch", "nb-add").tip("Im ersten erreichbaren Speicherort").clicked() {
+        if pane_add(ui, &mut env.icons, &p, add, "Neues Notizbuch", "nb-add").tip("Im ersten erreichbaren Speicherort").clicked() {
             actions.push(Action::AddNotebook(None));
         }
 

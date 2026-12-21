@@ -204,7 +204,7 @@ impl PageList {
         }
 
         let add = Rect::from_min_max(pos2(foot.left() + 12.0, foot.top() + 9.0), pos2(foot.right() - 12.0, foot.bottom() - 8.0));
-        if pane_add(ui, &mut env.icons, &p, add, "Seite", "page-add").clicked() {
+        if pane_add(ui, &mut env.icons, &p, add, "Neue Seite", "page-add").clicked() {
             actions.push(Action::Add);
         }
 

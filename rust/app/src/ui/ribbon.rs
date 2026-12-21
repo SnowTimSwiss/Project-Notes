@@ -104,10 +104,6 @@ impl Bar {
         let resp = if tip.is_empty() { resp } else { resp.tip(tip) };
         (r, resp)
     }
-    fn sep(&mut self, ui: &Ui, p: &theme::Palette) {
-        let _ = (ui, p);
-        self.x += 6.0;
-    }
 }
 
 fn select_box(ui: &mut Ui, p: &theme::Palette, bar: &mut Bar, id: &str, w: f32, label: &str, tip: &str) -> Response {
@@ -544,7 +540,7 @@ impl Ribbon {
         if glyph_btn(ui, &p, bar, "adown", "A", egui::FontId::new(11.0, egui::FontFamily::Name(theme::SEMIBOLD.into())), "Schrift verkleinern (Strg+Shift+<)").clicked() {
             env.format = Some(FormatCmd::StepSize(-1));
         }
-        bar.sep(ui, &p);
+        bar.x += 6.0;
         if glyph_btn(ui, &p, bar, "b", "F", theme::bold(13.5), "Fett (Strg+B)").clicked() {
             env.format = Some(FormatCmd::Bold);
         }
@@ -582,16 +578,18 @@ impl Ribbon {
         if glyph_btn(ui, &p, bar, "indent", "⇥", theme::body(13.5), "Einzug vergrössern").clicked() {
             env.format = Some(FormatCmd::Indent(1));
         }
-        bar.sep(ui, &p);
-        for (id, icon, tip, cmd) in [
-            ("al", "AlignLeft", "Linksbündig", FormatCmd::Align("left")),
-            ("ac", "AlignCenter", "Zentriert", FormatCmd::Align("center")),
-            ("ar", "AlignRight", "Rechtsbündig", FormatCmd::Align("right")),
-        ] {
-            if icon_btn(ui, env, bar, id, icon, tip).clicked() {
-                env.format = Some(cmd);
+        let (r, resp) = bar.btn(ui, &p, "align", 40.0, false, "Ausrichtung");
+        env.icons.paint(ui.painter(), "AlignLeft", pos2(r.left() + 15.0, r.center().y), 16.0, p.text);
+        text(ui, ui.painter(), pos2(r.right() - 6.0, r.center().y), Align2::RIGHT_CENTER, "▾", theme::body(11.0), p.dim);
+        egui::Popup::menu(&resp).show(|ui| {
+            ui.set_width(140.0);
+            for (label, side) in [("Linksbündig", "left"), ("Zentriert", "center"), ("Rechtsbündig", "right")] {
+                if menu_row(ui, &p, label, 130.0, 28.0, 13.0) {
+                    env.format = Some(FormatCmd::Align(side));
+                    ui.close();
+                }
             }
-        }
+        });
         bar.x -= 4.0;
         bar.end(ui, &p, "Absatz");
 
@@ -634,21 +632,46 @@ impl Ribbon {
 
         bar.begin();
         let inking = matches!(st.tool, Tool::Pen | Tool::Highlighter);
-        if wide_btn(ui, env, bar, "penonoff", Some("Pen"), if inking { "Stift aus" } else { "Stift an" }, inking, "Stift ein-/ausschalten").clicked() {
+        let tw = text_width(ui, "Stift", theme::semibold(12.5));
+        let (r, resp) = bar.btn(ui, &p, "penonoff", 10.0 + 18.0 + 6.0 + tw + 24.0, inking, "Stift ein-/ausschalten");
+        let fg = if inking { p.accent700 } else { p.text };
+        env.icons.paint(ui.painter(), "Pen", pos2(r.left() + 19.0, r.center().y), 18.0, fg);
+        text(ui, ui.painter(), pos2(r.left() + 34.0, r.center().y), Align2::LEFT_CENTER, "Stift", theme::semibold(12.5), fg);
+        let pen = theme::parse_css_color(&st.pen_color).unwrap_or(p.text);
+        let pen = if p.dark_mode() && st.pen_color == PEN_COLORS[0] { p.text } else { pen };
+        ui.painter().circle_filled(pos2(r.right() - 12.0, r.center().y), 6.0, pen);
+        if resp.clicked() {
             st.set_tool(if inking { Tool::Select } else { Tool::Pen });
         }
-        for c in PEN_COLORS {
-            if swatch(ui, &p, bar, c, st.pen_color == c, &format!("Stiftfarbe {c}")).clicked() {
-                st.pen_color = c.to_string();
-                st.save_prefs();
-                if !inking {
-                    st.set_tool(Tool::Pen);
+        bar.x -= 4.0;
+        let (r, resp) = bar.btn(ui, &p, "pen-colors", 18.0, false, "Stiftfarbe");
+        text(ui, ui.painter(), r.center(), Align2::CENTER_CENTER, "▾", theme::body(11.0), p.dim);
+        egui::Popup::menu(&resp).show(|ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                for c in PEN_COLORS {
+                    let (sr, sresp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
+                    let col = theme::parse_css_color(c).unwrap_or(Color32::GRAY);
+                    let col = if p.dark_mode() && c == PEN_COLORS[0] { p.text } else { col };
+                    if st.pen_color == c {
+                        ui.painter().circle_stroke(sr.center(), 12.0, egui::Stroke::new(2.0, p.text));
+                    } else if sresp.hovered() {
+                        ui.painter().circle_stroke(sr.center(), 11.5, egui::Stroke::new(1.0, p.divider));
+                    }
+                    ui.painter().circle_filled(sr.center(), 9.0, col);
+                    if sresp.clicked() {
+                        st.pen_color = c.to_string();
+                        st.save_prefs();
+                        if !inking {
+                            st.set_tool(Tool::Pen);
+                        }
+                        ui.close();
+                    }
                 }
-            }
-        }
+            });
+        });
         bar.x -= 4.0;
         bar.end(ui, &p, "Stift");
-
     }
 
     fn draw_tab(&mut self, ui: &mut Ui, st: &mut State, env: &mut Env, bar: &mut Bar) {
