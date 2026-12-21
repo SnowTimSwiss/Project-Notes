@@ -6,26 +6,14 @@ use super::widgets::*;
 use super::{theme, Env};
 use egui::{pos2, Align2, Rect, Sense, Ui};
 
-pub const HEADER_H: f32 = 59.0;
-const ROW_H: f32 = 61.0;
+pub const HEADER_H: f32 = 58.0;
+const ROW_H: f32 = 36.0;
 
 #[derive(Default)]
 pub struct PageList {
     renaming: Option<(String, String)>,
     scroll: f32,
     dnd: super::dnd::Dnd,
-}
-
-/// Heute: Uhrzeit, sonst Tag.Monat (wie `toLocale…('de-CH')`).
-pub fn format_date(ms: f64) -> String {
-    use chrono::TimeZone;
-    let Some(d) = chrono::Local.timestamp_millis_opt(ms as i64).single() else { return String::new() };
-    let today = chrono::Local::now();
-    if d.date_naive() == today.date_naive() {
-        d.format("%H:%M").to_string()
-    } else {
-        d.format("%d.%m.").to_string()
-    }
 }
 
 enum Action {
@@ -42,25 +30,43 @@ impl PageList {
     pub fn show(&mut self, ui: &mut Ui, st: &mut State, env: &mut Env, rect: Rect, collapse: &mut bool) {
         let p = env.pal.clone();
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 0.0, p.surface);
+        painter.rect_filled(rect, 0.0, theme::list_bg(&p));
         let section = st.active_section.as_ref().and_then(|s| st.tree.find_section(s)).cloned();
 
         // Kopf
         let head = Rect::from_min_size(rect.min, egui::vec2(rect.width(), HEADER_H));
-        text_spaced(ui, &painter, pos2(head.left() + 12.0, head.top() + 17.0), Align2::LEFT_CENTER, "SEITEN", theme::bold(10.5), p.dim, 0.1);
-        let title = section.as_ref().map(|s| s.name.as_str()).unwrap_or("—");
-        let g = galley_elided(ui, title, egui::FontId::new(15.0, egui::FontFamily::Name(theme::BOLD.into())), p.text, head.width() - 60.0);
-        put(&painter, g, pos2(head.left() + 12.0, head.top() + 37.0), Align2::LEFT_CENTER);
-        let cb = Rect::from_center_size(pos2(head.right() - 24.0, head.center().y), egui::vec2(24.0, 24.0));
+        // Kopf: oben der Weg dorthin, darunter Farbpunkt, Abschnitt und Anzahl Seiten
+        let title = section.as_ref().map(|s| s.name.as_str()).unwrap_or("Seiten");
+        let color = section.as_ref().and_then(|s| super::rail::section_color(st, &s.path)).unwrap_or(p.accent);
+        let count = section.as_ref().map(|s| s.pages.len()).unwrap_or(0);
+        let count_s = if section.is_some() { format!("{count} {}", if count == 1 { "Seite" } else { "Seiten" }) } else { String::new() };
+        let cw = text_width(ui, &count_s, theme::body(12.0));
+        let parts: Vec<&str> = section.as_ref().map(|s| s.path.split('/').collect()).unwrap_or_default();
+        let trail = if parts.len() > 2 { parts[1..parts.len() - 1].join("  ›  ") } else { String::new() };
+        let line = head.top() + if trail.is_empty() { head.height() / 2.0 } else { 38.0 };
+        if !trail.is_empty() {
+            let g = galley_elided(ui, &trail, theme::body(11.5), p.dim, head.width() - 60.0);
+            put(&painter, g, pos2(head.left() + 16.0, head.top() + 17.0), Align2::LEFT_CENTER);
+        }
+        let mut tx = head.left() + 16.0;
+        if section.is_some() {
+            painter.circle_filled(pos2(tx + 4.0, line), 4.5, color);
+            tx += 17.0;
+        }
+        let g = galley_elided(ui, title, theme::semibold(15.0), p.text, head.right() - 16.0 - cw - 10.0 - tx);
+        put(&painter, g, pos2(tx, line), Align2::LEFT_CENTER);
+        text(ui, &painter, pos2(head.right() - 14.0, line), Align2::RIGHT_CENTER, &count_s, theme::body(12.0), p.dim);
+        let chevron_y = if trail.is_empty() { head.center().y - 14.0 } else { head.top() + 17.0 };
+        let cb = Rect::from_center_size(pos2(head.right() - 22.0, chevron_y), egui::vec2(24.0, 22.0));
         let cresp = hit(ui, cb, "pages-collapse").tip("Seiten einklappen");
         if cresp.hovered() {
-            painter.rect_filled(cb, 0.0, p.hover_strong);
+            painter.rect_filled(cb, 6.0, p.hover_strong);
         }
         double_chevron(&painter, cb.center(), true, if cresp.hovered() { p.text } else { p.dim });
         if cresp.clicked() {
             *collapse = true;
         }
-        hline(&painter, rect.left(), rect.right(), head.bottom() - 1.0, 1.0, p.divider);
+        hline(&painter, rect.left(), rect.right(), head.bottom() - 1.0, 1.0, p.divider_soft);
 
         let Some(section) = section else {
             text(ui, &painter, pos2(rect.left() + 12.0, head.bottom() + 14.0), Align2::LEFT_TOP, "Kein Abschnitt ausgewählt.", theme::body(13.0), p.dim);
@@ -68,7 +74,6 @@ impl PageList {
         };
 
         let foot = Rect::from_min_max(pos2(rect.left(), rect.bottom() - super::rail::FOOTER_H), rect.max);
-        hline(&painter, rect.left(), rect.right(), foot.top(), 1.0, p.divider);
         let list = Rect::from_min_max(pos2(rect.left(), head.bottom()), pos2(rect.right(), foot.top()));
         let lp = ui.painter_at(list);
         let mut actions = Vec::new();
@@ -83,7 +88,7 @@ impl PageList {
         if section.pages.is_empty() {
             text(ui, &lp, pos2(list.left() + 12.0, list.top() + 14.0), Align2::LEFT_TOP, "Noch keine Seite in diesem Abschnitt.", theme::body(13.0), p.dim);
         }
-        let content_h = section.pages.len() as f32 * ROW_H;
+        let content_h = section.pages.len() as f32 * ROW_H + 12.0;
         let max_scroll = (content_h - list.height()).max(0.0);
         if ui.rect_contains_pointer(list) {
             let d = ui.input(|i| i.smooth_scroll_delta.y);
@@ -93,7 +98,7 @@ impl PageList {
 
         let released = ui.input(|i| i.pointer.any_released());
         let pointer = ui.input(|i| i.pointer.hover_pos());
-        let mut y = list.top() - self.scroll;
+        let mut y = list.top() + 6.0 - self.scroll;
         self.dnd.begin_frame();
         if env.drag_page.is_none() {
             self.dnd.drag = None;
@@ -105,14 +110,10 @@ impl PageList {
             lp.set_invisible();
             lp
         };
-        if st.just_created_page.is_some() && self.renaming.as_ref().map(|r| Some(&r.0) != st.just_created_page.as_ref()).unwrap_or(true) {
-            let f = st.just_created_page.clone().unwrap();
-            if let Some(pg) = section.pages.iter().find(|pg| pg.file == f) {
-                self.renaming = Some((f, pg.title.clone()));
-            }
-        }
+        let slot = lp.add(egui::Shape::Noop);
+        let mut selected = None;
         for pg in &section.pages {
-            let row = Rect::from_min_max(pos2(list.left(), y), pos2(list.right(), y + ROW_H - 1.0));
+            let row = Rect::from_min_max(pos2(list.left() + 8.0, y + 1.0), pos2(list.right() - 8.0, y + ROW_H - 1.0));
             self.dnd.record(&section.path, &pg.file, y, ROW_H);
             y += ROW_H;
             // Beim Ziehen rücken die anderen Seiten zur Seite; die gezogene hinterlässt eine Lücke.
@@ -125,31 +126,27 @@ impl PageList {
             }
             let current = st.current_file.as_deref() == Some(pg.file.as_str());
             let resp = ui.interact(vis, ui.scope_id().with(("page", &pg.file)), Sense::click_and_drag());
-            if current {
-                lp.rect_filled(row, 0.0, p.accent_tint);
-                lp.rect_filled(Rect::from_min_max(row.min, pos2(row.left() + 3.0, row.bottom())), 0.0, p.accent);
-            } else if resp.hovered() {
-                lp.rect_filled(row, 0.0, p.hover);
+            let hover = fade(ui.ctx(), resp.id.with("hover"), resp.hovered() && !current);
+            if hover > 0.0 {
+                lp.rect_filled(row, theme::R_MD, p.hover_strong.gamma_multiply(hover));
             }
-            hline(lp, row.left(), row.right(), row.bottom(), 1.0, p.divider_soft);
+            if current && !self.dnd.is_dragging(&pg.file) {
+                selected = Some(row);
+            }
             let renaming = self.renaming.as_ref().map(|r| r.0 == pg.file).unwrap_or(false);
             if renaming {
-                let r = Rect::from_min_max(pos2(row.left() + 8.0, row.center().y - 13.0), pos2(row.right() - 8.0, row.center().y + 13.0));
+                let r = Rect::from_min_max(pos2(row.left() + 10.0, row.center().y - 13.0), pos2(row.right() - 4.0, row.center().y + 13.0));
                 let (_, buf) = self.renaming.as_mut().unwrap();
-                if let Some(res) = inline_rename(ui, r, buf, &pg.file, theme::bold(13.5)) {
+                if let Some(res) = inline_rename(ui, r, buf, &pg.file, theme::body(13.5)) {
                     if let Some(n) = res {
                         actions.push(Action::Rename(pg.file.clone(), n));
-                    }
-                    if st.just_created_page.as_deref() == Some(pg.file.as_str()) {
-                        st.just_created_page = None;
                     }
                     self.renaming = None;
                 }
             } else {
-                let color = if current { p.accent700 } else { p.text };
-                let g = galley_elided(ui, &pg.title, theme::bold(13.5), color, row.width() - 24.0);
-                let tr = put(&lp, g, pos2(row.left() + 12.0, row.top() + 10.0), Align2::LEFT_TOP);
-                text(ui, &lp, pos2(row.left() + 12.0, tr.bottom() + 5.0), Align2::LEFT_TOP, &format_date(pg.modified), theme::body(11.0), p.dim);
+                let font = if current { theme::semibold(13.5) } else { theme::body(13.5) };
+                let g = galley_elided(ui, &pg.title, font, p.text, row.width() - 28.0);
+                put(&lp, g, pos2(row.left() + 16.0, row.center().y), Align2::LEFT_CENTER);
             }
             if resp.drag_started() && !renaming {
                 env.drag_page = Some(pg.file.clone());
@@ -161,7 +158,7 @@ impl PageList {
             if resp.double_clicked() {
                 self.renaming = Some((pg.file.clone(), pg.title.clone()));
             }
-            let resp = resp.tip(format!("„{}“. Rechtsklick für Umbenennen und Papierkorb", pg.title));
+            let resp = resp.tip(format!("„{}“ · geändert {} · Rechtsklick für weitere Aktionen", pg.title, super::history::when(pg.modified as i64)));
             resp.pn_menu(&p, Some(&pg.title), |ui| {
                 if menu_item(ui, "Umbenennen", false, &p) {
                     self.renaming = Some((pg.file.clone(), pg.title.clone()));
@@ -182,6 +179,13 @@ impl PageList {
                 }
             });
         }
+        if let Some(r) = selected {
+            // Nur innerhalb desselben Abschnitts gleiten.
+            let origin = list.top() - self.scroll;
+            let top = glide(ui.ctx(), egui::Id::unique(("pages-sel", &section.path)), r.top() - origin);
+            let r = Rect::from_min_size(pos2(r.left(), origin + top), r.size());
+            lp.set(slot, selection_pill(&p, r, color));
+        }
         if released {
             if let (Some(from), Some((fi, ti))) = (env.drag_page.clone(), drop_at) {
                 if fi != ti && self.dnd.is_dragging(&from) {
@@ -200,7 +204,7 @@ impl PageList {
         }
 
         let add = Rect::from_min_max(pos2(foot.left() + 12.0, foot.top() + 9.0), pos2(foot.right() - 12.0, foot.bottom() - 8.0));
-        if pane_add(ui, &mut env.icons, &p, add, "Seite", "page-add").clicked() {
+        if pane_add(ui, &mut env.icons, &p, add, "Neue Seite", "page-add").clicked() {
             actions.push(Action::Add);
         }
 

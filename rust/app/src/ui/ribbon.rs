@@ -7,8 +7,8 @@ use super::{theme, Env, FormatCmd};
 use egui::{pos2, vec2, Align2, Color32, Rect, Response, Sense, Ui};
 use pn_core::types::{PageBackground, ShapeKind};
 
-pub const TABS_H: f32 = 41.0;
-pub const BAR_H: f32 = 62.0;
+pub const TABS_H: f32 = 45.0;
+pub const BAR_H: f32 = 46.0;
 
 pub const PEN_COLORS: [&str; 6] = ["#1b1d22", "#1d4ed8", "#dc2626", "#15803d", "#7c3aed", "#b45309"];
 pub const HIGHLIGHT_COLORS: [&str; 5] = ["#ffe066", "#a7f3d0", "#bfdbfe", "#fbcfe8", "#fed7aa"];
@@ -70,8 +70,6 @@ pub fn tag_chip(ui: &Ui, painter: &egui::Painter, center: egui::Pos2, size: f32,
 struct Bar {
     x: f32,
     cy: f32,
-    top: f32,
-    bottom: f32,
     group_x: f32,
     first: bool,
     enabled: bool,
@@ -84,63 +82,55 @@ impl Bar {
         }
         self.group_x = self.x;
     }
-    fn end(&mut self, ui: &Ui, p: &theme::Palette, label: &str) {
-        let painter = ui.painter();
-        let g = galley_spaced(ui, &label.to_uppercase(), theme::body(10.0), p.dim, 0.08);
-        let w = (self.x - self.group_x).max(g.size().x);
-        put(painter, g, pos2(self.group_x + w / 2.0, self.bottom - 12.0), Align2::CENTER_CENTER);
-        self.x = self.group_x + w + 12.0;
-        vline(painter, self.x, self.top, self.bottom - 4.0, 1.0, p.divider_soft);
+    /// Gruppe abschliessen: nur ein feiner Trenner, keine Beschriftung (Name bleibt für den Code).
+    fn end(&mut self, ui: &Ui, p: &theme::Palette, _label: &str) {
+        self.x += 6.0;
+        vline(ui.painter(), self.x, self.cy - 10.0, self.cy + 10.0, 1.0, p.divider_soft);
         self.x += 1.0;
         self.first = false;
     }
     /// Fläche für einen Knopf; zeichnet Hover/Aktiv und liefert die Antwort.
     fn btn(&mut self, ui: &mut Ui, p: &theme::Palette, id: &str, w: f32, active: bool, tip: &str) -> (Rect, Response) {
-        let r = Rect::from_min_size(pos2(self.x, self.cy - 15.0), vec2(w, 30.0));
+        let r = Rect::from_min_size(pos2(self.x, self.cy - 16.0), vec2(w, 32.0));
         self.x += w + 4.0;
         let resp = if self.enabled { ui.interact(r, ui.scope_id().with(("rb", id)), Sense::click()) } else { ui.interact(r, ui.scope_id().with(("rb", id)), Sense::hover()) };
         let painter = ui.painter();
         if active {
-            painter.rect_filled(r, 0.0, p.accent_tint);
-            rect_stroke_inside(painter, r, 1.0, p.accent);
+            painter.rect_filled(r, 7.0, p.accent_tint);
         } else if resp.hovered() && self.enabled {
-            painter.rect_filled(r, 0.0, p.hover_strong);
+            painter.rect_filled(r, 7.0, p.hover);
         }
+        super::widgets::focus_ring(ui, &resp, r, 7.0, p);
         let resp = if tip.is_empty() { resp } else { resp.tip(tip) };
         (r, resp)
-    }
-    fn sep(&mut self, ui: &Ui, p: &theme::Palette) {
-        vline(ui.painter(), self.x, self.cy - 13.0, self.cy + 13.0, 1.0, p.divider_soft);
-        self.x += 1.0 + 8.0 - 4.0;
     }
 }
 
 fn select_box(ui: &mut Ui, p: &theme::Palette, bar: &mut Bar, id: &str, w: f32, label: &str, tip: &str) -> Response {
-    let r = Rect::from_min_size(pos2(bar.x, bar.cy - 15.0), vec2(w, 30.0));
+    let r = Rect::from_min_size(pos2(bar.x, bar.cy - 16.0), vec2(w, 32.0));
     bar.x += w + 4.0;
     let resp = ui.interact(r, ui.scope_id().with(("sel", id)), if bar.enabled { Sense::click() } else { Sense::hover() });
     let painter = ui.painter();
-    painter.rect_filled(r, 0.0, p.paper);
-    rect_stroke_inside(painter, r, 1.0, if resp.hovered() && bar.enabled { p.text } else { p.divider });
-    text(ui, painter, pos2(r.left() + 7.0, r.center().y), Align2::LEFT_CENTER, label, theme::body(12.5), p.text);
+    painter.rect_filled(r, 7.0, if resp.hovered() && bar.enabled { p.surface2 } else { p.surface });
+    text(ui, painter, pos2(r.left() + 10.0, r.center().y), Align2::LEFT_CENTER, label, theme::semibold(12.5), p.text);
     chevron(painter, pos2(r.right() - 11.0, r.center().y + 1.0), vec2(0.0, 1.0), 3.5, p.text);
+    super::widgets::focus_ring(ui, &resp, r, 7.0, p);
     resp.tip(tip)
 }
 
 fn swatch(ui: &mut Ui, p: &theme::Palette, bar: &mut Bar, color: &str, active: bool, tip: &str) -> Response {
-    let r = Rect::from_min_size(pos2(bar.x, bar.cy - 10.0), vec2(20.0, 20.0));
-    bar.x += 24.0;
-    let resp = ui.interact(r, ui.scope_id().with(("sw", color, tip)), if bar.enabled { Sense::click() } else { Sense::hover() });
+    let r = Rect::from_min_size(pos2(bar.x + 3.0, bar.cy - 10.0), vec2(20.0, 20.0));
+    bar.x += 28.0;
+    let resp = ui.interact(r.expand(2.0), ui.scope_id().with(("sw", color, tip)), if bar.enabled { Sense::click() } else { Sense::hover() });
     let painter = ui.painter();
     let c = theme::parse_css_color(color).unwrap_or(Color32::GRAY);
+    let c = if p.dark_mode() && color == PEN_COLORS[0] { p.text } else { c };
     if active {
-        painter.rect_filled(r.expand(2.0), 0.0, p.accent);
-        painter.rect_filled(r, 0.0, Color32::WHITE);
-        painter.rect_filled(r.shrink(2.0), 0.0, c);
-    } else {
-        painter.rect_filled(r.expand(1.0), 0.0, p.divider);
-        painter.rect_filled(r, 0.0, c);
+        painter.circle_stroke(r.center(), 12.5, egui::Stroke::new(2.0, p.text));
+    } else if resp.hovered() && bar.enabled {
+        painter.circle_stroke(r.center(), 12.0, egui::Stroke::new(1.0, p.divider));
     }
+    painter.circle_filled(r.center(), 9.0, c);
     resp.tip(tip)
 }
 
@@ -164,9 +154,9 @@ fn color_menu(ui: &mut Ui, p: &theme::Palette, bar: &mut Bar, id: &str, label: &
     }
     if wide {
         // Breite Knöpfe: Pfeil neben der Beschriftung, nicht in der Ecke.
-        text(ui, painter, pos2(r.right() - 8.0, r.center().y - 2.0), Align2::RIGHT_CENTER, "▾", theme::body(9.0), p.dim);
+        text(ui, painter, pos2(r.right() - 8.0, r.center().y - 2.0), Align2::RIGHT_CENTER, "▾", theme::body(11.0), p.dim);
     } else {
-        text(ui, painter, pos2(r.right() - 1.0, r.bottom()), Align2::RIGHT_BOTTOM, "▾", theme::body(8.0), p.dim);
+        text(ui, painter, pos2(r.right() - 1.0, r.bottom()), Align2::RIGHT_BOTTOM, "▾", theme::body(11.0), p.dim);
     }
     let mut picked = None;
     egui::Popup::menu(&resp).show(|ui| {
@@ -271,118 +261,120 @@ impl Ribbon {
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, p.bg);
 
-        // ---------- Registerzeile ----------
+        // ---------- Kopfzeile: Register als Segment, Suche in der Mitte ----------
+        painter.rect_filled(rect, 0.0, p.paper);
         let tabs = Rect::from_min_size(rect.min, vec2(rect.width(), TABS_H - 1.0));
-        let mut x = tabs.left();
-        let file_w = text_width(ui, "DATEI", theme::bold(12.0)) + 12.0 * 0.04 * 5.0 + 32.0;
-        let fr = Rect::from_min_size(pos2(x, tabs.top()), vec2(file_w, tabs.height()));
-        let fresp = hit(ui, fr, "file-tab");
-        painter.rect_filled(fr, 0.0, if fresp.hovered() { p.accent600 } else { p.accent });
-        text_spaced(ui, &painter, fr.center(), Align2::CENTER_CENTER, "DATEI", theme::bold(12.0), Color32::WHITE, 0.04);
-        if fresp.clicked() {
-            st.backstage = Some(Backstage::Info);
-        }
-        x = fr.right() + 6.0;
-        for (tab, label) in [(RibbonTab::Start, "START"), (RibbonTab::Draw, "ZEICHNEN"), (RibbonTab::Insert, "EINFÜGEN"), (RibbonTab::View, "ANSICHT")] {
-            let g = galley_spaced(ui, label, theme::bold(12.0), Color32::WHITE, 0.03);
-            let w = g.size().x + 28.0;
-            let r = Rect::from_min_size(pos2(x, tabs.top()), vec2(w, tabs.height()));
-            let resp = hit(ui, r, ("tab", label));
-            let active = st.ribbon_tab == tab && !st.ribbon_collapsed;
-            let color = if active {
-                p.accent
-            } else if resp.hovered() {
-                p.text
-            } else {
-                p.dim
-            };
-            if resp.hovered() && !active {
-                painter.rect_filled(r, 0.0, p.hover);
-            }
-            text_spaced(ui, &painter, r.center(), Align2::CENTER_CENTER, label, theme::bold(12.0), color, 0.03);
+        let cy = tabs.center().y;
+        let font = theme::body(12.5);
+        let items: [(Option<RibbonTab>, &str); 5] = [(None, "Datei"), (Some(RibbonTab::Start), "Start"), (Some(RibbonTab::Draw), "Zeichnen"), (Some(RibbonTab::Insert), "Einfügen"), (Some(RibbonTab::View), "Ansicht")];
+        let widths: Vec<f32> = items.iter().map(|(_, l)| text_width(ui, l, theme::semibold(12.5)) + 24.0).collect();
+        let seg = Rect::from_min_size(pos2(tabs.left() + 12.0, cy - 16.0), vec2(widths.iter().sum::<f32>() + 6.0 + 2.0 * (items.len() - 1) as f32, 32.0));
+        painter.rect_filled(seg, 8.0, p.surface);
+        let mut x = seg.left() + 3.0;
+        for ((tab, label), w) in items.iter().zip(widths) {
+            let r = Rect::from_min_size(pos2(x, seg.top() + 3.0), vec2(w, seg.height() - 6.0));
+            let resp = hit(ui, r, ("tab", *label));
+            let active = matches!(tab, Some(t) if st.ribbon_tab == *t && !st.ribbon_collapsed);
             if active {
-                hline(&painter, r.left(), r.right(), r.bottom() - 2.0, 2.0, p.accent);
+                painter.rect_filled(r.translate(vec2(0.0, 1.0)), 6.0, p.divider_soft);
+                painter.rect_filled(r, 6.0, p.paper);
+            } else if resp.hovered() && tab.is_none() {
+                painter.rect_filled(r, 6.0, p.accent_tint);
             }
+            let (f, c) = match tab {
+                None => (theme::semibold(12.5), p.btn_fill(false)),
+                Some(_) if active => (theme::semibold(12.5), p.text),
+                Some(_) => (font.clone(), if resp.hovered() { p.text } else { p.dim }),
+            };
+            text(ui, &painter, r.center(), Align2::CENTER_CENTER, label, f, c);
             if resp.clicked() {
-                if st.ribbon_tab == tab {
-                    st.ribbon_collapsed = !st.ribbon_collapsed;
-                    st.save_layout();
-                } else {
-                    st.set_ribbon_tab(tab);
-                    st.ribbon_collapsed = false;
-                    st.save_layout();
+                match tab {
+                    None => st.backstage = Some(Backstage::Info),
+                    Some(t) if st.ribbon_tab == *t => {
+                        st.ribbon_collapsed = !st.ribbon_collapsed;
+                        st.save_layout();
+                    }
+                    Some(t) => {
+                        st.set_ribbon_tab(*t);
+                        st.ribbon_collapsed = false;
+                        st.save_layout();
+                    }
                 }
             }
             x = r.right() + 2.0;
         }
+        x = seg.right();
         let tabs_end = x;
 
-        // Schnellzugriff rechts
+        // Rechts: Thema, Tablet-Modus, Speicherstand
         let mut qx = tabs.right() - 12.0;
-        let cy = tabs.center().y;
         let quick_btn = |ui: &mut Ui, qx: &mut f32, id: &str, tip: &str, enabled: bool| -> (Rect, Response) {
-            let r = Rect::from_min_size(pos2(*qx - 30.0, cy - 14.0), vec2(30.0, 28.0));
-            *qx -= 36.0;
+            let r = Rect::from_min_size(pos2(*qx - 30.0, cy - 15.0), vec2(30.0, 30.0));
+            *qx -= 34.0;
             let resp = ui.interact(r, ui.scope_id().with(("q", id)), if enabled { Sense::click() } else { Sense::hover() });
             if resp.hovered() && enabled {
-                ui.painter().rect_filled(r, 0.0, p.hover_strong);
+                ui.painter().rect_filled(r, 7.0, p.hover);
             }
             (r, resp.tip(tip))
         };
-        let (r, resp) = quick_btn(ui, &mut qx, "collapse", if st.ribbon_collapsed { "Menüband anzeigen (Strg+F1)" } else { "Menüband einklappen (Strg+F1)" }, true);
-        chevron(ui.painter(), r.center(), vec2(0.0, if st.ribbon_collapsed { 1.0 } else { -1.0 }), 3.5, if resp.hovered() { p.text } else { p.dim });
-        if resp.clicked() {
-            st.ribbon_collapsed = !st.ribbon_collapsed;
-            st.save_layout();
-        }
-        let (r, resp) = quick_btn(ui, &mut qx, "focus", "Tablet-Modus: Vollbild nur mit Seite und Stiftleiste (F11)", st.doc.is_some());
-        env.icons.paint(ui.painter(), "Expand", r.center(), 16.0, if resp.hovered() { p.text } else { p.dim });
-        if resp.clicked() {
-            st.focus_toggle = true;
-        }
         let (r, resp) = quick_btn(ui, &mut qx, "theme", if st.dark { "Zum hellen Modus wechseln" } else { "Zum dunklen Modus wechseln" }, true);
         env.icons.paint(ui.painter(), if st.dark { "Sun" } else { "Moon" }, r.center(), 16.0, if resp.hovered() { p.text } else { p.dim });
         if resp.clicked() {
             let d = !st.dark;
             st.set_theme(d);
         }
+        let (r, resp) = quick_btn(ui, &mut qx, "focus", "Tablet-Modus: Vollbild mit Seite und Stiftleiste (F11)", st.doc.is_some());
+        env.icons.paint(ui.painter(), "Expand", r.center(), 16.0, if resp.hovered() { p.text } else { p.dim });
+        if resp.clicked() {
+            st.focus_toggle = true;
+        }
         // Status
-        let sr = Rect::from_min_size(pos2(qx - 138.0 + 6.0, cy - 10.0), vec2(138.0, 20.0));
+        let sr = Rect::from_min_size(pos2(qx - 138.0 + 2.0, cy - 10.0), vec2(138.0, 20.0));
         qx = sr.left() - 6.0;
         let status = if st.doc.is_none() {
             None
         } else if st.dirty {
-            Some("speichert …".to_string())
-        } else if let Some(m) = st.mtime_ms {
-            Some(format!("gespeichert · {}", super::pagelist::format_date(m).replace('.', ":").trim_end_matches(':').to_string()))
+            Some("Speichert …".to_string())
         } else {
-            Some("gespeichert".to_string())
+            use chrono::TimeZone;
+            Some(match st.mtime_ms.and_then(|m| chrono::Local.timestamp_millis_opt(m as i64).single()) {
+                Some(d) => format!("Gespeichert · {}", d.format("%H:%M")),
+                None => "Gespeichert".to_string(),
+            })
         };
-        let status = status.map(|s| {
-            // Uhrzeit immer als HH:MM (nicht Datum), wie formatTime in der Electron-Fassung.
-            if let (Some(m), false) = (st.mtime_ms, st.dirty) {
-                use chrono::TimeZone;
-                if let Some(d) = chrono::Local.timestamp_millis_opt(m as i64).single() {
-                    return format!("gespeichert · {}", d.format("%H:%M"));
+        if let Some(s) = &status {
+            // Der Speicherstand führt zum Versionsverlauf (wie in Google Docs).
+            let resp = hit(ui, sr.expand2(vec2(2.0, 5.0)), "save-status").tip("Versionsverlauf dieser Seite öffnen").on_hover_cursor(egui::CursorIcon::PointingHand);
+            if resp.hovered() {
+                ui.painter().rect_filled(sr.expand2(vec2(2.0, 5.0)), theme::R_MD, p.hover_strong);
+            }
+            if resp.clicked() {
+                if let (Some(file), Some(d)) = (st.current_file.clone(), st.doc.as_ref()) {
+                    env.show_history = Some((file, d.page.title.clone()));
                 }
             }
-            s
-        });
-        if let Some(s) = &status {
-            let g = galley_elided(ui, s, theme::body(11.5), p.dim, sr.width() - 16.0);
+            let g = galley_elided(ui, s, theme::body(12.0), p.dim, sr.width() - 16.0);
             let tr = put(ui.painter(), g, pos2(sr.right() - 4.0, sr.center().y), Align2::RIGHT_CENTER);
-            ui.painter().rect_filled(Rect::from_center_size(pos2(tr.left() - 9.0, sr.center().y), vec2(6.0, 6.0)), 0.0, if st.dirty { p.accent } else { p.accent700 });
+            let dot = if st.dirty { theme::hex(0xf5a524) } else { theme::hex(0x3ecf8e) };
+            ui.painter().circle_filled(pos2(tr.left() - 8.0, sr.center().y), 3.5, dot);
         }
         let has_page = st.doc.is_some();
-        let (r, resp) = quick_btn(ui, &mut qx, "redo", "Wiederholen (Strg+Shift+Z)", has_page);
-        env.icons.paint(ui.painter(), "Redo", r.center(), 16.0, if has_page { p.dim } else { p.dim.gamma_multiply(0.5) });
-        if resp.clicked() {
-            st.redo();
-        }
-        let (r, resp) = quick_btn(ui, &mut qx, "undo", "Rückgängig (Strg+Z)", has_page);
-        env.icons.paint(ui.painter(), "Undo", r.center(), 16.0, if has_page { p.dim } else { p.dim.gamma_multiply(0.5) });
-        if resp.clicked() {
-            st.undo();
+        // Assistent: immer sichtbar in der Kopfzeile
+        {
+            let open = st.ai_open;
+            let label = "Assistent";
+            let w = text_width(ui, label, theme::semibold(12.5)) + 12.0 + 16.0 + 6.0 + 12.0;
+            let ar = Rect::from_min_size(pos2(qx - w, cy - 15.0), vec2(w, 30.0));
+            qx = ar.left() - 10.0;
+            let resp = hit(ui, ar, "ai-toggle").tip("Stelle Fragen zu deinen Notizen. Der Assistent durchsucht Seiten und liest auch Handschrift und Skizzen.");
+            let (bg, fg) = if open { (p.accent_tint, p.accent) } else { (if resp.hovered() { p.text.gamma_multiply(0.85) } else { p.text }, p.paper) };
+            ui.painter().rect_filled(ar, 7.0, bg);
+            env.icons.paint(ui.painter(), "Spark", pos2(ar.left() + 12.0 + 8.0, ar.center().y), 15.0, fg);
+            text(ui, ui.painter(), pos2(ar.left() + 12.0 + 16.0 + 6.0, ar.center().y), Align2::LEFT_CENTER, label, theme::semibold(12.5), fg);
+            if resp.clicked() {
+                st.ai_open = !open;
+                st.save_layout();
+            }
         }
         let mut quick_start = qx;
 
@@ -396,8 +388,8 @@ impl Ribbon {
             let br = Rect::from_min_size(pos2(quick_start - 8.0 - w, tabs.top() + 4.0 + 4.0), vec2(w, tabs.height() - 16.0));
             let resp = ui.interact(br, ui.scope_id().with("recording-badge"), Sense::click()).tip(format!("Aufnahme läuft auf „{}“. Zum Stoppen klicken", rec.page_title));
             let bg = theme::mix_t(red, if resp.hovered() { 0.18 } else { 0.10 });
-            ui.painter().rect_filled(br, 0.0, bg);
-            ui.painter().rect_stroke(br, 0.0, (1.0, theme::mix_t(red, 0.35)), egui::StrokeKind::Inside);
+            ui.painter().rect_filled(br, theme::R_SM, bg);
+            ui.painter().rect_stroke(br, theme::R_SM, (1.0, theme::mix_t(red, 0.35)), egui::StrokeKind::Inside);
             // Pulsierender Punkt (recording-pulse 1.4 s)
             let t = ui.input(|i| i.time);
             let a = 0.55 + 0.45 * ((t * std::f64::consts::TAU / 1.4).cos() as f32 * 0.5 + 0.5);
@@ -410,12 +402,15 @@ impl Ribbon {
             quick_start = br.left();
         }
 
-        // Suchfeld in der Mitte des freien Raums
-        let free_l = tabs_end + 8.0;
-        let free_r = quick_start - 8.0;
-        let sw = (free_r - free_l).clamp(120.0, 420.0);
-        let sx = free_l + ((free_r - free_l) - sw).max(0.0) / 2.0;
-        let srect = Rect::from_min_size(pos2(sx, tabs.top() + 4.0), vec2(sw, 31.0));
+        // Suchfeld in der Mitte des Fensters (wenn Platz), sonst mittig im freien Raum
+        let free_l = tabs_end + 16.0;
+        let free_r = quick_start - 16.0;
+        let sw = (rect.width() * 0.32).clamp(200.0, 440.0).min((free_r - free_l).max(120.0));
+        let mut sx = rect.center().x - sw / 2.0;
+        if sx < free_l || sx + sw > free_r {
+            sx = free_l + ((free_r - free_l) - sw).max(0.0) / 2.0;
+        }
+        let srect = Rect::from_min_size(pos2(sx, cy - 15.0), vec2(sw, 30.0));
         self.search_box(ui, st, env, srect);
 
         hline(&painter, rect.left(), rect.right(), tabs.bottom(), 1.0, p.divider_soft);
@@ -426,7 +421,17 @@ impl Ribbon {
             return;
         }
         let bar_r = Rect::from_min_max(pos2(rect.left(), tabs.bottom() + 1.0), pos2(rect.right(), rect.bottom() - 2.0));
-        let mut bar = Bar { x: bar_r.left() + 12.0, cy: bar_r.top() + 6.0 + 15.0, top: bar_r.top() + 6.0, bottom: bar_r.bottom(), group_x: 0.0, first: true, enabled: has_page };
+        let mut bar = Bar { x: bar_r.left() + 12.0, cy: bar_r.center().y, group_x: 0.0, first: true, enabled: has_page };
+        // Rückgängig / Wiederholen vorne in jeder Zeile
+        bar.begin();
+        if icon_btn(ui, env, &mut bar, "undo", "Undo", "Rückgängig (Strg+Z)").clicked() {
+            st.undo();
+        }
+        if icon_btn(ui, env, &mut bar, "redo", "Redo", "Wiederholen (Strg+Umschalt+Z)").clicked() {
+            st.redo();
+        }
+        bar.x -= 4.0;
+        bar.end(ui, &p, "Verlauf");
         match st.ribbon_tab {
             RibbonTab::Start => self.start_tab(ui, st, env, &mut bar),
             RibbonTab::Draw => self.draw_tab(ui, st, env, &mut bar),
@@ -435,9 +440,9 @@ impl Ribbon {
         }
         if !has_page {
             // .ribbon-bar.is-disabled { opacity: 0.55 }
-            ui.painter().rect_filled(bar_r, 0.0, p.bg.gamma_multiply(0.45));
+            ui.painter().rect_filled(bar_r, 0.0, p.paper.gamma_multiply(0.45));
         }
-        hline(ui.painter(), rect.left(), rect.right(), rect.bottom() - 2.0, 2.0, p.divider);
+        hline(ui.painter(), rect.left(), rect.right(), rect.bottom() - 2.0, 1.0, p.divider_soft);
     }
 
     fn search_box(&mut self, ui: &mut Ui, st: &mut State, env: &mut Env, r: Rect) {
@@ -446,17 +451,24 @@ impl Ribbon {
         let focused = ui.memory(|m| m.has_focus(id));
         let hovered = ui.rect_contains_pointer(r);
         let painter = ui.painter();
-        painter.rect_filled(r, 0.0, if focused || hovered { p.paper } else { p.surface });
-        rect_stroke_inside(painter, r, 1.0, if focused || hovered { p.text } else { p.divider_soft });
-        env.icons.paint(painter, "Search", pos2(r.left() + 10.0 + 7.0, r.center().y), 14.0, p.dim);
-        let te_rect = Rect::from_min_max(pos2(r.left() + 33.0, r.top() + 4.0), pos2(r.right() - 24.0, r.bottom() - 4.0));
+        painter.rect_filled(r, 8.0, if focused { p.paper } else if hovered { p.surface2 } else { p.surface });
+        if focused {
+            painter.rect_stroke(r, 8.0, egui::Stroke::new(1.0, p.divider), egui::StrokeKind::Inside);
+        }
+        env.icons.paint(painter, "Search", pos2(r.left() + 12.0 + 7.0, r.center().y), 14.0, p.dim);
+        if self.search.is_empty() && !focused {
+            let kr = Rect::from_min_size(pos2(r.right() - 8.0 - 46.0, r.center().y - 9.0), vec2(46.0, 18.0));
+            painter.rect_filled(kr, 4.0, p.paper);
+            text(ui, painter, kr.center(), Align2::CENTER_CENTER, "Strg+F", theme::body(11.5), p.dim);
+        }
+        let te_rect = Rect::from_min_max(pos2(r.left() + 35.0, r.top() + 4.0), pos2(r.right() - 60.0, r.bottom() - 4.0));
         let resp = ui.put(
             te_rect,
             egui::TextEdit::singleline(&mut self.search)
                 .id(id)
                 .frame(egui::Frame::NONE)
                 .font(theme::body(13.0))
-                .hint_text(egui::RichText::new("Notizen durchsuchen …").color(p.dim))
+                .hint_text(egui::RichText::new("Suchen …").color(p.dim))
                 .margin(egui::Margin::ZERO)
                 .align(egui::Align2::LEFT_CENTER),
         );
@@ -513,7 +525,7 @@ impl Ribbon {
             }
         });
         let size_label = self.font_size.map(|s| s.to_string()).unwrap_or_else(|| "Grösse".into());
-        let r = select_box(ui, &p, bar, "size", 86.0, &size_label, "Schriftgrad");
+        let r = select_box(ui, &p, bar, "size", 86.0, &size_label, "Schriftgrösse");
         egui::Popup::menu(&r).show(|ui| {
             for s in FONT_SIZES {
                 if menu_row(ui, &p, &s.to_string(), 80.0, 24.0, 13.0) {
@@ -528,7 +540,7 @@ impl Ribbon {
         if glyph_btn(ui, &p, bar, "adown", "A", egui::FontId::new(11.0, egui::FontFamily::Name(theme::SEMIBOLD.into())), "Schrift verkleinern (Strg+Shift+<)").clicked() {
             env.format = Some(FormatCmd::StepSize(-1));
         }
-        bar.sep(ui, &p);
+        bar.x += 6.0;
         if glyph_btn(ui, &p, bar, "b", "F", theme::bold(13.5), "Fett (Strg+B)").clicked() {
             env.format = Some(FormatCmd::Bold);
         }
@@ -566,16 +578,18 @@ impl Ribbon {
         if glyph_btn(ui, &p, bar, "indent", "⇥", theme::body(13.5), "Einzug vergrössern").clicked() {
             env.format = Some(FormatCmd::Indent(1));
         }
-        bar.sep(ui, &p);
-        for (id, icon, tip, cmd) in [
-            ("al", "AlignLeft", "Linksbündig", FormatCmd::Align("left")),
-            ("ac", "AlignCenter", "Zentriert", FormatCmd::Align("center")),
-            ("ar", "AlignRight", "Rechtsbündig", FormatCmd::Align("right")),
-        ] {
-            if icon_btn(ui, env, bar, id, icon, tip).clicked() {
-                env.format = Some(cmd);
+        let (r, resp) = bar.btn(ui, &p, "align", 40.0, false, "Ausrichtung");
+        env.icons.paint(ui.painter(), "AlignLeft", pos2(r.left() + 15.0, r.center().y), 16.0, p.text);
+        text(ui, ui.painter(), pos2(r.right() - 6.0, r.center().y), Align2::RIGHT_CENTER, "▾", theme::body(11.0), p.dim);
+        egui::Popup::menu(&resp).show(|ui| {
+            ui.set_width(140.0);
+            for (label, side) in [("Linksbündig", "left"), ("Zentriert", "center"), ("Rechtsbündig", "right")] {
+                if menu_row(ui, &p, label, 130.0, 28.0, 13.0) {
+                    env.format = Some(FormatCmd::Align(side));
+                    ui.close();
+                }
             }
-        }
+        });
         bar.x -= 4.0;
         bar.end(ui, &p, "Absatz");
 
@@ -589,13 +603,13 @@ impl Ribbon {
         }
         bar.x -= 4.0;
         let (r, resp) = bar.btn(ui, &p, "tag-more", 18.0, false, "Weitere Tags");
-        text(ui, ui.painter(), r.center(), Align2::CENTER_CENTER, "▾", theme::body(10.0), p.dim);
+        text(ui, ui.painter(), r.center(), Align2::CENTER_CENTER, "▾", theme::body(11.0), p.dim);
         egui::Popup::menu(&resp).show(|ui| {
             ui.set_min_width(210.0);
             for t in &TAGS {
                 let (rr, rresp) = ui.allocate_exact_size(vec2(210.0, 28.0), Sense::click());
                 if rresp.hovered() {
-                    ui.painter().rect_filled(rr, 0.0, p.surface2);
+                    ui.painter().rect_filled(rr, theme::R_SM, p.surface2);
                 }
                 tag_chip(ui, ui.painter(), pos2(rr.left() + 12.0 + 8.0, rr.center().y), 16.0, t);
                 text(ui, ui.painter(), pos2(rr.left() + 38.0, rr.center().y), Align2::LEFT_CENTER, t.label, theme::body(13.0), p.text);
@@ -618,29 +632,46 @@ impl Ribbon {
 
         bar.begin();
         let inking = matches!(st.tool, Tool::Pen | Tool::Highlighter);
-        if wide_btn(ui, env, bar, "penonoff", Some("Pen"), if inking { "Stift aus" } else { "Stift an" }, inking, "Stift ein-/ausschalten").clicked() {
+        let tw = text_width(ui, "Stift", theme::semibold(12.5));
+        let (r, resp) = bar.btn(ui, &p, "penonoff", 10.0 + 18.0 + 6.0 + tw + 24.0, inking, "Stift ein-/ausschalten");
+        let fg = if inking { p.accent700 } else { p.text };
+        env.icons.paint(ui.painter(), "Pen", pos2(r.left() + 19.0, r.center().y), 18.0, fg);
+        text(ui, ui.painter(), pos2(r.left() + 34.0, r.center().y), Align2::LEFT_CENTER, "Stift", theme::semibold(12.5), fg);
+        let pen = theme::parse_css_color(&st.pen_color).unwrap_or(p.text);
+        let pen = if p.dark_mode() && st.pen_color == PEN_COLORS[0] { p.text } else { pen };
+        ui.painter().circle_filled(pos2(r.right() - 12.0, r.center().y), 6.0, pen);
+        if resp.clicked() {
             st.set_tool(if inking { Tool::Select } else { Tool::Pen });
         }
-        for c in PEN_COLORS {
-            if swatch(ui, &p, bar, c, st.pen_color == c, &format!("Stiftfarbe {c}")).clicked() {
-                st.pen_color = c.to_string();
-                st.save_prefs();
-                if !inking {
-                    st.set_tool(Tool::Pen);
+        bar.x -= 4.0;
+        let (r, resp) = bar.btn(ui, &p, "pen-colors", 18.0, false, "Stiftfarbe");
+        text(ui, ui.painter(), r.center(), Align2::CENTER_CENTER, "▾", theme::body(11.0), p.dim);
+        egui::Popup::menu(&resp).show(|ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                for c in PEN_COLORS {
+                    let (sr, sresp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
+                    let col = theme::parse_css_color(c).unwrap_or(Color32::GRAY);
+                    let col = if p.dark_mode() && c == PEN_COLORS[0] { p.text } else { col };
+                    if st.pen_color == c {
+                        ui.painter().circle_stroke(sr.center(), 12.0, egui::Stroke::new(2.0, p.text));
+                    } else if sresp.hovered() {
+                        ui.painter().circle_stroke(sr.center(), 11.5, egui::Stroke::new(1.0, p.divider));
+                    }
+                    ui.painter().circle_filled(sr.center(), 9.0, col);
+                    if sresp.clicked() {
+                        st.pen_color = c.to_string();
+                        st.save_prefs();
+                        if !inking {
+                            st.set_tool(Tool::Pen);
+                        }
+                        ui.close();
+                    }
                 }
-            }
-        }
+            });
+        });
         bar.x -= 4.0;
         bar.end(ui, &p, "Stift");
-
-        bar.begin();
-        let open = st.ai_open;
-        if wide_btn(ui, env, bar, "ai", Some("Spark"), if open { "Assistent zu" } else { "Assistent" }, open, "Stell Fragen zu deinen Notizen. Der Assistent sucht, liest Seiten und schaut sich Handschrift und Skizzen an.").clicked() {
-            st.ai_open = !open;
-            st.save_layout();
-        }
-        bar.x -= 4.0;
-        bar.end(ui, &p, "Assistent");
     }
 
     fn draw_tab(&mut self, ui: &mut Ui, st: &mut State, env: &mut Env, bar: &mut Bar) {
@@ -649,14 +680,14 @@ impl Ribbon {
         for (tool, label, icon, hint) in [
             (Tool::Pen, "Stift", "Pen", "Freihand zeichnen"),
             (Tool::Highlighter, "Marker", "Marker", "Transparent markieren"),
-            (Tool::Eraser, "Radierer", "Eraser", "Striche löschen (ganz oder mit „Teilradierer“ nur den berührten Teil)"),
+            (Tool::Eraser, "Radierer", "Eraser", "Striche löschen, ganz oder mit „Teilradierer“ nur den berührten Teil"),
             (Tool::Lasso, "Lasso", "Lasso", "Handschrift und Objekte einkreisen"),
         ] {
             if wide_btn(ui, env, bar, label, Some(icon), label, st.tool == tool, hint).clicked() {
                 st.set_tool(tool);
             }
         }
-        if wide_btn(ui, env, bar, "Zeiger", Some("Cursor"), "Zeiger", st.tool == Tool::Select, "Zurück zum Auswählen und Schreiben").clicked() {
+        if wide_btn(ui, env, bar, "Auswahl", Some("Cursor"), "Auswahl", st.tool == Tool::Select, "Zurück zum Auswählen und Schreiben").clicked() {
             st.set_tool(Tool::Select);
         }
         bar.x -= 4.0;
@@ -711,7 +742,7 @@ impl Ribbon {
             st.eraser_partial = !st.eraser_partial;
             st.save_prefs();
         }
-        if wide_btn(ui, env, bar, "shape-recog", Some("ShapeRounded"), "Formen erkennen", st.shape_recognition, "Grob gezeichnete Linien, Kreise und Rechtecke beim Absetzen begradigen (Strg+Z macht es rückgängig)").clicked() {
+        if wide_btn(ui, env, bar, "shape-recog", Some("ShapeRounded"), "Formen erkennen", st.shape_recognition, "Grob gezeichnete Linien, Kreise und Rechtecke nach dem Zeichnen begradigen. Mit Strg+Z rückgängig zu machen.").clicked() {
             st.shape_recognition = !st.shape_recognition;
             st.save_prefs();
         }
@@ -722,7 +753,7 @@ impl Ribbon {
     fn insert_tab(&mut self, ui: &mut Ui, st: &mut State, env: &mut Env, bar: &mut Bar) {
         let p = env.pal.clone();
         bar.begin();
-        if wide_btn(ui, env, bar, "insfile", Some("Image"), "Datei einfügen", false, "PDFs und Bilder kommen direkt auf die Seite, alles andere wird als Anhang eingefügt (geht auch per Drag & Drop)").clicked() {
+        if wide_btn(ui, env, bar, "insfile", Some("Image"), "Datei einfügen", false, "PDFs und Bilder werden direkt auf der Seite eingefügt, alle anderen Dateien als Anhang. Auch per Drag & Drop möglich.").clicked() {
             env.pick_insert = true;
         }
         if wide_btn(ui, env, bar, "instable", Some("Table"), "Tabelle", false, "Tabelle einfügen").clicked() {
@@ -732,13 +763,13 @@ impl Ribbon {
             let z = st.top_z();
             st.add_elements(vec![super::canvas::new_table(x, y, z)]);
         }
-        if wide_btn(ui, env, bar, "inslink", Some("Link"), "Verknüpfung", false, "Verknüpfung zu einer anderen Seite (Strg+K). Im Text reicht auch ein @").clicked() {
+        if wide_btn(ui, env, bar, "inslink", Some("Link"), "Verknüpfung", false, "Verknüpfung zu einer anderen Seite (Strg+K). Im Text geht das auch mit @.").clicked() {
             st.link_picker = Some(false);
         }
         let rec = st.recording.clone();
         let (label, tip) = match &rec {
             Some(r) => ("Aufnahme stoppen", format!("Aufnahme läuft auf „{}“. Hier stoppen", r.page_title)),
-            None => ("Audio aufnehmen", "Nimmt Ton auf und hängt ihn beim Stoppen an diese Seite. Die Aufnahme läuft weiter, auch wenn du zwischendurch die Seite wechselst.".to_string()),
+            None => ("Audio aufnehmen", "Nimmt Ton auf und fügt ihn beim Beenden der Seite hinzu. Die Aufnahme läuft auch weiter, wenn du die Seite wechselst.".to_string()),
         };
         if wide_btn(ui, env, bar, "insaudio", Some("Mic"), label, rec.is_some(), &tip).clicked() {
             env.toggle_recording = true;
@@ -751,7 +782,7 @@ impl Ribbon {
         let fill = st.shape_fill.as_deref().and_then(theme::parse_css_color);
         for (kind, label) in SHAPES {
             let active = st.tool == Tool::Shape && st.shape_kind == kind;
-            let (r, resp) = bar.btn(ui, &p, label, 34.0, active, &format!("{label} aufziehen. Danach ist automatisch wieder der Zeiger aktiv"));
+            let (r, resp) = bar.btn(ui, &p, label, 34.0, active, &format!("{label} aufziehen. Danach ist wieder die Auswahl aktiv."));
             let o = pos2(r.center().x - 13.0, r.center().y - 10.0);
             let (stroke, fill) = if st.dark { (theme::invert_hue(stroke), fill.map(theme::invert_hue)) } else { (stroke, fill) };
             paint_shape(ui.painter(), kind, o, 26.0, 20.0, 1.0, stroke, fill, st.shape_width.min(3.0) as f32, false, false, 0.0);
@@ -815,7 +846,7 @@ impl Ribbon {
             st.set_viewport(Viewport { zoom: (v.zoom + 0.15).min(6.0), ..v });
         }
         if wide_btn(ui, env, bar, "zreset", None, "100 % · Anfang", false, "").clicked() {
-            st.set_viewport(Viewport { tx: 0.0, ty: 0.0, zoom: 1.0 });
+            st.set_viewport(Viewport { tx: 0.0, ty: st.head_h, zoom: 1.0 });
         }
         bar.x -= 4.0;
         bar.end(ui, &p, "Zoom");
@@ -839,6 +870,6 @@ impl Ribbon {
             }
         }
         bar.x -= 4.0;
-        bar.end(ui, &p, "Verlauf");
+        bar.end(ui, &p, "Versionen");
     }
 }

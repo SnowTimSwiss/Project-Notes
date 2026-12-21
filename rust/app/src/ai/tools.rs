@@ -54,7 +54,7 @@ type R = Result<ToolResult, String>;
 fn str_arg(a: &Args, key: &str) -> Result<String, String> {
     match a.get(key) {
         Some(Value::String(s)) if !s.trim().is_empty() => Ok(s.trim().to_string()),
-        _ => Err(format!("Argument „{key}\" fehlt.")),
+        _ => Err(format!("Argument „{key}“ fehlt.")),
     }
 }
 fn opt_str(a: &Args, key: &str) -> Option<String> {
@@ -116,18 +116,18 @@ fn require_section(ctx: &mut Ctx, raw: &str) -> Result<String, String> {
     let inside: Vec<&String> = known.iter().filter(|p| p.starts_with(&format!("{raw}/"))).collect();
     if !inside.is_empty() {
         return Err(format!(
-            "„{raw}\" ist ein Notizbuch, kein Abschnitt — eine Seite dort wäre im Fenster unsichtbar. Abschnitte darin: {}. Oder lege mit create_section einen neuen an.",
+            "„{raw}“ ist ein Notizbuch, kein Abschnitt — eine Seite dort wäre im Fenster unsichtbar. Abschnitte darin: {}. Oder lege mit create_section einen neuen an.",
             inside.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")
         ));
     }
     Err(format!(
-        "„{raw}\" ist kein Abschnitt. Bekannt sind: {}. Neue legst du mit create_section an, ein neues Notizbuch mit create_notebook.",
+        "„{raw}“ ist kein Abschnitt. Bekannt sind: {}. Neue legst du mit create_section an, ein neues Notizbuch mit create_notebook.",
         if known.is_empty() { "(keiner)".to_string() } else { known.join(", ") }
     ))
 }
 
 fn element_of(h: &PageHandles, handle: &str) -> Result<PageElement, String> {
-    h.element(handle).cloned().ok_or_else(|| format!("Kein Element „{handle}\" auf dieser Seite. read_page zeigt die gültigen Kürzel."))
+    h.element(handle).cloned().ok_or_else(|| format!("Kein Element „{handle}“ auf dieser Seite. read_page zeigt die gültigen Kürzel."))
 }
 
 /* ---------- Handschrift (main/ai/ink.ts) ---------- */
@@ -218,7 +218,7 @@ fn apply_to_page(ctx: &Ctx, file: &str, loaded: &LoadedPage, ops: Vec<Op>, label
     Ok(applied)
 }
 
-const CLOSED_NOTE: &str = "\n(Die Seite war nicht geöffnet und wurde direkt gespeichert; zurücknehmen lässt sich das über „Änderungen zurücknehmen\" im Panel.)";
+const CLOSED_NOTE: &str = "\n(Die Seite war nicht geöffnet und wurde direkt gespeichert; zurücknehmen lässt sich das über „Änderungen zurücknehmen“ im Panel.)";
 
 /* ---------- Ansehen ---------- */
 
@@ -258,7 +258,7 @@ fn resolve_region(raw: Option<&Value>, page: &Page) -> Result<Option<Bbox>, Stri
         let (w, hh) = element_box(el);
         return Ok(Some([el.x(), el.y(), el.x() + w, el.y() + hh]));
     }
-    Err(format!("„{}\" ist weder ein bekanntes Kürzel noch ein Kasten \"x0,y0,x1,y1\".", js(Some(raw))))
+    Err(format!("„{}“ ist weder ein bekanntes Kürzel noch ein Kasten \"x0,y0,x1,y1\".", js(Some(raw))))
 }
 
 fn direct_image(ctx: &Ctx, file: &str, page: &Page, handle: &str) -> Option<ChatImage> {
@@ -287,9 +287,9 @@ fn spec(name: &'static str, description: &str, parameters: Value) -> ToolSpec {
 
 pub fn specs() -> Vec<ToolSpec> {
     vec![
-        spec("read_context", "Sagt dir, was der Benutzer gerade vor sich hat: welche Seite offen ist, welchen Ausschnitt der Seite er sieht, was er ausgewählt hat und welches Werkzeug aktiv ist. Nimm es, wenn die Frage sich auf „hier\", „das da\", „was ich sehe\" oder „das Ausgewählte\" bezieht — sonst rätst du, welche Stelle gemeint ist.", json!({"type": "object", "properties": {}})),
+        spec("read_context", "Sagt dir, was der Benutzer gerade vor sich hat: welche Seite offen ist, welchen Ausschnitt der Seite er sieht, was er ausgewählt hat und welches Werkzeug aktiv ist. Nimm es, wenn die Frage sich auf „hier“, „das da“, „was ich sehe“ oder „das Ausgewählte“ bezieht — sonst rätst du, welche Stelle gemeint ist.", json!({"type": "object", "properties": {}})),
         spec("search_notes", "Durchsucht alle Notizen (Titel und Text, inklusive transkribierter Handschrift). Mehrere Wörter in beliebiger Reihenfolge, Umlaute und kleine Tippfehler werden toleriert, die besten Treffer kommen zuerst. Erster Anlaufpunkt, wenn unklar ist, wo etwas steht. Findet es nichts, versuch es mit einem anderen Wort (Synonym, Oberbegriff).", json!({"type": "object", "properties": {"query": {"type": "string", "description": "Suchwörter."}, "scope": {"type": "string", "description": "Optional: nur in diesem Notizbuch/Abschnitt (Pfad-Anfang)."}, "limit": {"type": "number", "description": "Höchstzahl an Treffern, Standard 10."}}, "required": ["query"]})),
-        spec("recent_pages", "Die zuletzt geänderten Seiten, neueste zuerst. Für Fragen wie „woran habe ich diese Woche gearbeitet\" oder um ohne Suchbegriff einen Einstieg zu finden.", json!({"type": "object", "properties": {"limit": {"type": "number", "description": "Höchstzahl, Standard 10."}}})),
+        spec("recent_pages", "Die zuletzt geänderten Seiten, neueste zuerst. Für Fragen wie „woran habe ich diese Woche gearbeitet“ oder um ohne Suchbegriff einen Einstieg zu finden.", json!({"type": "object", "properties": {"limit": {"type": "number", "description": "Höchstzahl, Standard 10."}}})),
         spec("list_pages", "Listet Notizbücher, Abschnitte und Seiten auf. Ohne Argument den ganzen Baum, mit `section` nur diesen Abschnitt. Nützlich, um sich zu orientieren, bevor man Seiten liest.", json!({"type": "object", "properties": {"section": {"type": "string", "description": "Pfad eines Abschnitts, z. B. \"Mathe/Analysis\"."}}})),
         spec("read_page", "Liest eine Seite als kompakte Textübersicht: alle Elemente mit Kürzel (t1, tb2, s3 …), Position und Inhalt, dazu die Tintenblöcke (ink1, ink2 …). Die Kürzel sind stabil und werden für edit_page, read_ink und view_page gebraucht. Handschrift steht hier nur, soweit sie schon transkribiert wurde — sonst read_ink oder view_page nutzen.", json!({"type": "object", "properties": {"file": {"type": "string", "description": "Pfad der Seite, z. B. \"Mathe/Analysis/Ableitungen.page.json\"."}}, "required": ["file"]})),
         spec("read_pages", "Liest mehrere Seiten in EINEM Aufruf als kompakte Textübersicht — für Zusammenfassungen ganzer Abschnitte, Vergleiche oder Lernzettel. Entweder `files` (Liste) oder `section` (alle Seiten eines Abschnitts, mit Unterabschnitten). Höchstens 12 Seiten; bei mehr in Runden lesen. Für die Details einer einzelnen Seite danach read_page.", json!({"type": "object", "properties": {"files": {"type": "array", "items": {"type": "string"}, "description": "Pfade der Seiten."}, "section": {"type": "string", "description": "Pfad eines Abschnitts."}, "offset": {"type": "number", "description": "Bei section: ab der wievielten Seite (für weitere Runden)."}}})),
@@ -297,7 +297,7 @@ pub fn specs() -> Vec<ToolSpec> {
         spec("view_page", "Rendert eine Seite oder einen Ausschnitt als Bild und zeigt es dir. Nimm es, wenn es aufs Aussehen ankommt (Skizze, Diagramm, Formel, Anordnung) und immer dann, wenn der Inhalt in einem Bild oder auf einer PDF-Seite steckt — dann region auf dessen Kürzel setzen, also region=\"img1\". Ein Ausschnitt ist schärfer und billiger als die ganze Seite. Reiner Text steht schon in read_page, Handschrift billiger in read_ink.", json!({"type": "object", "properties": {"file": {"type": "string", "description": "Pfad der Seite."}, "region": {"type": "string", "description": "Kürzel eines Elements oder Tintenblocks (z. B. \"img1\"), mehrere als Liste ([\"img1\",\"img2\"]) — dann kommen alle in einer Antwort zurück, höchstens vier. Auch möglich: vier Zahlen als \"x0,y0,x1,y1\" in Seitenkoordinaten. Ohne Angabe die ganze Seite."}}, "required": ["file"]})),
         spec("read_pdf", "Liest den Text einer eingefügten PDF-Seite — die Textebene des Dokuments, nicht ein Bild. Immer das hier vor view_page nehmen, wenn im Digest ein pdf-Element steht: es ist genauer und viel billiger. Nur wenn nichts zurückkommt, ist die PDF ein Scan und muss angesehen werden. Mit `pages` liest du zusätzliche Seiten des Dokuments.", json!({"type": "object", "properties": {"file": {"type": "string", "description": "Pfad der Notizseite."}, "id": {"type": "string", "description": "Kürzel des PDF-Elements, z. B. \"pdf1\"."}, "pages": {"type": "string", "description": "Optionaler Bereich im Dokument, z. B. \"7-9\". Ohne Angabe die eingefügte Seite."}}, "required": ["file", "id"]})),
         spec("read_attachment", "Liest eine an die Seite angehängte Datei (Kürzel f1, f2 …) als Text: Textformate (.txt, .md, .csv, .json, Quelltext) und Office-Dateien — Word und .odt werden zu Absätzen, PowerPoint und .odp zu Folien samt Notizen, Excel und .ods zu Zeilen. Für PDF gibt es read_pdf, für Bilder view_page.", json!({"type": "object", "properties": {"file": {"type": "string", "description": "Pfad der Notizseite."}, "id": {"type": "string", "description": "Kürzel der Anlage, z. B. \"f1\"."}}, "required": ["file", "id"]})),
-        spec("list_tasks", "Listet Aufgaben (Kästchen) und andere markierte Zeilen (Wichtig, Frage, Idee, Definition) aus allen Notizen. Für „was steht noch an?\", „welche offenen Fragen habe ich?\" und vor set_task. Jede Zeile trägt eine ref, mit der set_task sie abhakt.", json!({"type": "object", "properties": {"status": {"type": "string", "enum": ["open", "done", "all"], "description": "Nur für Aufgaben: offene (Standard), erledigte oder alle."}, "tag": {"type": "string", "enum": ["todo", "important", "question", "idea", "definition", "any"], "description": "Welche Markierung. Standard: todo (Aufgaben)."}, "scope": {"type": "string", "description": "Optional: nur in diesem Notizbuch/Abschnitt (Pfad-Anfang) oder auf dieser Seite."}}})),
+        spec("list_tasks", "Listet Aufgaben (Kästchen) und andere markierte Zeilen (Wichtig, Frage, Idee, Definition) aus allen Notizen. Für „was steht noch an?“, „welche offenen Fragen habe ich?“ und vor set_task. Jede Zeile trägt eine ref, mit der set_task sie abhakt.", json!({"type": "object", "properties": {"status": {"type": "string", "enum": ["open", "done", "all"], "description": "Nur für Aufgaben: offene (Standard), erledigte oder alle."}, "tag": {"type": "string", "enum": ["todo", "important", "question", "idea", "definition", "any"], "description": "Welche Markierung. Standard: todo (Aufgaben)."}, "scope": {"type": "string", "description": "Optional: nur in diesem Notizbuch/Abschnitt (Pfad-Anfang) oder auf dieser Seite."}}})),
         spec("edit_page", "Ändert eine Seite. Alle Änderungen eines Aufrufs werden gemeinsam angewendet und lassen sich mit einem einzigen Strg+Z zurücknehmen — also lieber eine Liste schicken als mehrere Aufrufe. Elemente werden über ihre Kürzel aus read_page angesprochen. Vor dem Ändern immer erst read_page aufrufen, sonst stimmen die Kürzel nicht.\nMögliche Einträge in `ops`:\n  {\"op\":\"add_text\",\"text\":\"...\"}  — ohne x/y landet der Block unter dem bisherigen Inhalt.\n        Mit \"x\",\"y\" an eine feste Stelle, \"w\" setzt die Breite (Standard 380).\n        Der Text darf #, ##, -, 1., **fett** und Aufgaben „[ ] …“ enthalten.\n  {\"op\":\"set_text\",\"id\":\"t1\",\"text\":\"...\"}\n  {\"op\":\"move\",\"id\":\"t1\",\"x\":100,\"y\":200}  — auch für Tintenblöcke (ink1 …)\n  {\"op\":\"delete\",\"id\":\"t1\"}  — geht auch für Handschrift: {\"op\":\"delete\",\"id\":\"ink1\"}\n  {\"op\":\"add_table\",\"rows\":[[\"a\",\"b\"],[\"c\",\"d\"]]}  — erste Zeile ist die Kopfzeile\n  {\"op\":\"set_cell\",\"id\":\"tb1\",\"row\":0,\"col\":1,\"text\":\"...\"}  — 0-basiert\n  {\"op\":\"add_shape\",\"w\":160,\"h\":100,\"shape\":\"rect\"}  — rect, rounded, ellipse, triangle,\n        diamond, line, arrow", json!({"type": "object", "properties": {"file": {"type": "string", "description": "Pfad der Seite."}, "ops": {"type": "array", "items": {"type": "object"}, "description": "Liste der Änderungen, siehe Beschreibung."}}, "required": ["file", "ops"]})),
         spec("set_task", "Hakt Aufgaben ab oder öffnet sie wieder. `refs` kommen aus list_tasks. Mehrere auf einmal sind ein einziger Aufruf.", json!({"type": "object", "properties": {"refs": {"type": "array", "items": {"type": "string"}, "description": "Kennungen aus list_tasks."}, "done": {"type": "boolean", "description": "true = erledigt (Standard), false = wieder offen."}}, "required": ["refs"]})),
         spec("convert_ink", "Wandelt Handschrift in getippten Text um: liest die Tintenblöcke (wie read_ink) und setzt den Text als Textblock auf die Seite. mode \"beside\" (Standard) stellt ihn rechts neben die Tinte, \"below\" darunter, \"replace\" ersetzt die Tinte durch den Text (die Striche werden gelöscht, Strg+Z holt sie zurück). Zeichnungen bleiben unangetastet. Ohne `ids` alle Blöcke der Seite — ist Handschrift ausgewählt, nimm deren Blöcke. `tidy`: true glättet den Text (Rechtschreibung, Satzzeichen, Aufzählungen) statt ihn wörtlich zu übernehmen; dann gibst du die geglätteten Texte selbst in `texts` mit (gleiche Reihenfolge wie ids).", json!({"type": "object", "properties": {"file": {"type": "string", "description": "Pfad der Seite."}, "ids": {"type": "array", "items": {"type": "string"}, "description": "Tintenblöcke, z. B. [\"ink1\",\"ink2\"]."}, "mode": {"type": "string", "enum": ["beside", "below", "replace"], "description": "Wohin der Text kommt."}, "texts": {"type": "array", "items": {"type": "string"}, "description": "Optional: eigene (geglättete) Fassung je Block statt der wörtlichen Abschrift."}}, "required": ["file"]})),
@@ -308,9 +308,9 @@ pub fn specs() -> Vec<ToolSpec> {
         spec("create_notebook", "Legt ein neues Notizbuch an. Seiten passen nicht direkt hinein — dafür braucht es darin mindestens einen Abschnitt (create_section). Ist mehr als ein Speicherort eingerichtet, den gewünschten mit `space` nennen.", json!({"type": "object", "properties": {"name": {"type": "string", "description": "Name des Notizbuchs."}, "space": {"type": "string", "description": "Name des Speicherorts, z. B. „Nextcloud“. Ohne Angabe der erste erreichbare."}}, "required": ["name"]})),
         spec("rename_page", "Benennt eine Seite um. Der Dateipfad ändert sich dabei mit.", json!({"type": "object", "properties": {"file": {"type": "string", "description": "Pfad der Seite."}, "title": {"type": "string", "description": "Neuer Titel."}}, "required": ["file", "title"]})),
         spec("move_page", "Verschiebt eine Seite in einen anderen Abschnitt; ihre Anlagen ziehen mit um.", json!({"type": "object", "properties": {"file": {"type": "string", "description": "Pfad der Seite."}, "section": {"type": "string", "description": "Zielabschnitt."}}, "required": ["file", "section"]})),
-        spec("trash_page", "Verschiebt eine Seite in den Papierkorb des Vaults (.trash). Nur mit confirm=true, und nur, wenn der Benutzer genau diese Seite ausdrücklich weghaben will — nie „zum Aufräumen\" von dir aus.", json!({"type": "object", "properties": {"file": {"type": "string", "description": "Pfad der Seite."}, "confirm": {"type": "boolean", "description": "Muss true sein."}}, "required": ["file", "confirm"]})),
-        spec("open_page", "Öffnet eine Seite im Fenster, sodass der Benutzer sie vor sich hat. Nimm es, wenn er sagt „zeig mir …\" oder wenn du gerade etwas auf einer anderen Seite angelegt hast.", json!({"type": "object", "properties": {"file": {"type": "string", "description": "Pfad der Seite."}}, "required": ["file"]})),
-        spec("open_attachment", "Öffnet eine Anlage im Standardprogramm des Rechners — für alles, was sich hier nicht lesen lässt (Videos, Bildbearbeitung, alte .doc/.ppt). Das Programm läuft danach unabhängig weiter; du kannst es weder steuern noch wieder schliessen. Sag ihm das dazu, statt zu tun, als hättest du die Datei „geöffnet und bearbeitet\".", json!({"type": "object", "properties": {"file": {"type": "string", "description": "Pfad der Notizseite."}, "id": {"type": "string", "description": "Kürzel der Anlage."}}, "required": ["file", "id"]})),
+        spec("trash_page", "Verschiebt eine Seite in den Papierkorb des Vaults (.trash). Nur mit confirm=true, und nur, wenn der Benutzer genau diese Seite ausdrücklich weghaben will — nie „zum Aufräumen“ von dir aus.", json!({"type": "object", "properties": {"file": {"type": "string", "description": "Pfad der Seite."}, "confirm": {"type": "boolean", "description": "Muss true sein."}}, "required": ["file", "confirm"]})),
+        spec("open_page", "Öffnet eine Seite im Fenster, sodass der Benutzer sie vor sich hat. Nimm es, wenn er sagt „zeig mir …“ oder wenn du gerade etwas auf einer anderen Seite angelegt hast.", json!({"type": "object", "properties": {"file": {"type": "string", "description": "Pfad der Seite."}}, "required": ["file"]})),
+        spec("open_attachment", "Öffnet eine Anlage im Standardprogramm des Rechners — für alles, was sich hier nicht lesen lässt (Videos, Bildbearbeitung, alte .doc/.ppt). Das Programm läuft danach unabhängig weiter; du kannst es weder steuern noch wieder schliessen. Sag ihm das dazu, statt zu tun, als hättest du die Datei „geöffnet und bearbeitet“.", json!({"type": "object", "properties": {"file": {"type": "string", "description": "Pfad der Notizseite."}, "id": {"type": "string", "description": "Kürzel der Anlage."}}, "required": ["file", "id"]})),
     ]
 }
 
@@ -319,40 +319,40 @@ pub fn describe(name: &str, a: &Args) -> Option<String> {
     let q = |k: &str| opt_str(a, k).unwrap_or_default();
     Some(match name {
         "read_context" => "sieht nach, wo du gerade bist".into(),
-        "search_notes" => format!("sucht nach „{}\"", q("query")),
+        "search_notes" => format!("sucht nach „{}“", q("query")),
         "recent_pages" => "sieht nach, was zuletzt geändert wurde".into(),
         "list_pages" => match opt_str(a, "section") {
-            Some(s) => format!("listet „{s}\" auf"),
+            Some(s) => format!("listet „{s}“ auf"),
             None => "sieht sich den Notizbuch-Baum an".into(),
         },
-        "read_page" => format!("liest „{}\"", base_name(a, "file")),
+        "read_page" => format!("liest „{}“", base_name(a, "file")),
         "read_pages" => match opt_str(a, "section") {
-            Some(s) => format!("liest den Abschnitt „{}\"", s.rsplit('/').next().unwrap_or("")),
+            Some(s) => format!("liest den Abschnitt „{}“", s.rsplit('/').next().unwrap_or("")),
             None => format!("liest {} Seiten", a.get("files").and_then(|f| f.as_array()).map(|f| f.len()).unwrap_or(0)),
         },
-        "read_ink" => format!("entziffert Handschrift in „{}\"", base_name(a, "file")),
+        "read_ink" => format!("entziffert Handschrift in „{}“", base_name(a, "file")),
         "view_page" => match a.get("region").and_then(|r| r.as_str()).map(|s| s.trim()).filter(|s| !s.is_empty()) {
-            Some(r) => format!("sieht sich {r} in „{}\" an", base_name(a, "file")),
-            None => format!("sieht sich „{}\" an", base_name(a, "file")),
+            Some(r) => format!("sieht sich {r} in „{}“ an", base_name(a, "file")),
+            None => format!("sieht sich „{}“ an", base_name(a, "file")),
         },
         "read_pdf" => format!("liest {} als Text", opt_str(a, "id").unwrap_or_else(|| "die PDF".into())),
         "read_attachment" => format!("öffnet Anlage {}", q("id")),
         "list_tasks" => if opt_str(a, "tag").map(|t| t != "todo").unwrap_or(false) { "sieht markierte Zeilen durch".into() } else { "sieht die Aufgaben durch".into() },
-        "edit_page" => format!("ändert „{}\" ({})", base_name(a, "file"), a.get("ops").and_then(|o| o.as_array()).map(|o| o.len()).unwrap_or(0)),
+        "edit_page" => format!("ändert „{}“ ({})", base_name(a, "file"), a.get("ops").and_then(|o| o.as_array()).map(|o| o.len()).unwrap_or(0)),
         "set_task" => {
             let n = a.get("refs").and_then(|r| r.as_array()).map(|r| r.len()).unwrap_or(0);
             if a.get("done") == Some(&Value::Bool(false)) { format!("öffnet {n} Aufgabe(n) wieder") } else { format!("hakt {n} Aufgabe(n) ab") }
         }
-        "convert_ink" => format!("wandelt Handschrift in „{}\" in Text um", base_name(a, "file")),
+        "convert_ink" => format!("wandelt Handschrift in „{}“ in Text um", base_name(a, "file")),
         "edit_attachment" => format!("schreibt Anlage {} neu", q("id")),
         "edit_office" => format!("ändert Office-Datei {}", q("id")),
-        "create_page" => format!("legt „{}\" an", opt_str(a, "title").unwrap_or_else(|| "Seite".into())),
-        "create_section" => format!("legt Abschnitt „{}\" an", q("name")),
-        "create_notebook" => format!("legt Notizbuch „{}\" an", q("name")),
-        "rename_page" => format!("benennt in „{}\" um", q("title")),
-        "move_page" => format!("verschiebt nach „{}\"", q("section")),
-        "trash_page" => format!("legt „{}\" in den Papierkorb", base_name(a, "file")),
-        "open_page" => format!("öffnet „{}\"", base_name(a, "file")),
+        "create_page" => format!("legt „{}“ an", opt_str(a, "title").unwrap_or_else(|| "Seite".into())),
+        "create_section" => format!("legt Abschnitt „{}“ an", q("name")),
+        "create_notebook" => format!("legt Notizbuch „{}“ an", q("name")),
+        "rename_page" => format!("benennt in „{}“ um", q("title")),
+        "move_page" => format!("verschiebt nach „{}“", q("section")),
+        "trash_page" => format!("legt „{}“ in den Papierkorb", base_name(a, "file")),
+        "open_page" => format!("öffnet „{}“", base_name(a, "file")),
         "open_attachment" => format!("öffnet {} im Standardprogramm", opt_str(a, "id").unwrap_or_else(|| "die Anlage".into())),
         _ => return None,
     })
@@ -384,7 +384,7 @@ pub fn run(name: &str, a: &Args, ctx: &mut Ctx) -> R {
         "trash_page" => trash_page(a, ctx),
         "open_page" => open_page(a, ctx),
         "open_attachment" => open_attachment(a, ctx),
-        _ => Err(format!("Es gibt kein Werkzeug „{name}\".")),
+        _ => Err(format!("Es gibt kein Werkzeug „{name}“.")),
     }
 }
 
@@ -394,7 +394,7 @@ fn read_context(ctx: &mut Ctx) -> R {
     let info = ctx.bridge.context()?;
     let Some(file) = info.file.clone() else { return Ok(ToolResult::text("Gerade ist keine Seite geöffnet.")) };
     let mut lines = vec![
-        format!("offen: {file}  („{}\", {})", info.title.clone().unwrap_or_default(), location_of(&file)),
+        format!("offen: {file}  („{}“, {})", info.title.clone().unwrap_or_default(), location_of(&file)),
         format!("werkzeug: {}   zoom: {} %", info.tool, pn_core::ai::js_round(info.zoom * 100.0)),
     ];
     if let Some([x0, y0, x1, y1]) = info.visible {
@@ -424,11 +424,11 @@ fn search_notes(a: &Args, ctx: &mut Ctx) -> R {
     let tree = ctx.vault.read_tree();
     let hits = ctx.search.search(ctx.vault, &tree, &query, opt_str(a, "scope").as_deref(), Some(limit));
     if hits.is_empty() {
-        return Ok(ToolResult::text(format!("Keine Treffer für „{query}\".")));
+        return Ok(ToolResult::text(format!("Keine Treffer für „{query}“.")));
     }
     Ok(ToolResult::text(
         hits.iter()
-            .map(|h| format!("- {}\n  {} / {} — „{}\"{}", h.file, h.notebook, h.section, h.title, if h.snippet.is_empty() { String::new() } else { format!("\n  …{}…", h.snippet) }))
+            .map(|h| format!("- {}\n  {} / {} — „{}“{}", h.file, h.notebook, h.section, h.title, if h.snippet.is_empty() { String::new() } else { format!("\n  …{}…", h.snippet) }))
             .collect::<Vec<_>>()
             .join("\n"),
     ))
@@ -455,7 +455,7 @@ fn recent_pages(a: &Args, ctx: &mut Ctx) -> R {
             .take(limit)
             .map(|(m, f, t, w)| {
                 let d = chrono::DateTime::from_timestamp_millis(*m as i64).map(|d| d.format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default();
-                format!("- {d}  {f}\n  „{t}\" — {w}")
+                format!("- {d}  {f}\n  „{t}“ — {w}")
             })
             .collect::<Vec<_>>()
             .join("\n"),
@@ -486,7 +486,7 @@ fn list_pages(a: &Args, ctx: &mut Ctx) -> R {
     }
     if lines.is_empty() {
         return Ok(ToolResult::text(match filter {
-            Some(f) => format!("Abschnitt „{f}\" nicht gefunden."),
+            Some(f) => format!("Abschnitt „{f}“ nicht gefunden."),
             None => "Vault ist leer.".into(),
         }));
     }
@@ -522,7 +522,7 @@ fn read_pages(a: &Args, ctx: &mut Ctx) -> R {
                 .flat_map(|nb| flatten_sections(&nb.sections, "").into_iter().filter(|(s, _)| &s.path == sec || s.path.starts_with(&format!("{sec}/"))).flat_map(|(s, _)| s.pages.iter().map(|p| p.file.clone()).collect::<Vec<_>>()).collect::<Vec<_>>())
                 .collect();
             if all.is_empty() {
-                return Err(format!("Im Abschnitt „{sec}\" gibt es keine Seiten (oder den Abschnitt nicht)."));
+                return Err(format!("Im Abschnitt „{sec}“ gibt es keine Seiten (oder den Abschnitt nicht)."));
             }
             total = all.len();
             files = all.into_iter().skip(offset).take(READ_PAGES_MAX).collect();
@@ -589,7 +589,7 @@ fn view_page(a: &Args, ctx: &mut Ctx) -> R {
         }
         let rest = wanted.len().saturating_sub(images.len());
         return Ok(ToolResult {
-            text: format!("{} Bild(er) aus „{}\" — {}.{}", images.len(), loaded.page.title, lines.join(", "), if rest > 0 { format!(" ({rest} weitere in einem zweiten Aufruf.)") } else { String::new() }),
+            text: format!("{} Bild(er) aus „{}“ — {}.{}", images.len(), loaded.page.title, lines.join(", "), if rest > 0 { format!(" ({rest} weitere in einem zweiten Aufruf.)") } else { String::new() }),
             images,
         });
     }
@@ -599,7 +599,7 @@ fn view_page(a: &Args, ctx: &mut Ctx) -> R {
         if tiles.len() > 1 {
             let desc: Vec<String> = tiles.iter().enumerate().map(|(i, (r, _))| format!("{}: {}", i + 1, r.iter().map(|v| pn_core::ai::js_round(*v).to_string()).collect::<Vec<_>>().join(","))).collect();
             return Ok(ToolResult {
-                text: format!("Die Seite „{}\" ist lang und kommt in {} Ausschnitten, von oben nach unten: {}. Für Feinheiten einen Ausschnitt mit region noch einmal einzeln ansehen.", loaded.page.title, tiles.len(), desc.join("; ")),
+                text: format!("Die Seite „{}“ ist lang und kommt in {} Ausschnitten, von oben nach unten: {}. Für Feinheiten einen Ausschnitt mit region noch einmal einzeln ansehen.", loaded.page.title, tiles.len(), desc.join("; ")),
                 images: tiles.into_iter().map(|(_, png)| ChatImage { data: png, mime: "image/png".into() }).collect(),
             });
         }
@@ -610,7 +610,7 @@ fn view_page(a: &Args, ctx: &mut Ctx) -> R {
     }
     let fmt = |r: Bbox| r.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(",");
     Ok(ToolResult {
-        text: format!("Bild von „{}\"{}.", loaded.page.title, region.map(|r| format!(" (Ausschnitt {})", fmt(r))).unwrap_or_default()),
+        text: format!("Bild von „{}“{}.", loaded.page.title, region.map(|r| format!(" (Ausschnitt {})", fmt(r))).unwrap_or_default()),
         images: vec![ChatImage { data: image, mime: "image/png".into() }],
     })
 }
@@ -620,7 +620,7 @@ fn read_pdf(a: &Args, ctx: &mut Ctx) -> R {
     let loaded = read(ctx, &file)?;
     let id = str_arg(a, "id")?;
     let el = element_of(&page_handles(&loaded.page), &id)?;
-    let PageElement::Pdf(pd) = el else { return Err(format!("„{}\" ist keine PDF-Seite.", js(a.get("id")))) };
+    let PageElement::Pdf(pd) = el else { return Err(format!("„{}“ ist keine PDF-Seite.", js(a.get("id")))) };
     let range = regex::Regex::new(r"^(\d+)\s*[-–bis ]+\s*(\d+)$").unwrap();
     let pages = opt_str(a, "pages").unwrap_or_default();
     let (from, to) = match range.captures(&pages) {
@@ -642,7 +642,7 @@ fn attachment(a: &Args, ctx: &Ctx, file: &str, page: &Page) -> Result<FileElemen
     let _ = file;
     match el {
         PageElement::File(f) => Ok(f),
-        _ => Err(format!("„{}\" ist keine angehängte Datei.", js(a.get("id")))),
+        _ => Err(format!("„{}“ ist keine angehängte Datei.", js(a.get("id")))),
     }
     .map(|f| {
         let _ = ctx;
@@ -661,7 +661,7 @@ fn read_attachment(a: &Args, ctx: &mut Ctx) -> R {
         return Ok(ToolResult::text(format!("{}:\n\n{}", el.name, office_text(kind, &entries).map_err(e)?)));
     }
     if !TEXT_EXT.contains(&ext.as_str()) {
-        return Err(format!("„{}\" ist kein lesbares Format (.{ext}). Lesbar sind Textdateien ({}), .docx, .pptx und .xlsx. Sonst hilft open_attachment.", el.name, TEXT_EXT.join(", ")));
+        return Err(format!("„{}“ ist kein lesbares Format (.{ext}). Lesbar sind Textdateien ({}), .docx, .pptx und .xlsx. Sonst hilft open_attachment.", el.name, TEXT_EXT.join(", ")));
     }
     Ok(ToolResult::text(format!("{} ({} Bytes):\n\n{}", el.name, bytes.len(), String::from_utf8_lossy(&bytes))))
 }
@@ -714,13 +714,13 @@ fn list_tasks(a: &Args, ctx: &mut Ctx) -> R {
 fn set_task(a: &Args, ctx: &mut Ctx) -> R {
     let refs = str_list(a, "refs").unwrap_or_default();
     if refs.is_empty() {
-        return Err("Argument „refs\" fehlt.".into());
+        return Err("Argument „refs“ fehlt.".into());
     }
     let tag = if a.get("done") == Some(&Value::Bool(false)) { "todo" } else { "done" };
     let re = regex::Regex::new(r"^(.+)#([^#:]+):(\d+)$").unwrap();
     let mut by_file: Vec<(String, Vec<(String, usize)>)> = Vec::new();
     for raw in &refs {
-        let c = re.captures(raw.trim()).ok_or(format!("„{raw}\" ist keine gültige Aufgaben-Kennung — list_tasks zeigt sie (ref: …)."))?;
+        let c = re.captures(raw.trim()).ok_or(format!("„{raw}“ ist keine gültige Aufgaben-Kennung — list_tasks zeigt sie (ref: …)."))?;
         let item = (c[2].to_string(), c[3].parse().unwrap_or(0));
         match by_file.iter_mut().find(|(f, _)| f == &c[1]) {
             Some((_, v)) => v.push(item),
@@ -855,10 +855,10 @@ fn edit_attachment(a: &Args, ctx: &mut Ctx) -> R {
     let el = attachment(a, ctx, &file, &loaded.page)?;
     let ext = ext_of(&el.name);
     if office_kind(&ext).is_some() {
-        return Err(format!("„{}\" ist eine Office-Datei — die schreibt man nicht als Ganzes neu. Dafür gibt es edit_office.", el.name));
+        return Err(format!("„{}“ ist eine Office-Datei — die schreibt man nicht als Ganzes neu. Dafür gibt es edit_office.", el.name));
     }
     if !TEXT_EXT.contains(&ext.as_str()) {
-        return Err(format!("„{}\" ist kein Textformat (.{ext}).", el.name));
+        return Err(format!("„{}“ ist kein Textformat (.{ext}).", el.name));
     }
     let bytes = str_arg(a, "text")?.into_bytes();
     swap_asset(ctx, &file, &loaded, &el, &bytes, &ext, format!("{} neu geschrieben", el.name))?;
@@ -870,7 +870,7 @@ fn edit_office(a: &Args, ctx: &mut Ctx) -> R {
     let loaded = read(ctx, &file)?;
     let el = attachment(a, ctx, &file, &loaded.page)?;
     let ext = ext_of(&el.name);
-    let kind = office_kind(&ext).ok_or(format!("„{}\" ist keine Office-Datei. Für Textdateien: edit_attachment.", el.name))?;
+    let kind = office_kind(&ext).ok_or(format!("„{}“ ist keine Office-Datei. Für Textdateien: edit_attachment.", el.name))?;
     let pairs: Vec<Replacement> = a
         .get("replace")
         .and_then(|r| r.as_array())
@@ -896,14 +896,14 @@ fn edit_office(a: &Args, ctx: &mut Ctx) -> R {
         let (next, counts) = office_replace(kind, &entries, &pairs).map_err(e)?;
         entries = next;
         for (p, n) in pairs.iter().zip(&counts) {
-            notes.push(if *n > 0 { format!("„{}\" {n}× ersetzt", p.find) } else { format!("„{}\" NICHT gefunden — Wortlaut prüfen", p.find) });
+            notes.push(if *n > 0 { format!("„{}“ {n}× ersetzt", p.find) } else { format!("„{}“ NICHT gefunden — Wortlaut prüfen", p.find) });
         }
         if counts.iter().all(|n| *n == 0) {
             let near = office_suggest(kind, &entries, &pairs[0].find);
             return Err(format!(
                 "Keine der gesuchten Stellen kommt vor; die Datei wurde nicht angefasst. {}{}",
-                if matches!(kind, OfficeKind::Ods | OfficeKind::Xlsx) { "In einer Tabelle steht jede Zelle für sich — „A | B | C\" aus read_attachment ist nur die Darstellung. Suche nach dem Inhalt EINER Zelle, oder hänge mit `append` eine ganze Zeile an. " } else { "" },
-                if near.is_empty() { String::new() } else { format!("Tatsächlich vorhanden ist z. B.: {}.", near.iter().map(|t| format!("„{t}\"")).collect::<Vec<_>>().join(", ")) }
+                if matches!(kind, OfficeKind::Ods | OfficeKind::Xlsx) { "In einer Tabelle steht jede Zelle für sich — „A | B | C“ aus read_attachment ist nur die Darstellung. Suche nach dem Inhalt EINER Zelle, oder hänge mit `append` eine ganze Zeile an. " } else { "" },
+                if near.is_empty() { String::new() } else { format!("Tatsächlich vorhanden ist z. B.: {}.", near.iter().map(|t| format!("„{t}“")).collect::<Vec<_>>().join(", ")) }
             ));
         }
     }
@@ -933,7 +933,7 @@ fn create_page(a: &Args, ctx: &mut Ctx) -> R {
     let title = str_arg(a, "title")?;
     let text = opt_str(a, "text");
     let file = ctx.vault.create_page(&section, &title).map_err(e)?;
-    ctx.record(Change::Created { path: file.clone(), label: format!("Seite „{title}\"") });
+    ctx.record(Change::Created { path: file.clone(), label: format!("Seite „{title}“") });
     let Some(text) = text else { return Ok(ToolResult::text(format!("Angelegt: {file}\n(Noch leer — mit edit_page füllen.)"))) };
     let loaded = read(ctx, &file)?;
     let res = build_ops(&loaded.page, &json!([{"op": "add_text", "text": text}]))?;
@@ -945,7 +945,7 @@ fn create_page(a: &Args, ctx: &mut Ctx) -> R {
 fn create_section(a: &Args, ctx: &mut Ctx) -> R {
     let name = str_arg(a, "name")?;
     let path = ctx.vault.create_section(&str_arg(a, "parent")?, &name).map_err(e)?;
-    ctx.record(Change::Created { path: path.clone(), label: format!("Abschnitt „{name}\"") });
+    ctx.record(Change::Created { path: path.clone(), label: format!("Abschnitt „{name}“") });
     Ok(ToolResult::text(format!("Abschnitt angelegt: {path}")))
 }
 
@@ -959,12 +959,12 @@ fn create_notebook(a: &Args, ctx: &mut Ctx) -> R {
     let space = match opt_str(a, "space") {
         None => spaces[0],
         Some(w) => *spaces.iter().find(|s| s.id == w || s.name.to_lowercase() == w.to_lowercase()).ok_or(format!(
-            "Speicherort „{w}\" kenne ich nicht. Erreichbar sind: {}.",
+            "Speicherort „{w}“ kenne ich nicht. Erreichbar sind: {}.",
             spaces.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join(", ")
         ))?,
     };
     let path = ctx.vault.create_notebook(&name, &space.id).map_err(e)?;
-    ctx.record(Change::Created { path: path.clone(), label: format!("Notizbuch „{name}\"") });
+    ctx.record(Change::Created { path: path.clone(), label: format!("Notizbuch „{name}“") });
     Ok(ToolResult::text(format!("Notizbuch angelegt: {path} (Speicherort „{}“)", space.name)))
 }
 
@@ -976,7 +976,7 @@ fn rename_page(a: &Args, ctx: &mut Ctx) -> R {
     let title = str_arg(a, "title")?;
     let next = ctx.vault.rename_entry(&file, &title).map_err(e)?;
     ctx.record(Change::Renamed { from: file.clone(), to: next.clone(), label: format!("Umbenennung von {file}") });
-    Ok(ToolResult::text(format!("Heisst jetzt „{title}\": {next}")))
+    Ok(ToolResult::text(format!("Heisst jetzt „{title}“: {next}")))
 }
 
 fn move_page(a: &Args, ctx: &mut Ctx) -> R {
@@ -1011,13 +1011,13 @@ fn open_attachment(a: &Args, ctx: &mut Ctx) -> R {
     let file = page_file(a)?;
     let loaded = read(ctx, &file)?;
     let el = element_of(&page_handles(&loaded.page), &str_arg(a, "id")?)?;
-    let Some(asset) = el.asset().map(String::from) else { return Err(format!("„{}\" ist keine Datei.", js(a.get("id")))) };
+    let Some(asset) = el.asset().map(String::from) else { return Err(format!("„{}“ ist keine Datei.", js(a.get("id")))) };
     let name = match &el {
         PageElement::File(f) => f.name.clone(),
         _ => asset.clone(),
     };
     if RISKY.contains(&ext_of(&name).as_str()) {
-        return Err(format!("„{name}\" ist eine ausführbare Datei; die öffnet der Assistent nicht. Der Benutzer kann sie per Doppelklick selbst öffnen."));
+        return Err(format!("„{name}“ ist eine ausführbare Datei; die öffnet der Assistent nicht. Der Benutzer kann sie per Doppelklick selbst öffnen."));
     }
     let path = ctx.vault.asset_file(&section_of(&file), &asset).map_err(e)?;
     pn_core::platform::open_path(&path).map_err(e)?;

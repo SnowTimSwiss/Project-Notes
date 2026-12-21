@@ -6,10 +6,6 @@ use super::{theme, Env};
 use egui::{pos2, vec2, Align2, Color32, Key, Rect, Sense, Ui};
 use pn_core::history::VersionInfo;
 
-const R_SM: f32 = 6.0;
-const R_MD: f32 = 8.0;
-const R_LG: f32 = 12.0;
-
 pub struct HistoryDialog {
     file: String,
     title: String,
@@ -19,7 +15,7 @@ pub struct HistoryDialog {
 }
 
 /// „Heute, 14:05“, „Gestern, 09:10“ oder „3.12.2026, 18:00“.
-fn when(ms: i64) -> String {
+pub fn when(ms: i64) -> String {
     use chrono::TimeZone;
     let Some(d) = chrono::Local.timestamp_millis_opt(ms).single() else { return String::new() };
     let today = chrono::Local::now().date_naive();
@@ -71,8 +67,8 @@ impl HistoryDialog {
             let h = 480f32.min(screen.height() - 64.0);
             let r = Rect::from_center_size(screen.center(), vec2(w, h));
             shadow_md(&painter, r, dark);
-            painter.rect_filled(r, R_LG, p.paper);
-            painter.rect_stroke(r, R_LG, egui::Stroke::new(1.0, p.divider), egui::StrokeKind::Inside);
+            painter.rect_filled(r, theme::R_LG, p.paper);
+            painter.rect_stroke(r, theme::R_LG, egui::Stroke::new(1.0, p.divider), egui::StrokeKind::Inside);
             if shade.clicked() && shade.interact_pointer_pos().map(|pt| !r.contains(pt)).unwrap_or(false) {
                 open = false;
             }
@@ -81,7 +77,7 @@ impl HistoryDialog {
             let close = Rect::from_center_size(pos2(r.right() - 26.0, r.top() + 28.0), vec2(28.0, 28.0));
             let cr = hit(ui, close, "history-close").on_hover_cursor(egui::CursorIcon::PointingHand);
             if cr.hovered() {
-                painter.rect_filled(close, R_SM, p.hover_strong);
+                painter.rect_filled(close, theme::R_SM, p.hover_strong);
             }
             text(ui, &painter, close.center(), Align2::CENTER_CENTER, "×", theme::body(18.0), p.text);
             if cr.clicked() {
@@ -107,7 +103,7 @@ impl HistoryDialog {
                 for v in &self.versions {
                     let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::hover());
                     if resp.hovered() || ui.rect_contains_pointer(row) {
-                        ui.painter().rect_filled(row, R_MD, p.hover);
+                        ui.painter().rect_filled(row, theme::R_MD, p.hover);
                     }
                     let restore_r = Rect::from_min_size(pos2(row.right() - 122.0, row.center().y - 14.0), vec2(112.0, 28.0));
                     let copy_r = Rect::from_min_size(pos2(restore_r.left() - 118.0, restore_r.top()), vec2(112.0, 28.0));
@@ -118,8 +114,8 @@ impl HistoryDialog {
                     put(ui.painter(), g, pos2(row.left() + 12.0, row.top() + 29.0), Align2::LEFT_TOP);
                     for (br, label, id) in [(copy_r, "Als Kopie öffnen", "copy"), (restore_r, "Wiederherstellen", "restore")] {
                         let resp = ui.interact(br, ui.scope_id().with((id, &v.file)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-                        ui.painter().rect_filled(br, R_SM, if resp.hovered() { p.hover_strong } else { p.paper });
-                        ui.painter().rect_stroke(br, R_SM, egui::Stroke::new(1.0, p.divider), egui::StrokeKind::Inside);
+                        ui.painter().rect_filled(br, theme::R_SM, if resp.hovered() { p.hover_strong } else { p.paper });
+                        ui.painter().rect_stroke(br, theme::R_SM, egui::Stroke::new(1.0, p.divider), egui::StrokeKind::Inside);
                         text(ui, ui.painter(), br.center(), Align2::CENTER_CENTER, label, theme::body(12.0), p.text);
                         if resp.clicked() {
                             if id == "copy" {

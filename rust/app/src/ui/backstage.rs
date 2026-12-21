@@ -7,23 +7,23 @@ use egui::{pos2, vec2, Align2, Color32, Rect, RichText, Ui};
 use pn_core::settings::{AiProfile, AiSettings};
 
 const SHORTCUTS: [(&str, &str); 17] = [
-    ("V", "Zeiger"),
+    ("V", "Auswahl"),
     ("P", "Stift (auch Strg+P)"),
     ("M", "Marker"),
     ("E", "Radierer"),
     ("L", "Lasso"),
     ("F", "Form aufziehen"),
-    ("Esc", "Zurück zum Zeiger, Auswahl aufheben"),
+    ("Esc", "Zurück zur Auswahl, Markierung aufheben"),
     ("@", "Im Text: Verknüpfung auf eine andere Seite"),
-    ("Strg + K", "Verknüpfung einfügen"),
-    ("Strg + D", "Auswahl duplizieren"),
-    ("Strg + Shift + < / >", "Schrift kleiner / grösser"),
+    ("Strg+K", "Verknüpfung einfügen"),
+    ("Strg+D", "Auswahl duplizieren"),
+    ("Strg+Umschalt+< / >", "Schrift kleiner / grösser"),
     ("Entf", "Auswahl löschen"),
-    ("Strg + Z / Y", "Rückgängig / Wiederholen"),
-    ("Strg + S", "Speichern"),
-    ("Strg + F1", "Menüband ein-/ausklappen"),
-    ("Strg + 0", "Zoom auf 100 %"),
-    ("Leertaste + Ziehen", "Seite verschieben"),
+    ("Strg+Z / Y", "Rückgängig / Wiederholen"),
+    ("Strg+S", "Speichern"),
+    ("Strg+F1", "Menüband ein-/ausklappen"),
+    ("Strg+0", "Zoom auf 100 %"),
+    ("Leertaste halten und ziehen", "Seite verschieben"),
 ];
 
 struct Preset {
@@ -37,25 +37,25 @@ const PRESETS: [Preset; 4] = [
     Preset {
         id: "local",
         label: "Ollama auf diesem Rechner",
-        hint: "Nichts verlässt deinen Rechner. Dafür muss `ollama serve` laufen, und du brauchst genug Arbeitsspeicher.",
+        hint: "Alle Daten bleiben auf diesem Rechner. Erfordert einen laufenden Ollama-Dienst (ollama serve) und ausreichend Arbeitsspeicher.",
         profile: AiProfile::default_local,
     },
     Preset {
         id: "ollama-cloud",
         label: "Ollama Cloud",
-        hint: "Dieselben Modelle, aber sie laufen auf den Servern von Ollama. Den Schlüssel gibt es unter ollama.com/settings/keys.",
+        hint: "Dieselben Modelle, ausgeführt auf den Servern von Ollama. Den Schlüssel erstellst du unter ollama.com/settings/keys.",
         profile: || AiProfile { id: String::new(), label: "Ollama Cloud".into(), provider: "ollama".into(), base_url: "https://ollama.com".into(), model: String::new(), vision_model: None, api_key: None },
     },
     Preset {
         id: "groq",
         label: "Groq",
-        hint: "Kostenlos mit Tageslimit und sehr schnell. Den Schlüssel gibt es unter console.groq.com.",
+        hint: "Kostenlos mit Tageslimit und sehr schnell. Den Schlüssel erstellst du unter console.groq.com.",
         profile: || AiProfile { id: String::new(), label: "Groq".into(), provider: "openai".into(), base_url: "https://api.groq.com/openai/v1".into(), model: String::new(), vision_model: None, api_key: None },
     },
     Preset {
         id: "custom",
         label: "Eigene Adresse",
-        hint: "Alles, was das Ollama- oder OpenAI-Format versteht, etwa LM Studio, OpenRouter oder Mistral.",
+        hint: "Jeder Dienst mit Ollama- oder OpenAI-kompatibler Schnittstelle, zum Beispiel LM Studio, OpenRouter oder Mistral.",
         profile: || AiProfile { id: String::new(), label: "Eigenes Modell".into(), provider: "openai".into(), base_url: String::new(), model: String::new(), vision_model: None, api_key: None },
     },
 ];
@@ -79,11 +79,14 @@ pub struct BackstageView {
     /// Je Speicherort: Papierkorb (Einträge, Bytes) und ob ein Verlauf geführt wird; alle paar
     /// Sekunden neu gelesen.
     trash: Option<(std::time::Instant, std::collections::HashMap<String, (usize, u64, bool)>)>,
+    /// Aktivität je Tag (Änderungen), alle paar Minuten neu gezählt.
+    activity: Option<(std::time::Instant, std::collections::HashMap<chrono::NaiveDate, u32>)>,
 }
 
 fn card<R>(ui: &mut Ui, p: &theme::Palette, add: impl FnOnce(&mut Ui) -> R) -> R {
     egui::Frame::new()
         .fill(p.paper)
+        .corner_radius(12)
         .stroke(egui::Stroke::new(1.0, p.divider_soft))
         .inner_margin(egui::Margin { left: 18, right: 18, top: 16, bottom: 16 })
         .show(ui, |ui| {
@@ -140,15 +143,18 @@ impl BackstageView {
             let (rect, _) = ui.allocate_exact_size(full.size(), egui::Sense::click());
             let painter = ui.painter().clone();
             painter.rect_filled(rect, 0.0, p.bg);
-            let nav = Rect::from_min_size(rect.min, vec2(230.0, rect.height()));
-            painter.rect_filled(nav, 0.0, p.accent);
+            let nav = Rect::from_min_size(rect.min, vec2(236.0, rect.height()));
+            painter.rect_filled(nav, 0.0, theme::side_bg(&p));
+            super::widgets::vline(&painter, nav.right(), nav.top(), nav.bottom(), 1.0, p.divider_soft);
             // Zurück
-            let back = Rect::from_min_size(pos2(nav.left() + 10.0, nav.top() + 12.0), vec2(40.0, 40.0));
+            let back = Rect::from_min_size(pos2(nav.left() + 10.0, nav.top() + 14.0), vec2(nav.width() - 20.0, 34.0));
             let r = hit(ui, back, "bs-back").tip("Zurück (Esc)");
             if r.hovered() {
-                painter.rect_filled(back, 0.0, Color32::from_white_alpha(46));
+                painter.rect_filled(back, 7.0, p.hover);
             }
-            env.icons.paint(&painter, "ArrowLeft", back.center(), 18.0, Color32::WHITE);
+            let bc = if r.hovered() { p.text } else { p.dim };
+            env.icons.paint(&painter, "ArrowLeft", pos2(back.left() + 10.0 + 8.0, back.center().y), 16.0, bc);
+            text(ui, &painter, pos2(back.left() + 36.0, back.center().y), Align2::LEFT_CENTER, "Zurück zur Seite", theme::body(13.0), bc);
             if r.clicked() {
                 st.backstage = None;
             }
@@ -160,18 +166,18 @@ impl BackstageView {
                 (Backstage::Pen, "Pen", "Stift"),
                 (Backstage::Shortcuts, "BulletList", "Tastenkürzel"),
             ] {
-                let row = Rect::from_min_size(pos2(nav.left(), y), vec2(nav.width(), 40.0));
+                let row = Rect::from_min_size(pos2(nav.left() + 10.0, y), vec2(nav.width() - 20.0, 36.0));
                 let resp = hit(ui, row, ("bs-nav", label));
                 let active = panel == b;
-                let fg = if active { p.text } else { Color32::WHITE };
+                let fg = if active { p.accent } else { p.text };
                 if active {
-                    painter.rect_filled(row, 0.0, p.bg);
+                    painter.rect_filled(row, 7.0, p.accent_tint);
                 } else if resp.hovered() {
-                    painter.rect_filled(row, 0.0, Color32::from_white_alpha(41));
+                    painter.rect_filled(row, 7.0, p.hover);
                 }
-                env.icons.paint(&painter, icon, pos2(row.left() + 18.0 + 8.0, row.center().y), 16.0, fg);
+                env.icons.paint(&painter, icon, pos2(row.left() + 10.0 + 8.0, row.center().y), 16.0, fg);
                 let font = if active { theme::semibold(13.5) } else { theme::body(13.5) };
-                text(ui, &painter, pos2(row.left() + 44.0, row.center().y), Align2::LEFT_CENTER, label, font, fg);
+                text(ui, &painter, pos2(row.left() + 36.0, row.center().y), Align2::LEFT_CENTER, label, font, fg);
                 if resp.clicked() {
                     st.backstage = Some(b);
                 }
@@ -181,14 +187,14 @@ impl BackstageView {
             let save = Rect::from_min_max(pos2(nav.left(), nav.bottom() - 12.0 - 40.0), pos2(nav.right(), nav.bottom() - 12.0));
             let sresp = hit(ui, save, "bs-save");
             if st.dirty && sresp.hovered() {
-                painter.rect_filled(save, 0.0, Color32::from_white_alpha(41));
+                painter.rect_filled(save.shrink2(vec2(10.0, 0.0)), 7.0, p.hover);
             }
-            let sc = if st.dirty { Color32::WHITE } else { Color32::from_white_alpha(110) };
+            let sc = if st.dirty { p.text } else { p.dim };
             text(ui, &painter, pos2(save.left() + 20.0, save.center().y), Align2::LEFT_CENTER, if st.dirty { "Jetzt speichern" } else { "Gespeichert" }, theme::body(13.5), sc);
             if sresp.clicked() && st.dirty {
                 st.save();
             }
-            text_spaced(ui, &painter, pos2(nav.left() + 20.0, save.top() - 12.0 - 8.0), Align2::LEFT_CENTER, concat!("Project Notes v", env!("CARGO_PKG_VERSION")), theme::body(11.5), Color32::from_white_alpha(199), 0.02);
+            text_spaced(ui, &painter, pos2(nav.left() + 20.0, save.top() - 12.0 - 8.0), Align2::LEFT_CENTER, concat!("Project Notes v", env!("CARGO_PKG_VERSION")), theme::body(11.5), p.dim, 0.02);
 
             // Inhalt
             let body = Rect::from_min_max(pos2(nav.right(), rect.top()), rect.max);
@@ -266,7 +272,19 @@ impl BackstageView {
             facts(ui, &p, &rows, false);
         });
 
-        // Diese App: Version und Speicher (zeigt den Unterschied zur Electron-Fassung).
+        // Aktivität wie bei GitHub: ein Kästchen je Tag, je dunkler, desto mehr geändert.
+        if self.activity.as_ref().map(|(t, _)| t.elapsed() > std::time::Duration::from_secs(120)).unwrap_or(true) {
+            self.activity = Some((std::time::Instant::now(), activity_days(&st.vault.reachable_spaces())));
+        }
+        let days = self.activity.as_ref().map(|(_, d)| d.clone()).unwrap_or_default();
+        ui.add_space(18.0);
+        card(ui, &p, |ui| {
+            card_head(ui, env, "Pen", "Aktivität");
+            ui.add_space(10.0);
+            activity_chart(ui, &p, &days);
+        });
+
+        // Diese App: Version und Speicher.
         if self.mem.map(|(t, _)| t.elapsed() > std::time::Duration::from_secs(2)).unwrap_or(true) {
             self.mem = Some((std::time::Instant::now(), crate::memstat::process_memory()));
         }
@@ -275,14 +293,12 @@ impl BackstageView {
         let rows = vec![
             ("Version".to_string(), env!("CARGO_PKG_VERSION").to_string()),
             ("Arbeitsspeicher".to_string(), mem),
-            ("Prozesse".to_string(), "1".to_string()),
         ];
         ui.add_space(18.0);
         card(ui, &p, |ui| {
             card_head(ui, env, "Info", "Project Notes");
             facts(ui, &p, &rows, false);
         });
-        hint(ui, &p, "Ohne Grafikspeicher. Zum Vergleich: Die Electron-Fassung brauchte mit derselben Seite rund doppelt so viel Arbeitsspeicher, verteilt auf sechs Prozesse.");
     }
 
     fn pen(&mut self, ui: &mut Ui, st: &mut State, env: &mut Env) {
@@ -292,11 +308,11 @@ impl BackstageView {
             let mut changed = false;
             changed |= ui.checkbox(&mut st.eraser_partial, RichText::new("Teilradierer: nur den berührten Teil eines Strichs löschen").size(13.0).color(p.text)).changed();
             ui.add_space(6.0);
-            changed |= ui.checkbox(&mut st.shape_recognition, RichText::new("Formen erkennen: Linien, Kreise und Rechtecke beim Absetzen begradigen").size(13.0).color(p.text)).changed();
+            changed |= ui.checkbox(&mut st.shape_recognition, RichText::new("Formen erkennen: Linien, Kreise und Rechtecke nach dem Zeichnen begradigen").size(13.0).color(p.text)).changed();
             if changed {
                 st.save_prefs();
             }
-            hint(ui, &p, "Beides lässt sich auch im Register „Zeichnen“ umschalten. Die Formerkennung greift nur bei Strichen, die klar wie eine Form aussehen; Strg+Z macht sie rückgängig.");
+            hint(ui, &p, "Beide Optionen findest du auch im Reiter „Zeichnen“. Die Formerkennung greift nur bei Strichen, die eindeutig einer Form entsprechen. Mit Strg+Z lässt sie sich rückgängig machen.");
         });
         ui.add_space(18.0);
         if self.pen_devices.is_none() {
@@ -306,7 +322,7 @@ impl BackstageView {
             card_head(ui, env, "Pen", "Stiftgerät");
             match self.pen_devices.clone().flatten() {
                 None => {
-                    ui.label(RichText::new("Das System liefert die Stiftdaten selbst (Wayland oder Windows); hier ist keine Auswahl nötig.").size(12.5).color(p.dim));
+                    ui.label(RichText::new("Unter Wayland und Windows liefert das System die Stiftdaten selbst. Eine Auswahl ist nicht nötig.").size(12.5).color(p.dim));
                 }
                 Some(devices) => {
                     let current = st.settings.ui("penDevice").and_then(|v| v.as_str()).map(String::from);
@@ -328,7 +344,7 @@ impl BackstageView {
                     if super::widgets::ghost_btn(ui, &p, "Geräte neu suchen", 12.0, 26.0, true).clicked() {
                         self.pen_devices = None;
                     }
-                    hint(ui, &p, "Bei mehreren Tabletts oder einem Stift, der als Maus erkannt wird: das Gerät hier wählen. Sein Radierer-Ende wird mit erkannt. Die Wahl gilt sofort.");
+                    hint(ui, &p, "Wähle hier das Gerät, falls mehrere Tablets angeschlossen sind oder der Stift als Maus erkannt wird. Das Radiererende wird mit erkannt. Die Auswahl gilt sofort.");
                 }
             }
         });
@@ -402,7 +418,7 @@ impl BackstageView {
                                         let (id, name) = (sp.id.clone(), sp.name.clone());
                                         action = Some(Box::new(move |_, env| {
                                             env.confirm = Some(super::Confirm {
-                                                text: format!("Papierkorb von „{name}“ endgültig leeren?\n\n{n} gelöschte Seiten und Ordner sind danach weg."),
+                                                text: format!("Papierkorb von „{name}“ endgültig leeren?\n\n{n} gelöschte Seiten und Ordner werden dabei endgültig entfernt."),
                                                 ok: "Leeren".into(),
                                                 action: Box::new(move |st: &mut State| match st.vault.empty_trash(&id) {
                                                     Ok(()) => st.set_notice("Papierkorb geleert.", None),
@@ -444,7 +460,7 @@ impl BackstageView {
             hint(
                 ui,
                 &p,
-                "Jeder Ordner ist ein Speicherort. Die Notizbücher aller Speicherorte stehen zusammen in einer Liste, jeweils unter dem Namen ihres Speicherorts. Am besten nimmst du Ordner in der Nextcloud oder auf dem Firmenserver, dann wird alles automatisch synchronisiert.\n\n„Sichern“ schreibt alle Notizbücher eines Speicherorts in eine .projectnotes-Datei. „Importieren“ holt eine solche Datei zurück, egal ob einzelnes Notizbuch oder ganze Sicherung; jedes Notizbuch darin kommt neu dazu, nichts wird überschrieben.\n\nDer Versionsverlauf hält frühere Stände jeder Seite im Ordner selbst fest. Ausgeschaltet kommen keine neuen dazu, vorhandene bleiben; die Einstellung gilt für alle Geräte, die den Ordner nutzen.",
+                "Jeder Ordner ist ein Speicherort. Die Notizbücher aller Speicherorte stehen zusammen in einer Liste, jeweils unter dem Namen ihres Speicherorts. Liegt ein Ordner in einem synchronisierten Verzeichnis, bleiben deine Notizen auf allen Geräten aktuell.\n\n„Sichern“ speichert alle Notizbücher eines Speicherorts in einer .projectnotes-Datei. „Importieren“ lädt eine solche Datei wieder ein, egal ob einzelnes Notizbuch oder ganze Sicherung. Jedes Notizbuch darin wird neu angelegt, nichts wird überschrieben.\n\nDer Versionsverlauf hält frühere Stände jeder Seite im Ordner selbst fest. Ausgeschaltet kommen keine neuen dazu, vorhandene bleiben; die Einstellung gilt für alle Geräte, die den Ordner nutzen.",
             );
         });
         if let Some((id, on)) = history {
@@ -470,7 +486,7 @@ impl BackstageView {
             if ui.checkbox(&mut ask, RichText::new("Vor Änderungen an Seiten fragen").size(13.0).color(p.text)).changed() {
                 st.settings.set_ui("aiConfirmEdits", serde_json::json!(ask));
             }
-            hint(ui, &p, "Aus: Der Assistent ändert Seiten direkt. Rückgängig geht immer mit Strg+Z. Im Chat zeigt „/“ die Befehle für die aktuelle Seite.");
+            hint(ui, &p, "Aus: Der Assistent ändert Seiten direkt. Änderungen lassen sich jederzeit mit Strg+Z rückgängig machen. Tippe im Chat „/“, um die Befehle zu sehen.");
         });
         ui.add_space(18.0);
         card(ui, &p, |ui| {
@@ -481,9 +497,9 @@ impl BackstageView {
                     let w = ui.available_width() - 130.0;
                     let (r, resp) = ui.allocate_exact_size(vec2(w, 40.0), egui::Sense::click());
                     if is_sel {
-                        ui.painter().rect_filled(r, 0.0, p.accent_tint);
+                        ui.painter().rect_filled(r, theme::R_SM, p.accent_tint);
                     } else if resp.hovered() {
-                        ui.painter().rect_filled(r, 0.0, p.hover);
+                        ui.painter().rect_filled(r, theme::R_SM, p.hover);
                     }
                     text(ui, ui.painter(), r.left_top() + vec2(8.0, 4.0), Align2::LEFT_TOP, &prof.label, theme::semibold(13.0), p.text);
                     let sub = format!(
@@ -511,7 +527,7 @@ impl BackstageView {
                 ui.add_space(4.0);
             }
             if cfg.profiles.is_empty() {
-                ui.label(RichText::new("Noch nichts eingerichtet. Füg unten ein Modell hinzu.").size(12.5).color(p.dim));
+                ui.label(RichText::new("Noch kein Modell eingerichtet. Füge unten eines hinzu.").size(12.5).color(p.dim));
             }
             ui.add_space(10.0);
             ui.horizontal_wrapped(|ui| {
@@ -583,10 +599,10 @@ impl BackstageView {
                         }
                         ch
                     };
-                    changed |= field(ui, "Zum Denken", &mut prof.model, "z. B. gemma4", false);
+                    changed |= field(ui, "Text-Modell", &mut prof.model, "z. B. gemma4", false);
                     changed |= suggest(ui, &mut prof.model, "ai-model-suggest");
                     let mut vm = prof.vision_model.clone().unwrap_or_default();
-                    let vch = field(ui, "Zum Sehen", &mut vm, "Leer lassen für dasselbe Modell", false) | suggest(ui, &mut vm, "ai-vision-suggest");
+                    let vch = field(ui, "Bild-Modell", &mut vm, "Leer lassen für dasselbe Modell", false) | suggest(ui, &mut vm, "ai-vision-suggest");
                     if vch {
                         prof.vision_model = if vm.is_empty() { None } else { Some(vm) };
                         changed = true;
@@ -620,7 +636,7 @@ impl BackstageView {
                     });
                     if let Some(rx) = &self.ai_models_rx {
                         if let Ok(list) = rx.try_recv() {
-                            self.ai_status = Some(if list.is_empty() { "Keine Antwort. Läuft der Dienst, und stimmen Adresse und Schlüssel?".into() } else { format!("{} Modelle erreichbar.", list.len()) });
+                            self.ai_status = Some(if list.is_empty() { "Keine Antwort. Prüfe, ob der Dienst läuft und Adresse und Schlüssel stimmen.".into() } else { if list.len() == 1 { "1 Modell erreichbar.".to_string() } else { format!("{} Modelle erreichbar.", list.len()) } });
                             self.ai_models = list;
                             self.ai_models_rx = None;
                         }
@@ -651,7 +667,7 @@ impl BackstageView {
                     hint(
                         ui,
                         &p,
-                        "Nach dem Prüfen schlagen die beiden Modellfelder die Namen vor, die der Dienst tatsächlich anbietet. Handschrift liest das Seh-Modell, es muss also Bilder verstehen können (z. B. gemma4). Das Ergebnis landet neben der Seite in einer .ink.json und wird nur neu berechnet, wenn sich die Striche geändert haben.",
+                        "Nach der Prüfung schlagen die Modellfelder die Namen vor, die der Dienst anbietet. Handschrift liest das Bild-Modell, es muss also Bilder verarbeiten können (z. B. gemma4). Das Ergebnis wird neben der Seite in einer .ink.json gespeichert und nur neu berechnet, wenn sich die Striche ändern.",
                     );
                 });
             }
@@ -683,4 +699,139 @@ fn human_bytes(b: u64) -> String {
     } else {
         format!("{:.1} GB", b / 1024.0 / 1024.0 / 1024.0).replace('.', ",")
     }
+}
+
+/// Änderungen je Tag aus den Dateien der Speicherorte: Seitendateien (Änderungszeit),
+/// Strich-Häppchen (ULID = Anlegezeit, dazu Änderungszeit) und eingefügte Dateien.
+/// Je Datei zählt ein Tag höchstens einmal.
+fn activity_days(spaces: &[(String, std::path::PathBuf)]) -> std::collections::HashMap<chrono::NaiveDate, u32> {
+    use chrono::TimeZone;
+    let mut out = std::collections::HashMap::new();
+    let day = |ms: f64| chrono::Local.timestamp_millis_opt(ms as i64).single().map(|d| d.date_naive());
+    let mtime = |p: &std::path::Path| {
+        std::fs::metadata(p).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as f64)
+    };
+    let mut stack: Vec<(std::path::PathBuf, usize)> = spaces.iter().map(|(_, p)| (p.clone(), 0)).collect();
+    let mut seen = 0usize;
+    while let Some((dir, depth)) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        for e in rd.flatten() {
+            seen += 1;
+            if seen > 200_000 {
+                return out;
+            }
+            let path = e.path();
+            let name = e.file_name().to_string_lossy().to_string();
+            let is_dir = e.file_type().map(|t| t.is_dir()).unwrap_or(false);
+            if is_dir {
+                if name != ".trash" && depth < 8 {
+                    stack.push((path, depth + 1));
+                }
+                continue;
+            }
+            let mut ds = Vec::new();
+            let in_strokes = dir.parent().and_then(|p| p.file_name()).map(|n| n == ".strokes").unwrap_or(false);
+            let in_assets = dir.file_name().map(|n| n == "assets").unwrap_or(false);
+            if name.ends_with(".page.json") || in_assets {
+                ds.extend(mtime(&path).and_then(day));
+            } else if in_strokes && name.ends_with(".json") {
+                if let Some(u) = name.get(..26).and_then(|u| ulid::Ulid::from_string(u).ok()) {
+                    ds.extend(day(u.timestamp_ms() as f64));
+                }
+                ds.extend(mtime(&path).and_then(day));
+            }
+            ds.sort();
+            ds.dedup();
+            for d in ds {
+                *out.entry(d).or_insert(0) += 1;
+            }
+        }
+    }
+    out
+}
+
+/// Kästchen-Raster der letzten Wochen (Spalten = Wochen ab Montag, Zeilen = Wochentage).
+fn activity_chart(ui: &mut Ui, p: &theme::Palette, days: &std::collections::HashMap<chrono::NaiveDate, u32>) {
+    use chrono::{Datelike, Duration};
+    const CELL: f32 = 11.0;
+    const GAP: f32 = 3.0;
+    const LEFT: f32 = 26.0;
+    const TOP: f32 = 16.0;
+    let w = ui.available_width();
+    let weeks = (((w - LEFT) / (CELL + GAP)).floor() as i64).clamp(10, 53);
+    let today = chrono::Local::now().date_naive();
+    let this_monday = today - Duration::days(today.weekday().num_days_from_monday() as i64);
+    let start = this_monday - Duration::weeks(weeks - 1);
+    let max = (start.iter_days().take_while(|d| *d <= today).filter_map(|d| days.get(&d)).copied().max().unwrap_or(0)).max(1);
+    let total: u32 = start.iter_days().take_while(|d| *d <= today).filter_map(|d| days.get(&d)).sum();
+    let active = start.iter_days().take_while(|d| *d <= today).filter(|d| days.get(d).copied().unwrap_or(0) > 0).count();
+
+    let h = TOP + 7.0 * (CELL + GAP);
+    let (r, resp) = ui.allocate_exact_size(vec2(w, h), egui::Sense::hover());
+    let painter = ui.painter_at(r);
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
+    for (row, label) in [(0, "Mo"), (2, "Mi"), (4, "Fr")] {
+        painter.text(pos2(r.left(), r.top() + TOP + row as f32 * (CELL + GAP) + CELL / 2.0), Align2::LEFT_CENTER, label, theme::body(11.5), p.dim);
+    }
+    let empty = p.hover_strong;
+    let level = |n: u32| -> Color32 {
+        if n == 0 {
+            return empty;
+        }
+        let f = n as f32 / max as f32;
+        let a = if f <= 0.25 { 0.3 } else if f <= 0.5 { 0.5 } else if f <= 0.75 { 0.75 } else { 1.0 };
+        p.accent.gamma_multiply(a)
+    };
+    let hover = resp.hover_pos();
+    let mut tip = None;
+    let mut last_month = None;
+    for wk in 0..weeks {
+        let monday = start + Duration::weeks(wk);
+        let x = r.left() + LEFT + wk as f32 * (CELL + GAP);
+        if last_month != Some(monday.month()) {
+            if last_month.is_some() || monday.day() <= 7 {
+                painter.text(pos2(x, r.top()), Align2::LEFT_TOP, MONTHS[monday.month0() as usize], theme::body(11.5), p.dim);
+            }
+            last_month = Some(monday.month());
+        }
+        for dow in 0..7 {
+            let d = monday + Duration::days(dow);
+            if d > today {
+                break;
+            }
+            let cell = Rect::from_min_size(pos2(x, r.top() + TOP + dow as f32 * (CELL + GAP)), vec2(CELL, CELL));
+            let n = days.get(&d).copied().unwrap_or(0);
+            painter.rect_filled(cell, 2.5, level(n));
+            if d == today {
+                painter.rect_stroke(cell, 2.5, egui::Stroke::new(1.0, p.text.gamma_multiply(0.5)), egui::StrokeKind::Outside);
+            }
+            if hover.is_some_and(|h| cell.expand(GAP / 2.0).contains(h)) {
+                let what = match n {
+                    0 => "Keine Änderungen".to_string(),
+                    1 => "1 Änderung".to_string(),
+                    n => format!("{n} Änderungen"),
+                };
+                tip = Some(format!("{what} am {}", d.format("%d.%m.%Y")));
+            }
+        }
+    }
+    if let Some(t) = tip {
+        resp.on_hover_text(t);
+    }
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        let tage = if active == 1 { "Tag" } else { "Tagen" };
+        ui.label(RichText::new(format!("{total} Änderungen an {active} {tage} in den letzten {weeks} Wochen")).size(12.0).color(p.dim));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 3.0;
+            ui.label(RichText::new("mehr").size(11.0).color(p.dim));
+            for a in [1.0, 0.75, 0.5, 0.3] {
+                let (c, _) = ui.allocate_exact_size(vec2(CELL, CELL), egui::Sense::hover());
+                ui.painter().rect_filled(c, 2.5, p.accent.gamma_multiply(a));
+            }
+            let (c, _) = ui.allocate_exact_size(vec2(CELL, CELL), egui::Sense::hover());
+            ui.painter().rect_filled(c, 2.5, empty);
+            ui.label(RichText::new("weniger").size(11.0).color(p.dim));
+        });
+    });
 }

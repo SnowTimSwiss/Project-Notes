@@ -142,9 +142,9 @@ pub struct ImportPrompt {
 }
 
 const OPTIONS: [(PdfMode, &str, &str); 3] = [
-    (PdfMode::Printout, "Ausdruck einfügen", "Die Seiten kommen als Bilder auf die Seite. Du kannst direkt darauf schreiben und markieren."),
-    (PdfMode::PrintoutLink, "Ausdruck + Datei", "Die Seiten als Bilder, dazu die Originaldatei als Anhang zum Öffnen."),
-    (PdfMode::Link, "Nur als Anhang", "Kein Ausdruck, nur ein Anhang, der sich mit dem passenden Programm öffnen lässt."),
+    (PdfMode::Printout, "Als Bilder einfügen", "Jede PDF-Seite wird als Bild eingefügt. Du kannst direkt darauf schreiben und markieren."),
+    (PdfMode::PrintoutLink, "Als Bilder und Anhang", "Die Seiten als Bilder, dazu die Originaldatei als Anhang."),
+    (PdfMode::Link, "Nur als Anhang", "Nur die Datei als Anhang, die sich im passenden Programm öffnen lässt."),
 ];
 
 pub enum DialogOut {
@@ -185,8 +185,8 @@ pub fn dialog(ui: &mut Ui, prompt: &ImportPrompt, p: &Palette, dark: bool) -> Op
         }
 
         shadow_md(&painter, r, dark);
-        painter.rect_filled(r, 0.0, p.paper);
-        painter.rect_stroke(r, 0.0, (1.0, p.text), egui::StrokeKind::Inside);
+        painter.rect_filled(r, theme::R_LG, p.paper);
+        painter.rect_stroke(r, theme::R_LG, (1.0, p.divider_soft), egui::StrokeKind::Inside);
 
         let id = egui::Id::unique("import-dialog");
         let x = r.left() + 16.0;
@@ -203,9 +203,9 @@ pub fn dialog(ui: &mut Ui, prompt: &ImportPrompt, p: &Palette, dark: bool) -> Op
             let resp = ui.interact(or, id.with(i), Sense::click());
             let hov = resp.hovered();
             if hov {
-                painter.rect_filled(or, 0.0, p.hover);
+                painter.rect_filled(or, 8.0, p.hover);
             }
-            painter.rect_stroke(or, 0.0, (1.0, if hov { p.text } else { p.divider }), egui::StrokeKind::Inside);
+            painter.rect_stroke(or, 8.0, (1.0, if hov { p.text } else { p.control() }), egui::StrokeKind::Inside);
             let tty = t.size().y;
             painter.galley(pos2(or.left() + 12.0, or.top() + 9.0), t, Color32::PLACEHOLDER);
             painter.galley(pos2(or.left() + 12.0, or.top() + 9.0 + tty + 2.0), hg, Color32::PLACEHOLDER);

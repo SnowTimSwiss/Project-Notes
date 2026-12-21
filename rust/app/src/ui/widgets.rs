@@ -79,7 +79,7 @@ pub fn menu_row(ui: &mut Ui, p: &theme::Palette, label: &str, min_w: f32, h: f32
     let w = ui.available_width().max(min_w);
     let (r, resp) = ui.allocate_exact_size(egui::vec2(w, h), Sense::click());
     if resp.hovered() {
-        ui.painter().rect_filled(r, 0.0, p.surface2);
+        ui.painter().rect_filled(r, 6.0, p.hover_strong);
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     ui.painter().text(egui::pos2(r.left() + 10.0, r.center().y), Align2::LEFT_CENTER, label, theme::body(size), p.text);
@@ -142,22 +142,19 @@ pub fn chevron(painter: &Painter, center: Pos2, dir: Vec2, size: f32, color: Col
     painter.line_segment([tip, tip - dir * size + n * size], st);
 }
 
-/// Knopf „+ Notizbuch“ in der Fusszeile (`.pane-add`).
+/// Knopf „Neues Notizbuch“ in der Fusszeile: eine ruhige Zeile wie die Einträge darüber.
 pub fn pane_add(ui: &mut Ui, icons: &mut Icons, p: &Palette, rect: Rect, label: &str, id: &str) -> Response {
     let resp = hit(ui, rect, id);
+    let hover = fade(ui.ctx(), resp.id.with("hover"), resp.hovered());
     let painter = ui.painter();
-    let hovered = resp.hovered();
-    let (bg, fg) = if hovered { (p.accent, Color32::WHITE) } else { (p.paper, p.text) };
-    painter.rect_filled(rect, 0.0, bg);
-    if !hovered {
-        rect_stroke_inside(painter, rect, 1.0, p.divider);
+    if hover > 0.0 {
+        painter.rect_filled(rect, theme::R_MD, p.hover_strong.gamma_multiply(hover));
     }
-    let g = galley(ui, label, theme::bold(12.5), fg);
-    let total = 15.0 + 7.0 + g.size().x;
-    let x0 = rect.center().x - total / 2.0;
-    icons.paint(painter, "Plus", egui::pos2(x0 + 7.5, rect.center().y), 15.0, fg);
-    put(painter, g, egui::pos2(x0 + 22.0, rect.center().y), Align2::LEFT_CENTER);
-    if hovered {
+    let fg = if resp.hovered() { p.text } else { p.dim };
+    icons.paint(painter, "Plus", egui::pos2(rect.left() + 16.0, rect.center().y), 15.0, fg);
+    text(ui, painter, egui::pos2(rect.left() + 30.0, rect.center().y), Align2::LEFT_CENTER, label, theme::body(13.0), fg);
+    focus_ring(ui, &resp, rect, theme::R_MD, p);
+    if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     resp
@@ -219,8 +216,8 @@ pub fn text_width(ui: &Ui, s: &str, font: FontId) -> f32 {
 
 /// `--shadow-md`: 0 3px 10px (hell 16 %, dunkel 60 % Schwarz).
 pub fn shadow_md(painter: &egui::Painter, r: Rect, dark: bool) {
-    let shadow = egui::epaint::Shadow { offset: [0, 3], blur: 10, spread: 0, color: Color32::from_black_alpha(if dark { 153 } else { 41 }) };
-    painter.add(shadow.as_shape(r, 0));
+    let shadow = egui::epaint::Shadow { offset: [0, 12], blur: 32, spread: 0, color: Color32::from_black_alpha(if dark { 140 } else { 38 }) };
+    painter.add(shadow.as_shape(r, 12));
 }
 
 /// `--shadow-sm`: 0 1px 3px (hell rgba(32,30,29,.14), dunkel 55 % Schwarz).
@@ -244,12 +241,11 @@ pub fn ghost_btn(ui: &mut Ui, p: &Palette, label: &str, size: f32, h: f32, enabl
     let g = galley(ui, label, theme::body(size), p.text);
     let (r, resp) = ui.allocate_exact_size(egui::vec2(g.size().x + 24.0, h), if enabled { Sense::click() } else { Sense::hover() });
     let hov = enabled && resp.hovered();
-    if hov {
-        ui.painter().rect_filled(r, 0.0, p.hover);
-    }
-    rect_stroke_inside(ui.painter(), r, 1.0, if hov { p.text } else { p.divider });
+    ui.painter().rect_filled(r, theme::R_MD, if hov { p.hover } else { p.paper });
+    ui.painter().rect_stroke(r, theme::R_MD, Stroke::new(1.0, if !enabled { p.divider } else if hov { p.text } else { p.control() }), egui::StrokeKind::Inside);
     let c = if enabled { p.text } else { p.dim };
     ui.painter().galley(r.center() - g.size() / 2.0, g, c);
+    focus_ring(ui, &resp, r, theme::R_MD, p);
     if enabled {
         resp.on_hover_cursor(egui::CursorIcon::PointingHand)
     } else {
@@ -259,9 +255,56 @@ pub fn ghost_btn(ui: &mut Ui, p: &Palette, label: &str, size: f32, h: f32, enabl
 
 /// `.primary`-Knopf: Akzentfläche, beim Hover `--color-accent-600`.
 pub fn primary_btn(ui: &mut Ui, p: &Palette, label: &str, size: f32, h: f32) -> Response {
-    let g = galley(ui, label, theme::bold(size), Color32::WHITE);
+    let g = galley(ui, label, theme::bold(size), p.on_btn());
     let (r, resp) = ui.allocate_exact_size(egui::vec2(g.size().x + 28.0, h), Sense::click());
-    ui.painter().rect_filled(r, 0.0, if resp.hovered() { p.accent600 } else { p.accent });
-    ui.painter().galley(r.center() - g.size() / 2.0, g, Color32::WHITE);
+    ui.painter().rect_filled(r, theme::R_MD, p.btn_fill(resp.hovered()));
+    ui.painter().galley(r.center() - g.size() / 2.0, g, p.on_btn());
+    focus_ring(ui, &resp, r, theme::R_MD, p);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+
+/// Sichtbarer Tastaturfokus (WCAG 2.4.7/2.4.13): doppelter Ring in Akzentfarbe um den Knopf.
+pub fn focus_ring(ui: &Ui, resp: &Response, r: Rect, radius: f32, p: &Palette) {
+    if resp.has_focus() {
+        ui.painter().rect_stroke(r.expand(2.0), radius + 2.0, Stroke::new(2.0, p.accent), egui::StrokeKind::Outside);
+    }
+}
+
+/// Weiches Nachziehen eines Werts (z. B. die Markierung, die zur neuen Zeile gleitet): schnell los,
+/// sanft ankommen. War der Wert im letzten Bild nicht in Gebrauch, springt er direkt ans Ziel.
+pub fn glide(ctx: &egui::Context, id: egui::Id, target: f32) -> f32 {
+    let pass = ctx.cumulative_pass_nr();
+    let dt = ctx.input(|i| i.stable_dt).min(1.0 / 30.0);
+    let prev = ctx.data(|d| d.get_temp::<(f32, u64)>(id));
+    let v = match prev {
+        Some((v, at)) if pass.saturating_sub(at) <= 1 => {
+            let n = v + (target - v) * (1.0 - (-dt * 20.0).exp());
+            if (target - n).abs() < 0.5 {
+                target
+            } else {
+                ctx.request_repaint();
+                n
+            }
+        }
+        _ => target,
+    };
+    ctx.data_mut(|d| d.insert_temp(id, (v, pass)));
+    v
+}
+
+/// Überblendung 0 → 1 beim Überfahren.
+pub fn fade(ctx: &egui::Context, id: egui::Id, on: bool) -> f32 {
+    ctx.animate_bool_with_time(id, on, 0.12)
+}
+
+/// Markierung der aktuellen Zeile: helle Karte mit Farbstreifen.
+pub fn selection_pill(p: &Palette, r: Rect, color: Color32) -> egui::Shape {
+    let fill = if p.dark_mode() { p.surface2 } else { p.paper };
+    let bar = Rect::from_min_max(egui::pos2(r.left() + 3.0, r.top() + 7.0), egui::pos2(r.left() + 6.0, r.bottom() - 7.0));
+    egui::Shape::Vec(vec![
+        egui::Shape::rect_filled(r.translate(egui::vec2(0.0, 1.0)).expand(0.5), theme::R_MD, p.divider_soft),
+        egui::Shape::rect_filled(r, theme::R_MD, fill),
+        egui::Shape::rect_filled(bar, 2.0, color),
+    ])
 }

@@ -7,7 +7,12 @@ use egui::{pos2, Align2, Color32, Rect, Sense, Ui};
 use pn_core::types::{NotebookNode, SectionNode};
 use std::collections::HashSet;
 
-pub const INDENT_PER_LEVEL: f32 = 14.0;
+pub const INDENT_PER_LEVEL: f32 = 16.0;
+const NB_H: f32 = 36.0;
+const SEC_H: f32 = 30.0;
+/// Text eines Abschnitts der obersten Ebene (ab linkem Rand).
+const SEC_X: f32 = 60.0;
+const OPEN_TIME: f32 = 0.16;
 const RAIL_X0: f32 = 12.0;
 const RAIL_X1: f32 = 32.0;
 pub const HEADER_H: f32 = 44.0;
@@ -33,6 +38,8 @@ pub struct Rail {
     restored: bool,
     /// Zuletzt gespeicherter Stand (aufgeklappte Pfade, zugeklappte Speicherorte).
     saved: Option<(Vec<String>, Vec<String>)>,
+    /// Wo die Markierung in diesem Bild hingehört (Zeile und ihre Farbe).
+    selected: Option<(Rect, Color32)>,
 }
 
 fn ancestors(path: &str) -> Vec<String> {
@@ -98,12 +105,12 @@ pub fn menu_item(ui: &mut Ui, label: &str, danger: bool, p: &theme::Palette) -> 
     let hovered = resp.hovered();
     let fg = match (hovered, danger) {
         (true, true) => {
-            ui.painter().rect_filled(r, 0.0, p.accent);
-            Color32::WHITE
+            ui.painter().rect_filled(r, 6.0, p.btn_fill(false));
+            p.on_btn()
         }
         (true, false) => {
-            ui.painter().rect_filled(r, 0.0, p.accent_tint);
-            p.accent700
+            ui.painter().rect_filled(r, 6.0, p.hover_strong);
+            p.text
         }
         _ => p.text,
     };
@@ -142,9 +149,10 @@ impl PnMenu for egui::Response {
     fn pn_menu(&self, p: &theme::Palette, title: Option<&str>, add: impl FnOnce(&mut Ui)) {
         let frame = egui::Frame::new()
             .fill(p.paper)
-            .stroke(egui::Stroke::new(1.0, p.divider))
-            .inner_margin(egui::Margin::symmetric(0, 4))
-            .shadow(egui::Shadow { offset: [0, 8], blur: 20, spread: 0, color: Color32::from_black_alpha(40) });
+            .corner_radius(9)
+            .stroke(egui::Stroke::new(1.0, p.divider_soft))
+            .inner_margin(egui::Margin::same(4))
+            .shadow(egui::Shadow { offset: [0, 10], blur: 26, spread: 0, color: Color32::from_black_alpha(if p.dark_mode() { 110 } else { 34 }) });
         let width_id = self.id.with("pn-menu-w");
         egui::Popup::context_menu(self).frame(frame).show(|ui| {
             let w = ui.ctx().data(|d| d.get_temp::<f32>(width_id)).unwrap_or(MENU_MIN_W).clamp(MENU_MIN_W, 340.0);
@@ -265,7 +273,8 @@ impl Rail {
             flatten(&nb.sections, &mut flat);
             let ok = st.active_section.as_ref().map(|s| flat.contains(s)).unwrap_or(false);
             if !ok {
-                let next = flat.first().cloned();
+                // Lieber ein Abschnitt mit Seiten als ein leerer Ordner.
+                let next = flat.iter().find(|p| st.tree.find_section(p).is_some_and(|s| !s.pages.is_empty())).or(flat.first()).cloned();
                 if next != st.active_section {
                     st.set_active_section(next);
                 }
@@ -315,7 +324,7 @@ impl Rail {
         self.sync(st);
         let p = env.pal.clone();
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 0.0, p.surface);
+        painter.rect_filled(rect, 0.0, theme::side_bg(&p));
 
         if st.spaces.is_empty() {
             let r = rect.shrink2(egui::vec2(RAIL_X0, 18.0));
@@ -328,7 +337,7 @@ impl Rail {
             child.add_space(14.0);
             child.label(
                 egui::RichText::new(
-                    "Tipp: Nimm einen Ordner in deiner Nextcloud, dann wird alles automatisch synchronisiert. Du kannst auch mehrere Orte einrichten, z. B. Nextcloud und Firmenserver.",
+                    "Tipp: Ein synchronisierter Ordner hält deine Notizen auf allen Geräten aktuell. Du kannst auch mehrere Ordner einrichten.",
                 )
                 .size(12.0)
                 .color(p.dim),
@@ -338,21 +347,19 @@ impl Rail {
 
         // Kopf
         let head = Rect::from_min_size(rect.min, egui::vec2(rect.width(), HEADER_H));
-        text_spaced(ui, &painter, pos2(head.left() + 12.0, head.center().y - 1.0), Align2::LEFT_CENTER, "NOTIZBÜCHER", theme::bold(10.5), p.dim, 0.1);
+        text_spaced(ui, &painter, pos2(head.left() + 18.0, head.center().y), Align2::LEFT_CENTER, "NOTIZBÜCHER", theme::body(11.5), p.dim, 0.08);
         let cb = Rect::from_center_size(pos2(head.right() - 12.0 - 12.0, head.center().y), egui::vec2(24.0, 24.0));
         let cresp = hit(ui, cb, "rail-collapse").tip("Notizbücher einklappen");
         if cresp.hovered() {
-            painter.rect_filled(cb, 0.0, p.hover_strong);
+            painter.rect_filled(cb, 6.0, p.hover_strong);
         }
         double_chevron(&painter, cb.center(), true, if cresp.hovered() { p.text } else { p.dim });
         if cresp.clicked() {
             *collapse = true;
         }
-        hline(&painter, rect.left(), rect.right(), head.bottom() - 1.0, 1.0, p.divider);
 
         // Fusszeile
         let foot = Rect::from_min_max(pos2(rect.left(), rect.bottom() - FOOTER_H), rect.max);
-        hline(&painter, rect.left(), rect.right(), foot.top(), 1.0, p.divider);
         let add = Rect::from_min_max(pos2(foot.left() + 12.0, foot.top() + 9.0), pos2(foot.right() - 12.0, foot.bottom() - 8.0));
 
         // Liste
@@ -375,7 +382,7 @@ impl Rail {
             }
         });
 
-        if pane_add(ui, &mut env.icons, &p, add, "Notizbuch", "nb-add").tip("Im ersten erreichbaren Speicherort").clicked() {
+        if pane_add(ui, &mut env.icons, &p, add, "Neues Notizbuch", "nb-add").tip("Im ersten erreichbaren Speicherort").clicked() {
             actions.push(Action::AddNotebook(None));
         }
 
@@ -404,6 +411,9 @@ impl Rail {
             i
         };
 
+        // Die Markierung liegt unter allen Zeilen, ihr Platz steht aber erst danach fest.
+        let slot = painter.add(egui::Shape::Noop);
+        self.selected = None;
         for sp in &spaces {
             let open = !st.collapsed_spaces.contains(&sp.id);
             // Kopf des Speicherorts
@@ -415,8 +425,8 @@ impl Rail {
             let drop_ok = sp.available
                 && self.drag_nb.as_ref().map(|n| st.tree.find_notebook(n).map(|nb| nb.space_id != sp.id).unwrap_or(false)).unwrap_or(false);
             let renaming_this = self.renaming_space.as_ref().map(|r| r.0 == sp.id).unwrap_or(false);
-            twisty(&painter, pos2(x0 + RAIL_X0 + 6.0, row.center().y), open, dim);
-            env.icons.paint(&painter, "Folder", pos2(x0 + 37.0, row.center().y), 14.0, dim);
+            twisty(&painter, pos2(x0 + RAIL_X0 + 8.0, row.center().y), open, dim);
+            env.icons.paint(&painter, "Folder", pos2(x0 + 37.0, row.center().y), 13.0, dim);
             if renaming_this {
                 let r = Rect::from_min_max(pos2(x0 + 50.0, row.top() + 3.0), pos2(x1 - 12.0, row.bottom() - 3.0));
                 let (_, buf) = self.renaming_space.as_mut().unwrap();
@@ -427,7 +437,7 @@ impl Rail {
                     self.renaming_space = None;
                 }
             } else {
-                let g = galley_spaced(ui, &sp.name.to_uppercase(), theme::bold(10.5), dim, 0.08);
+                let g = galley_spaced(ui, &sp.name.to_uppercase(), theme::body(11.5), dim, 0.08);
                 let r = put(&painter, g, pos2(x0 + 50.0, row.center().y), Align2::LEFT_CENTER);
                 if !sp.available {
                     text(ui, &painter, pos2(r.right() + 6.0, row.center().y), Align2::LEFT_CENTER, "nicht erreichbar", egui::FontId::new(11.0, egui::FontFamily::Name(theme::ITALIC.into())), Color32::from_rgb(0xb4, 0x53, 0x09));
@@ -504,14 +514,21 @@ impl Rail {
                     }
                 }
             }
-            hline(&painter, x0, x1, y, 1.0, p.divider);
-            y += 1.0;
+            y += 6.0;
         }
         if pointer_up {
             self.drag_nb = None;
             self.drag_sec = None;
         } else if self.drag_nb.is_some() || self.drag_sec.is_some() {
             self.dnd.paint_ghost(ui.ctx(), &p);
+        }
+        if let Some((r, color)) = self.selected {
+            // In Inhaltskoordinaten gleiten, damit Blättern die Markierung nicht nachziehen lässt.
+            let origin = list.top() - self.scroll;
+            let top = glide(ui.ctx(), egui::Id::unique("rail-sel-y"), r.top() - origin);
+            let left = glide(ui.ctx(), egui::Id::unique("rail-sel-x"), r.left() - list.left());
+            let r = Rect::from_min_max(pos2(list.left() + left, origin + top), pos2(r.right(), origin + top + r.height()));
+            painter.set(slot, selection_pill(&p, r, color));
         }
         y + self.scroll - list.top() + 8.0
     }
@@ -523,21 +540,24 @@ impl Rail {
         let open = self.expanded.contains(&nb.path);
         let active = st.active_notebook.as_deref() == Some(nb.path.as_str());
         let color = nb.color.as_deref().and_then(theme::parse_css_color).unwrap_or(Color32::from_rgb(0x94, 0xa3, 0xb8));
-        let row = Rect::from_min_max(pos2(x0, y), pos2(x1, y + 41.0));
+        let row = Rect::from_min_max(pos2(x0, y), pos2(x1, y + NB_H));
         let vis = row.intersect(list);
         let resp = ui.interact(vis, ui.scope_id().with(("nb", &nb.path)), Sense::click_and_drag());
-        if active {
-            painter.rect_filled(row, 0.0, p.accent_tint);
-        } else if resp.hovered() {
-            painter.rect_filled(row, 0.0, p.hover);
+        let pill = Rect::from_min_max(pos2(x0 + 8.0, row.top() + 2.0), pos2(x1 - 8.0, row.bottom() - 2.0));
+        let hover = fade(ui.ctx(), resp.id.with("hover"), resp.hovered());
+        if hover > 0.0 {
+            painter.rect_filled(pill, theme::R_MD, p.hover.gamma_multiply(hover));
         }
-        painter.rect_filled(Rect::from_min_max(pos2(x0, row.top() + 4.0), pos2(x0 + 4.0, row.bottom() - 4.0)), 0.0, color);
-        let tw = Rect::from_center_size(pos2(x0 + RAIL_X0 + 6.0, row.center().y), egui::vec2(14.0, 20.0));
-        twisty(painter, tw.center(), open, p.dim);
-        env.icons.paint(painter, "Notebook", pos2(x0 + 39.5, row.center().y), 17.0, color);
+        // Zugeklappt steht die Markierung beim Notizbuch selbst.
+        if active && !open && !self.dnd.is_dragging(&nb.path) {
+            self.selected = Some((pill, color));
+        }
+        let tw = Rect::from_center_size(pos2(x0 + 22.0, row.center().y), egui::vec2(16.0, 24.0));
+        twisty(painter, tw.center(), open, if resp.hovered() { p.text } else { p.dim });
+        painter.rect_filled(Rect::from_center_size(pos2(x0 + 39.0, row.center().y), egui::vec2(12.0, 12.0)), 3.0, color);
         let renaming = self.renaming.as_ref().map(|r| r.0 == nb.path).unwrap_or(false);
         if renaming {
-            let r = Rect::from_min_max(pos2(x0 + 52.0, row.top() + 8.0), pos2(x1 - 10.0, row.bottom() - 8.0));
+            let r = Rect::from_min_max(pos2(x0 + 51.0, row.top() + 6.0), pos2(x1 - 10.0, row.bottom() - 6.0));
             let (_, buf) = self.renaming.as_mut().unwrap();
             if let Some(res) = inline_rename(ui, r, buf, &nb.path, theme::bold(13.5)) {
                 if let Some(n) = res {
@@ -548,15 +568,17 @@ impl Rail {
                 }
             }
         } else {
-            let g = galley_elided(ui, &nb.name, theme::bold(13.5), p.text, x1 - 12.0 - (x0 + 55.0));
-            put(painter, g, pos2(x0 + 55.0, row.center().y), Align2::LEFT_CENTER);
+            let g = galley_elided(ui, &nb.name, theme::semibold(14.0), p.text, x1 - 16.0 - (x0 + 53.0));
+            put(painter, g, pos2(x0 + 53.0, row.center().y), Align2::LEFT_CENTER);
         }
         if resp.drag_started() {
             self.drag_nb = Some(nb.path.clone());
             self.dnd.start(&format!("nbs:{}", nb.space_id), &nb.path, &nb.name, row, ui.input(|i| i.pointer.press_origin()));
         }
         if resp.clicked() {
-            if ui.input(|i| i.pointer.interact_pos()).map(|p| tw.contains(p)).unwrap_or(false) {
+            let on_twisty = ui.input(|i| i.pointer.interact_pos()).map(|p| tw.contains(p)).unwrap_or(false);
+            // Erster Klick wählt und klappt auf, ein weiterer auf das offene Notizbuch klappt zu.
+            if on_twisty || (active && open && !resp.double_clicked()) {
                 actions.push(Action::ToggleExpand(nb.path.clone()));
             } else {
                 actions.push(Action::SelectNotebook(nb.path.clone()));
@@ -565,7 +587,7 @@ impl Rail {
         if resp.double_clicked() {
             self.renaming = Some((nb.path.clone(), nb.name.clone()));
         }
-        let resp = resp.tip(format!("Notizbuch „{}“. Rechtsklick für Farbe, Umbenennen und Papierkorb", nb.name));
+        let resp = resp.tip(format!("Notizbuch „{}“ · Rechtsklick für weitere Aktionen", nb.name));
         if resp.secondary_clicked() {
             actions.push(Action::SelectNotebook(nb.path.clone()));
         }
@@ -597,50 +619,50 @@ impl Rail {
                 ui.close();
             }
         });
-        y += 41.0;
+        y += NB_H;
 
-        if open {
+        let t = ui.ctx().animate_bool_with_time(egui::Id::unique(("rail-open", &nb.path)), open, OPEN_TIME);
+        if t > 0.0 {
             let top = y;
-            // Hintergrund erst nach dem Messen malen: Höhe vorab berechnen.
-            let h = self.sections_height(&nb.sections, 0) + 4.0 + 6.0 + 30.0 + 6.0 + if nb.sections.is_empty() { 22.0 } else { 0.0 };
-            painter.rect_filled(Rect::from_min_max(pos2(x0, top), pos2(x1, top + h)), 0.0, p.surface2);
-            y += 4.0;
+            // Höhe vorab: beim Auf- und Zuklappen wird darauf zugeschnitten.
+            let h = self.sections_height(ui.ctx(), &nb.sections) + 2.0 + 32.0 + 4.0 + if nb.sections.is_empty() { 22.0 } else { 0.0 };
+            let clip = Rect::from_min_max(list.min, pos2(list.right(), (top + h * t).min(list.bottom()).max(list.top())));
+            let inner = painter.with_clip_rect(clip);
+            y += 2.0;
             if nb.sections.is_empty() {
                 let it = egui::FontId::new(12.0, egui::FontFamily::Name(theme::ITALIC.into()));
-                text(ui, painter, pos2(x0 + RAIL_X1, y + 3.0), Align2::LEFT_TOP, "noch keine", it, p.dim);
+                text(ui, &inner, pos2(x0 + SEC_X, y + 3.0), Align2::LEFT_TOP, "noch keine", it, p.dim);
                 y += 22.0;
             }
+            // Führungslinie in Notizbuchfarbe: zeigt, was dazugehört.
+            let lines_end = y + self.sections_height(ui.ctx(), &nb.sections);
+            guide(&inner, x0 + 39.0, top, lines_end, color);
             let siblings: Vec<String> = nb.sections.iter().map(|s| s.path.clone()).collect();
-            y = self.sections(ui, st, env, painter, list, &nb.path, &nb.path, &nb.sections, &siblings, color, 0, y, actions);
+            y = self.sections(ui, st, env, &inner, clip, &nb.path, &nb.path, &nb.sections, &siblings, color, 0, y, actions);
             // „+ Abschnitt“
-            let r = Rect::from_min_max(pos2(x0 + RAIL_X1, y + 6.0), pos2(x1 - 12.0, y + 36.0));
-            let vis = r.intersect(list);
-            let resp = hit(ui, vis, ("sec-add", &nb.path));
-            // `.section-add:hover`: Papier-Hintergrund, Akzent-Rand, dunkler Akzent als Schrift.
-            let c = if resp.hovered() { p.accent700 } else { p.dim };
-            if resp.hovered() {
-                painter.rect_filled(r, 0.0, p.paper);
-            }
-            dashed_rect(painter, r, if resp.hovered() { p.accent } else { p.divider });
-            env.icons.paint(painter, "Plus", pos2(r.left() + 9.0 + 6.5, r.center().y), 13.0, c);
-            text(ui, painter, pos2(r.left() + 9.0 + 13.0 + 6.0, r.center().y), Align2::LEFT_CENTER, "Abschnitt", theme::body(12.0), c);
+            let r = Rect::from_min_max(pos2(x0 + SEC_X - 10.0, y + 2.0), pos2(x1 - 8.0, y + 30.0));
+            let resp = hit(ui, r.intersect(clip), ("sec-add", &nb.path));
+            let c = if resp.hovered() { p.accent } else { p.dim };
+            text(ui, &inner, pos2(x0 + SEC_X, r.center().y), Align2::LEFT_CENTER, "+ Abschnitt", theme::body(12.5), c);
             if resp.clicked() {
                 actions.push(Action::AddSection(nb.path.clone(), nb.path.clone()));
             }
-            y += 36.0 + 6.0;
+            y += 32.0 + 4.0;
             debug_assert!((y - top - h).abs() < 1.0);
-            y = top + h;
+            y = top + h * t;
         }
-        hline(painter, x0, x1, y, 1.0, p.divider_soft);
-        y + 1.0
+        y + 4.0
     }
 
-    fn sections_height(&self, secs: &[SectionNode], _depth: usize) -> f32 {
+    fn sections_height(&self, ctx: &egui::Context, secs: &[SectionNode]) -> f32 {
         let mut h = 0.0;
         for s in secs {
-            h += 31.0;
-            if !s.sections.is_empty() && self.expanded.contains(&s.path) {
-                h += self.sections_height(&s.sections, _depth + 1);
+            h += SEC_H;
+            if !s.sections.is_empty() {
+                let t = ctx.animate_bool_with_time(egui::Id::unique(("rail-open", &s.path)), self.expanded.contains(&s.path), OPEN_TIME);
+                if t > 0.0 {
+                    h += self.sections_height(ctx, &s.sections) * t;
+                }
             }
         }
         h
@@ -685,35 +707,47 @@ impl Rail {
             let open = self.expanded.contains(&sec.path);
             let color = sec.color.as_deref().and_then(theme::parse_css_color).unwrap_or(inherited);
             let current = st.active_section.as_deref() == Some(sec.path.as_str());
-            let row = Rect::from_min_max(pos2(x0, y), pos2(x1, y + 31.0));
+            let row = Rect::from_min_max(pos2(x0, y), pos2(x1, y + SEC_H));
             let vis = row.intersect(list);
             let resp = ui.interact(vis, ui.scope_id().with(("sec", &sec.path)), Sense::click_and_drag());
-            if current {
-                painter.rect_filled(row, 0.0, p.paper);
-                painter.rect_filled(Rect::from_min_max(row.min, pos2(x0 + 3.0, row.bottom())), 0.0, p.accent);
-            } else if resp.hovered() {
-                painter.rect_filled(row, 0.0, p.hover);
+            let indent = depth as f32 * INDENT_PER_LEVEL;
+            let bx = x0 + SEC_X + indent;
+            let pill = Rect::from_min_max(pos2(bx - 10.0, row.top() + 1.0), pos2(x1 - 8.0, row.bottom() - 1.0));
+            let hover = fade(ui.ctx(), resp.id.with("hover"), resp.hovered() && !current);
+            if hover > 0.0 {
+                painter.rect_filled(pill, theme::R_MD, p.hover_strong.gamma_multiply(hover));
+            }
+            // Steckt der offene Abschnitt in einer zugeklappten Gruppe, trägt sie die Markierung.
+            let holds = has_children && !open && st.active_section.as_deref().is_some_and(|a| a.starts_with(&format!("{}/", sec.path)));
+            if (current || holds) && !self.dnd.is_dragging(&sec.path) {
+                self.selected = Some((pill, color));
             }
             // Seite aus der Seitenliste hierher ziehen: Abschnitt als Ziel hervorheben.
             if env.drag_page.is_some() && ui.rect_contains_pointer(vis) && !current {
-                painter.rect_filled(row, 0.0, p.accent_tint);
-                rect_stroke_inside(painter, row, 1.0, p.accent);
+                painter.rect_filled(pill, theme::R_MD, p.accent_tint);
+                painter.rect_stroke(pill, theme::R_MD, egui::Stroke::new(1.0, p.accent), egui::StrokeKind::Inside);
                 if ui.input(|i| i.pointer.any_released()) {
                     if let Some(file) = env.drag_page.take() {
                         actions.push(Action::MovePage(file, sec.path.clone()));
                     }
                 }
             }
-            let indent = depth as f32 * INDENT_PER_LEVEL;
-            let bx = x0 + RAIL_X1 + indent;
-            painter.rect_filled(Rect::from_center_size(pos2(bx + 2.5, row.center().y), egui::vec2(5.0, 16.0)), 0.0, color);
-            let tw = Rect::from_center_size(pos2(bx + 12.0 + 6.0, row.center().y), egui::vec2(14.0, 20.0));
+            // Gruppen klappt ein Winkel am rechten Rand auf.
+            let tw = Rect::from_center_size(pos2(x1 - 22.0, row.center().y), egui::vec2(24.0, 24.0));
             if has_children {
-                twisty(painter, tw.center(), open, p.dim);
+                let over = resp.hovered() && ui.rect_contains_pointer(tw);
+                if over {
+                    painter.rect_filled(tw, theme::R_SM, p.hover_strong);
+                }
+                twisty(painter, tw.center(), open, if over { p.text } else { p.dim });
             }
-            env.icons.paint(painter, if has_children { "Folder" } else { "Section" }, pos2(bx + 31.0 + 7.5, row.center().y), 15.0, p.dim);
+            // Eigene Farbe (abweichend vom Notizbuch) als Punkt vor dem Namen.
+            let mut nx = bx;
+            if sec.color.is_some() {
+                painter.circle_filled(pos2(nx + 3.0, row.center().y), 3.0, color);
+                nx += 13.0;
+            }
             let renaming = self.renaming.as_ref().map(|r| r.0 == sec.path).unwrap_or(false);
-            let nx = bx + 53.0;
             if renaming {
                 let r = Rect::from_min_max(pos2(nx - 4.0, row.top() + 4.0), pos2(x1 - 10.0, row.bottom() - 4.0));
                 let (_, buf) = self.renaming.as_mut().unwrap();
@@ -727,7 +761,8 @@ impl Rail {
                 }
             } else {
                 let font = if current { theme::semibold(13.0) } else { theme::body(13.0) };
-                let g = galley_elided(ui, &sec.name, font, p.text, x1 - 12.0 - nx);
+                let right = if has_children { 38.0 } else { 14.0 };
+                let g = galley_elided(ui, &sec.name, font, p.text, x1 - right - nx);
                 put(painter, g, pos2(nx, row.center().y), Align2::LEFT_CENTER);
             }
             if resp.drag_started() {
@@ -735,8 +770,18 @@ impl Rail {
                 self.dnd.start(&group, &sec.path, &sec.name, row, ui.input(|i| i.pointer.press_origin()));
             }
             if resp.clicked() {
-                if has_children && ui.input(|i| i.pointer.interact_pos()).map(|p| tw.contains(p)).unwrap_or(false) {
-                    actions.push(Action::ToggleExpand(sec.path.clone()));
+                let on_twisty = ui.input(|i| i.pointer.interact_pos()).map(|p| tw.contains(p)).unwrap_or(false);
+                if has_children {
+                    // Gruppe ohne eigene Seiten: wie ein Ordner nur auf- und zuklappen, damit nie eine
+                    // leere Seitenliste erscheint. Mit Seiten: erst wählen und aufklappen, dann zuklappen.
+                    if on_twisty || sec.pages.is_empty() || (current && open && !resp.double_clicked()) {
+                        actions.push(Action::ToggleExpand(sec.path.clone()));
+                    } else {
+                        actions.push(Action::SelectSection(nb_path.to_string(), sec.path.clone()));
+                        if !open {
+                            actions.push(Action::ToggleExpand(sec.path.clone()));
+                        }
+                    }
                 } else {
                     actions.push(Action::SelectSection(nb_path.to_string(), sec.path.clone()));
                 }
@@ -748,9 +793,9 @@ impl Rail {
                 actions.push(Action::SelectSection(nb_path.to_string(), sec.path.clone()));
             }
             let tip = if has_children {
-                format!("Abschnittsgruppe „{}“. Rechtsklick für Unterabschnitt, Farbe und Umbenennen", sec.name)
+                format!("Abschnittsgruppe „{}“ · Rechtsklick für weitere Aktionen", sec.name)
             } else {
-                format!("Abschnitt „{}“. Rechtsklick für Farbe, Umbenennen und Papierkorb", sec.name)
+                format!("Abschnitt „{}“ · Rechtsklick für weitere Aktionen", sec.name)
             };
             let resp = resp.tip(tip);
             resp.pn_menu(&p, Some(&sec.name), |ui| {
@@ -781,10 +826,18 @@ impl Rail {
                     ui.close();
                 }
             });
-            y += 31.0;
-            if has_children && open {
-                let sibs: Vec<String> = sec.sections.iter().map(|s| s.path.clone()).collect();
-                y = self.sections(ui, st, env, painter, list, nb_path, &sec.path, &sec.sections, &sibs, color, depth + 1, y, actions);
+            y += SEC_H;
+            if has_children {
+                let t = ui.ctx().animate_bool_with_time(egui::Id::unique(("rail-open", &sec.path)), open, OPEN_TIME);
+                if t > 0.0 {
+                    let h = self.sections_height(ui.ctx(), &sec.sections);
+                    let clip = Rect::from_min_max(list.min, pos2(list.right(), (y + h * t).min(list.bottom()).max(list.top())));
+                    let inner = painter.with_clip_rect(clip);
+                    guide(&inner, bx + 2.0, y, y + h, color);
+                    let sibs: Vec<String> = sec.sections.iter().map(|s| s.path.clone()).collect();
+                    self.sections(ui, st, env, &inner, clip, nb_path, &sec.path, &sec.sections, &sibs, color, depth + 1, y, actions);
+                    y += h * t;
+                }
             }
             y -= shift;
             self.dnd.record(&group, &sec.path, top, y - top);
@@ -909,6 +962,27 @@ impl Rail {
             }
         }
     }
+}
+
+/// Senkrechte Führungslinie neben den Unterpunkten.
+fn guide(painter: &egui::Painter, x: f32, top: f32, bottom: f32, color: Color32) {
+    if bottom - top > 8.0 {
+        painter.rect_filled(Rect::from_min_max(pos2(x - 1.0, top + 2.0), pos2(x + 1.0, bottom - 4.0)), 1.0, color.gamma_multiply(0.4));
+    }
+}
+
+/// Farbe eines Abschnitts: die eigene, sonst die geerbte vom Notizbuch bzw. der Gruppe darüber.
+pub fn section_color(st: &State, path: &str) -> Option<Color32> {
+    let mut all = ancestors(path);
+    all.push(path.to_string());
+    let mut color = None;
+    for p in &all {
+        let own = st.tree.find_notebook(p).and_then(|n| n.color.clone()).or_else(|| st.tree.find_section(p).and_then(|s| s.color.clone()));
+        if let Some(c) = own.as_deref().and_then(theme::parse_css_color) {
+            color = Some(c);
+        }
+    }
+    color
 }
 
 /// Wie `util/reorder.ts`: `from` an die Stelle von `target` setzen; gespeichert werden Basisnamen.

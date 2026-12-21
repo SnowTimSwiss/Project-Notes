@@ -124,7 +124,7 @@ pub fn undo_turn(vault: &Vault, bridge: &Bridge, turn: Vec<Change>) -> Vec<Strin
                 let base = from.rsplit('/').next().unwrap_or(from);
                 let back = base.strip_suffix(".page.json").unwrap_or(base).to_string();
                 vault.rename_entry(to, &back).map_err(|e| e.to_string())?;
-                Ok(format!("Name „{back}\" wiederhergestellt"))
+                Ok(format!("Name „{back}“ wiederhergestellt"))
             }
             Change::Moved { from_section, to, .. } => {
                 vault.move_page(to, from_section).map_err(|e| e.to_string())?;

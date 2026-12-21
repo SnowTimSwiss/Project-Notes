@@ -23,13 +23,14 @@ pub mod search;
 pub mod linkpicker;
 pub mod tagspanel;
 pub mod shapes;
+pub mod splitview;
 pub mod state;
 pub mod theme;
 pub mod widgets;
 
 use crate::shell::{FrameOutput, PenEvent, ShellApp};
 use egui::{pos2, vec2, Align2, Color32, Key, Rect, Ui};
-use state::{State, Tool};
+use state::{State, Tool, Viewport};
 use std::path::PathBuf;
 use theme::Palette;
 use widgets::*;
@@ -105,6 +106,12 @@ pub struct Env {
 }
 
 pub struct App {
+    /// Puffer des Titelfelds auf der Seite.
+    page_title: Option<TitleBuf>,
+    /// Breite von Titel bzw. Datum im letzten Bild (Seiteneinheiten).
+    title_w: f32,
+    /// Zuletzt gezeigte Seite und seit wann (zum Einblenden).
+    shown_page: (Option<String>, f64),
     keys_migrated: bool,
     st: State,
     env: Env,
@@ -134,6 +141,8 @@ pub struct App {
     rail: rail::Rail,
     pages: pagelist::PageList,
     canvas: canvas::Canvas,
+    /// Geteilte Ansicht: Anlage (PDF/Bild) neben der Seite.
+    split: splitview::SplitView,
     backstage: backstage::BackstageView,
     styled_dark: Option<bool>,
     title: String,
@@ -152,7 +161,7 @@ impl App {
         // Ist die App beim letzten Mal abgestürzt (Marke aus on_crash), einmal darauf hinweisen.
         let marker = pn_core::platform::user_data_dir().join("crashed");
         if std::fs::remove_file(&marker).is_ok() {
-            st.set_notice("Project Notes wurde beim letzten Mal unerwartet beendet. Offene Änderungen wurden gesichert; Details stehen in crash.log im Datenordner.", None);
+            st.set_notice("Project Notes wurde beim letzten Mal unerwartet beendet. Deine Änderungen wurden gesichert. Details stehen in der Datei crash.log im Datenordner.", None);
         }
         let pal = if st.dark { Palette::dark() } else { Palette::light() };
         let ai = assistant::Assistant::new(&st);
@@ -201,6 +210,10 @@ impl App {
             rail: rail::Rail::default(),
             pages: pagelist::PageList::default(),
             canvas: canvas::Canvas::default(),
+            split: splitview::SplitView::default(),
+            page_title: None,
+            title_w: 240.0,
+            shown_page: (None, 0.0),
             backstage: backstage::BackstageView::default(),
             styled_dark: None,
             title: String::new(),
@@ -234,6 +247,8 @@ impl App {
                     } else if typing || st.editing_id.is_some() {
                         st.editing_id = None;
                         ui.ctx().memory_mut(|m| m.stop_text_input());
+                    } else if st.focus {
+                        st.focus_toggle = true;
                     } else if st.tool != Tool::Select {
                         st.set_tool(Tool::Select);
                     } else {
@@ -262,7 +277,7 @@ impl App {
                     st.ribbon_collapsed = !st.ribbon_collapsed;
                     st.save_layout();
                 }
-                Key::Num0 if ctrl => st.set_viewport(state::Viewport { tx: 0.0, ty: 0.0, zoom: 1.0 }),
+                Key::Num0 if ctrl => st.set_viewport(state::Viewport { tx: 0.0, ty: st.head_h, zoom: 1.0 }),
                 Key::Delete | Key::Backspace if !typing && st.editing_id.is_none() && (!st.selection.is_empty() || !st.selected_strokes.is_empty()) => {
                     st.remove_selected()
                 }
@@ -311,16 +326,16 @@ impl App {
         painter.rect_filled(rect, 0.0, p.bg);
         let c = rect.center();
         let lines = [
-            "Klick irgendwo auf die Seite und fang an zu tippen.",
-            "Mit dem Stift kannst du immer direkt zeichnen, egal welches Werkzeug gerade aktiv ist.",
-            "Mit einem Finger verschiebst du die Seite, mit zwei Fingern zoomst du.",
+            "Klicke auf die Seite, um Text einzugeben.",
+            "Der Stift zeichnet immer direkt auf der Seite, unabhängig vom gewählten Werkzeug.",
+            "Ein Finger verschiebt die Seite, zwei Finger zoomen.",
         ];
         let msg = if self.st.spaces.is_empty() {
-            "Wähl zuerst einen Speicherort. Am besten nimmst du einen Ordner in deiner Nextcloud, dann wird alles automatisch synchronisiert."
+            "Wähle zuerst einen Ordner für deine Notizen. Ein synchronisierter Ordner macht sie auf allen Geräten verfügbar."
         } else if self.st.loading() {
             "Deine Notizen werden geladen …"
         } else {
-            "Leg links ein Notizbuch und einen Abschnitt an und öffne dann eine Seite."
+            "Lege links ein Notizbuch mit einem Abschnitt an und öffne dann eine Seite."
         };
         let total = 27.0 + 8.0 + 21.0 + 8.0 + 8.0 + 3.0 * 23.4;
         let mut y = c.y - total / 2.0;
@@ -340,6 +355,124 @@ impl App {
         }
     }
 
+    /// Seitenkopf oben auf der Seite wie in OneNote: der Titel ist immer ein Schreibfeld, darunter
+    /// stehen Datum und Uhrzeit. Er liegt im Seitenraum über y = 0 und scrollt mit der Seite weg.
+    fn page_head(&mut self, ui: &mut Ui, stage: Rect) {
+        let v = self.st.viewport;
+        let z = v.zoom as f32;
+        let h = self.st.head_h as f32 * z;
+        let top = stage.top() + v.ty as f32 - h;
+        let r = Rect::from_min_size(pos2(stage.left() + v.tx as f32, top), vec2(stage.width() - v.tx as f32, h));
+        let visible = h > 0.0 && r.bottom() > stage.top() + 1.0;
+        let file = self.st.current_file.clone().unwrap_or_default();
+        // Seite gewechselt oder Kopf weggescrollt: Angefangenes noch übernehmen.
+        if self.page_title.as_ref().is_some_and(|t| !visible || t.file != file) {
+            self.commit_title();
+        }
+        if !visible {
+            if h <= 0.0 {
+                self.st.just_created_page = None;
+            }
+            return;
+        }
+        let Some(doc) = &self.st.doc else { return };
+        let p = self.env.pal.clone();
+        // Kein eigener Hintergrund: Linien und Raster der Seite laufen hinter dem Titel durch.
+        let painter = ui.painter_at(r.intersect(stage));
+
+        let id = egui::Id::unique("page-title-edit");
+        let title = doc.page.title.clone();
+        let date = long_date(&doc.page.created);
+        let focused = ui.memory(|m| m.has_focus(id));
+        if self.page_title.as_ref().map(|t| !focused && t.text == t.orig && t.orig != title).unwrap_or(true) {
+            self.page_title = Some(TitleBuf { file: file.clone(), text: title.clone(), orig: title });
+        }
+        // Neue Seite: gleich den Titel überschreiben können.
+        if !file.is_empty() && self.st.just_created_page.as_deref() == Some(file.as_str()) {
+            self.st.just_created_page = None;
+            let n = self.page_title.as_ref().map(|t| t.text.chars().count()).unwrap_or(0);
+            let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+            state.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(n))));
+            state.store(ui.ctx(), id);
+            ui.memory_mut(|m| m.request_focus(id));
+        }
+        let Some(buf) = self.page_title.as_mut() else { return };
+        let font = theme::semibold(24.0 * z);
+        let left = r.left() + 28.0 * z;
+        let max_w = (stage.width() - 56.0 * z).max(40.0);
+        let er = Rect::from_min_size(pos2(left, r.top() + 14.0 * z), vec2(max_w, 36.0 * z));
+        let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(er).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        cui.set_clip_rect(er.intersect(stage));
+        let resp = cui.add(
+            egui::TextEdit::singleline(&mut buf.text)
+                .id(id)
+                .font(font.clone())
+                .text_color(p.text)
+                .hint_text(egui::RichText::new("Ohne Titel").font(font.clone()).color(p.dim.gamma_multiply(0.6)))
+                .frame(egui::Frame::NONE)
+                .margin(egui::Margin::ZERO)
+                .desired_width(f32::INFINITY),
+        );
+        // Linie unter dem Titel: wächst mit ihm und leuchtet beim Schreiben.
+        let shown = if buf.text.is_empty() { "Ohne Titel" } else { &buf.text };
+        // In Seiteneinheiten rechnen, damit die Linie beim Zoomen nicht nachzieht.
+        let want = (text_width(ui, shown, font) / z + 36.0).max(240.0).min(max_w / z);
+        let line = widgets::glide(ui.ctx(), egui::Id::unique(("title-line", &file)), want);
+        let w = line * z;
+        let on = widgets::fade(ui.ctx(), egui::Id::unique("title-line-on"), resp.has_focus());
+        let soft = if resp.hovered() { p.control() } else { p.divider };
+        hline(&painter, left, left + w, r.top() + 52.0 * z, 1.0, soft);
+        if on > 0.0 {
+            hline(&painter, left, left + w, r.top() + 52.0 * z - 0.5, 2.0, p.accent.gamma_multiply(on));
+        }
+        if !date.is_empty() {
+            text(ui, &painter, pos2(left, r.top() + 66.0 * z), Align2::LEFT_CENTER, &date, theme::body(12.5 * z), p.dim);
+        }
+        self.title_w = line;
+        if !resp.has_focus() {
+            if ui.input(|i| i.key_pressed(egui::Key::Escape)) && resp.lost_focus() {
+                buf.text = buf.orig.clone();
+            } else if buf.text != buf.orig {
+                self.commit_title();
+            }
+        }
+    }
+
+    /// Geänderten Titel als neuen Seitennamen übernehmen.
+    fn commit_title(&mut self) {
+        let Some(t) = self.page_title.take() else { return };
+        let name = t.text.trim();
+        if name.is_empty() || name == t.orig || t.file.is_empty() {
+            return;
+        }
+        let current = self.st.current_file.as_deref() == Some(t.file.as_str());
+        self.st.rename(&t.file, name);
+        if current && self.st.current_file.as_deref() != Some(t.file.as_str()) {
+            if let Some(d) = self.st.doc.as_mut() {
+                d.page.title = name.to_string();
+            }
+        }
+    }
+
+    /// Neue Seite kurz einblenden.
+    fn page_fade(&mut self, ui: &mut Ui, stage: Rect) {
+        const TIME: f64 = 0.18;
+        let now = ui.input(|i| i.time);
+        let file = self.st.doc.as_ref().and_then(|_| self.st.current_file.clone());
+        // Umbenennen ändert den Pfad, ist aber kein Seitenwechsel.
+        let key = self.st.doc.as_ref().map(|d| d.page.id.clone()).filter(|id| !id.is_empty()).or(file);
+        if key != self.shown_page.0 {
+            let first = self.shown_page.0.is_none();
+            self.shown_page = (key, if first { now - TIME } else { now });
+        }
+        let t = ((now - self.shown_page.1) / TIME) as f32;
+        if t < 1.0 {
+            let k = 1.0 - t.max(0.0);
+            ui.painter_at(stage).rect_filled(stage, 0.0, self.env.pal.paper.gamma_multiply(k * k));
+            ui.ctx().request_repaint();
+        }
+    }
+
     /// Hinweiszeile über der Seite (`.notice`). Gibt die belegte Höhe zurück.
     fn notice(&mut self, ui: &mut Ui, rect: Rect) -> f32 {
         let Some(n) = &self.st.notice else { return 0.0 };
@@ -347,14 +480,14 @@ impl App {
         let text_s = n.text.clone();
         let key = n.key.clone();
         // Wie `.notice span { flex: 1 }`: der Text bricht vor den Knöpfen um.
-        let btns = text_width(ui, "ok", theme::body(12.0)) + 16.0 + 10.0 + key.as_ref().map(|_| text_width(ui, "nicht mehr anzeigen", theme::body(12.0)) + 16.0 + 10.0).unwrap_or(0.0);
+        let btns = text_width(ui, "ok", theme::body(12.0)) + 16.0 + 10.0 + key.as_ref().map(|_| text_width(ui, "Nicht mehr anzeigen", theme::body(12.0)) + 16.0 + 10.0).unwrap_or(0.0);
         let mut job = egui::text::LayoutJob::single_section(text_s.clone(), egui::TextFormat { font_id: theme::body(13.0), color: p.text, ..Default::default() });
         job.wrap.max_width = (rect.width() - 28.0 - btns).max(80.0);
         let g = ui.fonts_mut(|f| f.layout_job(job));
         let h = g.size().y.max(18.0) + 14.0 + 1.0;
         let r = Rect::from_min_size(rect.min, vec2(rect.width(), h));
         let painter = ui.painter();
-        painter.rect_filled(r, 0.0, p.accent_tint);
+        painter.rect_filled(r, theme::R_SM, p.accent_tint);
         hline(painter, r.left(), r.right(), r.bottom() - 1.0, 1.0, p.accent);
         put(painter, g, pos2(r.left() + 14.0, r.center().y), Align2::LEFT_CENTER);
         let mut x = r.right() - 14.0;
@@ -364,7 +497,7 @@ impl App {
             *x -= w + 10.0;
             let resp = hit(ui, br, id);
             if resp.hovered() {
-                ui.painter().rect_filled(br, 0.0, p.hover_strong);
+                ui.painter().rect_filled(br, 6.0, p.hover_strong);
             }
             text(ui, ui.painter(), br.center(), Align2::CENTER_CENTER, label, theme::body(12.0), p.text);
             resp.clicked()
@@ -373,7 +506,7 @@ impl App {
             self.st.notice = None;
         }
         if let Some(k) = key {
-            if ghost(ui, "nicht mehr anzeigen", "notice-mute", &mut x) {
+            if ghost(ui, "Nicht mehr anzeigen", "notice-mute", &mut x) {
                 self.st.mute_notice(&k);
             }
         }
@@ -422,7 +555,7 @@ impl App {
                     ui.horizontal(|ui| {
                         if check {
                             let (r, _) = ui.allocate_exact_size(vec2(20.0, 20.0), egui::Sense::hover());
-                            ui.painter().circle_filled(r.center(), 10.0, Color32::from_rgb(0x2e, 0x9d, 0x5b));
+                            ui.painter().circle_filled(r.center(), 10.0, Color32::from_rgb(0x1f, 0x7a, 0x44));
                             widgets::text(ui, ui.painter(), r.center(), Align2::CENTER_CENTER, "✓", theme::bold(12.0), Color32::WHITE);
                         }
                         // Knöpfe rechts, Text nimmt den Rest (flex: 1).
@@ -448,7 +581,7 @@ impl App {
                         ui.label(egui::RichText::new(format!("{} von {} MB · {} MB/s", mb(*transferred as f64), mb(*total as f64), mb(*bytes_per_second))).size(11.0).color(p.dim));
                     }
                     Status::Installing { version, auth } => {
-                        row(ui, &if *auth { "Warte auf dein Passwort …".to_string() } else { format!("Version {version} wird installiert …") }, false, &mut |_| {});
+                        row(ui, &if *auth { "Warte auf Passworteingabe …".to_string() } else { format!("Version {version} wird installiert …") }, false, &mut |_| {});
                         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 4.0), egui::Sense::hover());
                         ui.painter().rect_filled(r, 2.0, p.divider_soft);
                         let t = ui.input(|i| i.time) as f32;
@@ -459,7 +592,7 @@ impl App {
                         ui.label(egui::RichText::new(if *auth { "Das System fragt in einem eigenen Fenster nach dem Passwort." } else { "Du kannst währenddessen weiterarbeiten." }).size(11.0).color(p.dim));
                     }
                     Status::Installed { version } => {
-                        row(ui, &format!("Version {version} ist installiert. Nach einem Neustart läuft die neue Version."), true, &mut |ui| {
+                        row(ui, &format!("Version {version} ist installiert. Starte die App neu, um sie zu verwenden."), true, &mut |ui| {
                             if small(ui, "Später", true) {
                                 act = Some(Act::Later);
                             }
@@ -470,7 +603,7 @@ impl App {
                     }
                     Status::Ready { version, needs_password, error } => {
                         let (t, b) = if *needs_password {
-                            (format!("Version {version} ist geladen. Zum Installieren fragt das System nach deinem Passwort."), if error.is_some() { "Nochmal versuchen" } else { "Installieren" })
+                            (format!("Version {version} wurde heruntergeladen. Für die Installation ist dein Passwort nötig."), if error.is_some() { "Erneut versuchen" } else { "Installieren" })
                         } else {
                             (format!("Version {version} ist bereit und wird beim Beenden installiert."), "Jetzt neu starten")
                         };
@@ -488,7 +621,7 @@ impl App {
                     }
                     Status::Available { version, url, flatpak } => {
                         let (t, b) = if *flatpak {
-                            (format!("Version {version} ist erschienen und kommt mit der nächsten Software-Aktualisierung."), "Was ist neu?")
+                            (format!("Version {version} ist verfügbar und wird mit der nächsten Systemaktualisierung installiert."), "Was ist neu?")
                         } else {
                             (format!("Version {version} ist verfügbar."), "Herunterladen")
                         };
@@ -548,24 +681,25 @@ impl App {
             let h = 20.0 + g.size().y + 18.0 + btn_h + 20.0;
             let r = Rect::from_center_size(screen.center(), vec2(w, h));
             widgets::shadow_md(&painter, r, dark);
-            painter.rect_filled(r, 0.0, p.paper);
-            painter.rect_stroke(r, 0.0, (1.0, p.text), egui::StrokeKind::Inside);
+            painter.rect_filled(r, theme::R_LG, p.paper);
+            painter.rect_stroke(r, theme::R_LG, (1.0, p.divider_soft), egui::StrokeKind::Inside);
             painter.galley(r.min + vec2(20.0, 20.0), g, Color32::PLACEHOLDER);
             let by = r.bottom() - 20.0 - btn_h;
-            let ok_g = widgets::galley(ui, &ok, theme::semibold(13.0), Color32::WHITE);
+            let ok_g = widgets::galley(ui, &ok, theme::semibold(13.0), p.on_btn());
             let ok_w = ok_g.size().x + 28.0;
             let ok_r = Rect::from_min_size(pos2(r.right() - 20.0 - ok_w, by), vec2(ok_w, btn_h));
             let ok_resp = ui.interact(ok_r, egui::Id::unique("confirm-ok"), egui::Sense::click());
-            painter.rect_filled(ok_r, 0.0, if ok_resp.hovered() { p.accent600 } else { p.accent });
+            painter.rect_filled(ok_r, theme::R_MD, p.btn_fill(ok_resp.hovered()));
+            widgets::focus_ring(ui, &ok_resp, ok_r, theme::R_MD, &p);
             widgets::put(&painter, ok_g, ok_r.center(), egui::Align2::CENTER_CENTER);
             let c_g = widgets::galley(ui, "Abbrechen", theme::semibold(13.0), p.text);
             let c_w = c_g.size().x + 28.0;
             let c_r = Rect::from_min_size(pos2(ok_r.left() - 8.0 - c_w, by), vec2(c_w, btn_h));
             let c_resp = ui.interact(c_r, egui::Id::unique("confirm-cancel"), egui::Sense::click());
             if c_resp.hovered() {
-                painter.rect_filled(c_r, 0.0, p.hover);
+                painter.rect_filled(c_r, 7.0, p.hover);
             }
-            painter.rect_stroke(c_r, 0.0, (1.0, p.divider), egui::StrokeKind::Inside);
+            painter.rect_stroke(c_r, theme::R_MD, (1.0, p.control()), egui::StrokeKind::Inside);
             widgets::put(&painter, c_g, c_r.center(), egui::Align2::CENTER_CENTER);
             if ok_resp.clicked() {
                 result = Some(true);
@@ -640,7 +774,7 @@ impl App {
                 continue;
             }
             if self.st.dirty {
-                self.st.set_notice("Diese Seite wurde auf einem anderen Gerät geändert. Beim nächsten Speichern wird die andere Fassung als Konfliktkopie aufbewahrt.", None);
+                self.st.set_notice("Diese Seite wurde auf einem anderen Gerät geändert. Beim nächsten Speichern bleibt die andere Fassung als Konfliktkopie erhalten.", None);
             } else {
                 if let (Ok(abs), Some(doc)) = (self.st.vault.abs(&file), self.st.doc.as_ref()) {
                     self.st.vault.ink.forget(&abs, &doc.page.id);
@@ -678,13 +812,13 @@ impl App {
         let bytes = match rec.stop() {
             Ok(b) => b,
             Err(_) => {
-                self.st.set_notice("Die Aufnahme konnte nicht beendet werden. Der Ton ist leider verloren.", None);
+                self.st.set_notice("Die Aufnahme konnte nicht beendet werden. Der Ton ist verloren.", None);
                 return;
             }
         };
         // Nur Kopfseiten, kein Ton?
         if bytes.len() < 200 {
-            self.st.set_notice("Die Aufnahme ist leer, vom Mikrofon kam kein Ton.", None);
+            self.st.set_notice("Die Aufnahme ist leer: Das Mikrofon hat keinen Ton geliefert.", None);
             return;
         }
         let Ok(asset) = self.st.vault.import_asset(&info.section, &bytes, "ogg") else {
@@ -727,6 +861,10 @@ impl App {
     /// Anlage im Programm des Systems öffnen; ausführbare Dateien erst nach Rückfrage.
     fn open_attachment(&mut self, asset: String, name: String) {
         let Some(section) = self.st.section_path() else { return };
+        self.open_attachment_in(section, asset, name);
+    }
+
+    fn open_attachment_in(&mut self, section: String, asset: String, name: String) {
         let Ok(path) = self.st.vault.asset_file(&section, &asset) else { return };
         let tx = self.open_errors.0.clone();
         let ctx = self.ctx.clone();
@@ -778,7 +916,7 @@ impl App {
             return;
         }
         let ctx = self.ctx.clone();
-        self.jobs.push(Job::Folder(crate::dialogs::spawn(|| crate::dialogs::pick_directory("Speicherort wählen (z. B. der Notiz-Ordner in der Nextcloud)"), move || ctx.request_repaint())));
+        self.jobs.push(Job::Folder(crate::dialogs::spawn(|| crate::dialogs::pick_directory("Ordner für deine Notizen wählen"), move || ctx.request_repaint())));
     }
 
     /// Einzelinstanz: Startargumente (Doppelklick auf .projectnotes) und spätere Starts.
@@ -899,7 +1037,7 @@ impl App {
     fn run_export(&mut self, ui: &mut Ui, out: &mut FrameOutput) {
         if let Some(scope) = self.env.export_pdf.take() {
             if self.export.is_some() {
-                self.st.set_notice("Es läuft schon ein PDF-Export.", None);
+                self.st.set_notice("Es läuft bereits ein PDF-Export.", None);
             } else {
                 self.st.save();
                 let files = export_pdf::pages_of(&self.st.tree, &scope);
@@ -1020,33 +1158,86 @@ impl ShellApp for App {
 
         // Spalten
         let mut x = body.left();
-        let nb_w = if focus { 0.0 } else if self.st.nb_collapsed { 26.0 } else { self.st.nb_width };
+        let pane = |id: &str, collapsed: bool, width: f32| -> (f32, bool) {
+            let t = ui.ctx().animate_bool_with_time(egui::Id::unique(id), collapsed, 0.18);
+            let e = t * t * (3.0 - 2.0 * t);
+            (width + (26.0 - width) * e, t >= 1.0)
+        };
+        let (nb_anim, nb_strip) = pane("nb-anim", self.st.nb_collapsed, self.st.nb_width);
+        let (pg_anim, pg_strip) = pane("pg-anim", self.st.pages_collapsed, self.st.pages_width);
+        let nb_w = if focus { 0.0 } else { nb_anim };
         let nb_r = Rect::from_min_max(pos2(x, body.top()), pos2(x + nb_w, body.bottom()));
-        x = nb_r.right() + if self.st.nb_collapsed || focus { 0.0 } else { 2.0 };
-        let pg_w = if focus { 0.0 } else if self.st.pages_collapsed { 26.0 } else { self.st.pages_width };
+        x = nb_r.right() + if nb_strip || focus { 0.0 } else { 2.0 };
+        let pg_w = if focus { 0.0 } else { pg_anim };
         let pg_r = Rect::from_min_max(pos2(x, body.top()), pos2(x + pg_w, body.bottom()));
-        x = pg_r.right() + if self.st.pages_collapsed || focus { 0.0 } else { 2.0 };
-        let ai_w = if self.st.ai_open { self.st.ai_width } else if focus { 0.0 } else { 26.0 };
+        x = pg_r.right() + if pg_strip || focus { 0.0 } else { 2.0 };
+        let ai_w = if self.st.ai_open { self.st.ai_width } else { 0.0 };
         let ai_r = Rect::from_min_max(pos2(body.right() - ai_w, body.top()), body.max);
         let main_r = Rect::from_min_max(pos2(x, body.top()), pos2(ai_r.left() - if self.st.ai_open { 2.0 } else { 0.0 }, body.bottom()));
+
+        // Geteilte Ansicht: rechts neben der Seite eine Anlage (nur bei genug Platz).
+        let full_main_w = main_r.width();
+        let (main_r, split_r) = if self.split.is_open() && !focus && full_main_w > 640.0 {
+            let w = (full_main_w * self.split.frac).clamp(280.0, full_main_w - 320.0);
+            (
+                Rect::from_min_max(main_r.min, pos2(main_r.right() - w - 4.0, main_r.bottom())),
+                Some(Rect::from_min_max(pos2(main_r.right() - w, main_r.top()), main_r.max)),
+            )
+        } else {
+            (main_r, None)
+        };
 
         self.env.popup_closed_this_frame = false;
 
         // Hauptbereich zuerst (unterste Ebene), damit die Spalten darüber liegen.
         if self.st.doc.is_some() {
+            // Seitenkopf: belegt oben auf der Seite Platz und scrollt mit (Viewport darf bis head_h).
+            let want = if focus { 0.0 } else { PAGE_HEAD_H };
+            if want != self.st.head_h {
+                let d = (want - self.st.head_h) * self.st.viewport.zoom;
+                self.st.head_h = want;
+                let v = self.st.viewport;
+                self.st.set_viewport(Viewport { ty: v.ty + d, ..v });
+            }
             let nh = self.notice(ui, main_r);
             let stage = Rect::from_min_max(pos2(main_r.left(), main_r.top() + nh), main_r.max);
             self.stage = stage;
+            // Nur Titel und Datum selbst sperren; daneben darf man im Kopf schreiben und zeichnen.
+            let v = self.st.viewport;
+            let z = v.zoom as f32;
+            self.canvas.blocked = (self.st.head_h > 0.0).then(|| {
+                let origin = stage.min + vec2(v.tx as f32, v.ty as f32 - self.st.head_h as f32 * z);
+                Rect::from_min_size(origin + vec2(20.0, 12.0) * z, vec2(self.title_w + 16.0, 66.0) * z)
+            });
             self.canvas.show(ui, &mut self.st, &mut self.env, stage, pen);
+            self.page_head(ui, stage);
+            self.page_fade(ui, stage);
         } else {
+            self.commit_title();
             self.stage = Rect::NOTHING;
             self.welcome(ui, main_r);
+        }
+
+        if let Some(sr) = split_r {
+            let act = self.split.show(ui, &p, &self.st.vault, self.st.dark, sr);
+            if let Some(nw) = widgets::pane_handle(ui, &p, sr.left() - 2.0, sr.top(), sr.bottom(), sr.width(), 280.0, full_main_w - 320.0, true, "split-h") {
+                self.split.frac = nw / full_main_w;
+            }
+            match act {
+                splitview::Action::Close => self.split.close(),
+                splitview::Action::External => {
+                    if let Some((section, asset, name)) = self.split.current() {
+                        self.open_attachment_in(section, asset, name);
+                    }
+                }
+                splitview::Action::None => {}
+            }
         }
 
         // Notizbücher
         if focus {
             // ausgeblendet
-        } else if self.st.nb_collapsed {
+        } else if nb_strip {
             if collapsed_strip(ui, &p, nb_r, "Notizbücher", false, "nb-strip").clicked() {
                 self.st.nb_collapsed = false;
                 self.st.save_layout();
@@ -1054,7 +1245,7 @@ impl ShellApp for App {
         } else {
             let mut collapse = false;
             self.rail.show(ui, &mut self.st, &mut self.env, nb_r, &mut collapse);
-            vline(ui.painter(), nb_r.right(), body.top(), body.bottom(), 2.0, p.divider);
+            vline(ui.painter(), nb_r.right(), body.top(), body.bottom(), 1.0, p.divider_soft);
             if let Some(w) = pane_handle(ui, &p, nb_r.right() + 1.0, body.top(), body.bottom(), self.st.nb_width, 170.0, 420.0, false, "nb-handle") {
                 self.st.nb_width = w;
             }
@@ -1069,7 +1260,7 @@ impl ShellApp for App {
         // Seiten
         if focus {
             // ausgeblendet
-        } else if self.st.pages_collapsed {
+        } else if pg_strip {
             if collapsed_strip(ui, &p, pg_r, "Seiten", false, "pages-strip").clicked() {
                 self.st.pages_collapsed = false;
                 self.st.save_layout();
@@ -1077,7 +1268,7 @@ impl ShellApp for App {
         } else {
             let mut collapse = false;
             self.pages.show(ui, &mut self.st, &mut self.env, pg_r, &mut collapse);
-            vline(ui.painter(), pg_r.right(), body.top(), body.bottom(), 2.0, p.divider);
+            vline(ui.painter(), pg_r.right(), body.top(), body.bottom(), 1.0, p.divider_soft);
             if let Some(w) = pane_handle(ui, &p, pg_r.right() + 1.0, body.top(), body.bottom(), self.st.pages_width, 190.0, 420.0, false, "pg-handle") {
                 self.st.pages_width = w;
             }
@@ -1098,7 +1289,7 @@ impl ShellApp for App {
             self.ai.quick(&mut self.st, ui.ctx(), &t);
         }
         if self.st.ai_open {
-            vline(ui.painter(), ai_r.left() - 2.0, body.top(), body.bottom(), 2.0, p.divider);
+            vline(ui.painter(), ai_r.left() - 2.0, body.top(), body.bottom(), 1.0, p.divider_soft);
             let mut collapse = false;
             self.ai.show(ui, &mut self.st, &mut self.env, ai_r, &mut collapse);
             if collapse {
@@ -1108,12 +1299,9 @@ impl ShellApp for App {
             if let Some(w) = pane_handle(ui, &p, ai_r.left() - 1.0, body.top(), body.bottom(), self.st.ai_width, 260.0, 620.0, true, "ai-handle") {
                 self.st.ai_width = w;
             }
-        } else if {
+        } else {
+            // Geöffnet wird der Assistent über den Knopf rechts in der Werkzeugzeile.
             self.ai.hidden();
-            !focus && collapsed_strip(ui, &p, ai_r, "Assistent", true, "ai-strip").clicked()
-        } {
-            self.st.ai_open = true;
-            self.st.save_layout();
         }
 
         // Menüband zuletzt (Popups liegen darüber); im Tablet-Modus die schwebende Leiste
@@ -1160,7 +1348,7 @@ impl ShellApp for App {
                 }
                 None => {
                     if let FormatCmd::Tag(_) = cmd {
-                        self.st.set_notice("Klick zuerst in einen Textblock, um ein Tag zu setzen.", None);
+                        self.st.set_notice("Klicke zuerst in einen Textblock, um ein Tag zu setzen.", None);
                     }
                 }
             }
@@ -1185,6 +1373,13 @@ impl ShellApp for App {
         }
         if let Some((asset, name)) = self.canvas.open_file.take() {
             self.open_attachment(asset, name);
+        }
+        if let Some((asset, name)) = self.canvas.open_split.take() {
+            if let Some(section) = self.st.section_path() {
+                if let Err(e) = self.split.open(&self.ctx, &self.st.vault, &section, &asset, &name) {
+                    self.st.set_notice(&e, None);
+                }
+            }
         }
         if let Ok(msg) = self.open_errors.1.try_recv() {
             self.st.set_notice(&msg, None);
@@ -1216,7 +1411,7 @@ impl ShellApp for App {
         // Eine laufende Aufnahme (Mitschnitt einer Lektion) nicht stillschweigend verwerfen.
         if self.recorder.is_some() {
             self.env.confirm = Some(Confirm {
-                text: "Eine Aufnahme läuft noch.\n\nWenn du jetzt schliesst, geht die Aufnahme verloren.".into(),
+                text: "Es läuft noch eine Aufnahme.\n\nBeim Schliessen geht sie verloren.".into(),
                 ok: "Trotzdem schliessen".into(),
                 action: Box::new(|st| st.close_now = true),
             });
@@ -1281,4 +1476,23 @@ impl ShellApp for App {
         };
         self.insert_files(files, at);
     }
+}
+
+/// Höhe des Seitenkopfs in Seiteneinheiten.
+const PAGE_HEAD_H: f64 = 84.0;
+
+struct TitleBuf {
+    file: String,
+    text: String,
+    orig: String,
+}
+
+/// „Montag, 14. Dezember 2026 · 09:30“ aus einem ISO-Zeitstempel.
+fn long_date(iso: &str) -> String {
+    const M: [&str; 12] = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
+    let Ok(d) = chrono::DateTime::parse_from_rfc3339(iso) else { return String::new() };
+    use chrono::Datelike;
+    const W: [&str; 7] = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"];
+    let d = d.with_timezone(&chrono::Local);
+    format!("{}, {}. {} {} · {}", W[d.weekday().num_days_from_monday() as usize], d.day(), M[d.month0() as usize], d.year(), d.format("%H:%M"))
 }

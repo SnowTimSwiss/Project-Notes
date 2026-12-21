@@ -163,6 +163,8 @@ fn recognized_ink(points: &[[f64; 3]]) -> Option<Vec<f64>> {
 
 #[derive(Default)]
 pub struct Canvas {
+    /// Bildschirmbereich, der Klicks nicht an die Seite gibt (Seitenkopf).
+    pub blocked: Option<Rect>,
     gesture: Option<Gesture>,
     /// Welches Zeigergerät die laufende Geste führt (Touch-ID, Stift oder Maus).
     gesture_device: Option<PenKind>,
@@ -212,6 +214,8 @@ pub struct Canvas {
     pub rect: Option<Rect>,
     /// Doppelt angeklickte Anlage (Asset, Name) — öffnet die App.
     pub open_file: Option<(String, String)>,
+    /// Anlage in der geteilten Ansicht zeigen (Asset, Name).
+    pub open_split: Option<(String, String)>,
     /// Die laufende oder zuletzt benutzte Wiedergabe.
     pub audio: Option<crate::audio::Player>,
     /// Lautstärke, stumm und Geschwindigkeit des Players (gilt für jede Aufnahme, bis zum Beenden).
@@ -1413,12 +1417,42 @@ impl Canvas {
         (vthumb, hthumb, total_w, total_h)
     }
 
+    /// Schmale Leisten, die nur beim Blättern (oder mit dem Zeiger am Rand) sichtbar sind.
     fn paint_scrollbars(&self, ui: &Ui, painter: &egui::Painter, st: &State, rect: Rect, v: Viewport, p: &theme::Palette) {
         let (vt, ht, _, _) = self.scroll_geom(st, rect, v);
         let hover = ui.input(|i| i.pointer.hover_pos());
-        for t in [vt, ht].into_iter().flatten() {
-            let hov = hover.map(|h| t.contains(h)).unwrap_or(false);
-            painter.rect_filled(t, 999.0, theme::mix_t(p.text, if hov { 0.42 } else { 0.28 }));
+        let now = ui.input(|i| i.time);
+        let id = egui::Id::unique("scrollbars-moved");
+        let pos = (v.tx, v.ty, v.zoom);
+        let moved = match ui.ctx().data(|d| d.get_temp::<((f64, f64, f64), f64)>(id)) {
+            Some((last, at)) if last == pos => at,
+            _ => {
+                ui.ctx().data_mut(|d| d.insert_temp(id, (pos, now)));
+                now
+            }
+        };
+        let dragging = matches!(self.gesture, Some(Gesture::ScrollThumb { .. }));
+        let idle = (now - moved) as f32;
+        let recent = (1.0 - (idle - 0.9) / 0.4).clamp(0.0, 1.0);
+        for (t, vertical) in [(vt, true), (ht, false)] {
+            let Some(t) = t else { continue };
+            let near = hover.is_some_and(|h| rect.contains(h) && if vertical { h.x > rect.right() - 24.0 } else { h.y > rect.bottom() - 24.0 });
+            let alpha = if near || dragging { 1.0 } else { recent };
+            if alpha <= 0.0 {
+                continue;
+            }
+            let over = hover.is_some_and(|h| t.expand(2.0).contains(h));
+            let w = if near || dragging { 8.0 } else { 4.0 };
+            let bar = if vertical { Rect::from_min_max(pos2(t.right() - w, t.top()), t.max) } else { Rect::from_min_max(pos2(t.left(), t.bottom() - w), t.max) };
+            painter.rect_filled(bar, 999.0, theme::mix_t(p.text, if over || dragging { 0.42 } else { 0.24 } * alpha));
+        }
+        if idle < 1.3 && (vt.is_some() || ht.is_some()) {
+            // Erst zum Beginn des Ausblendens wieder zeichnen, dann laufend.
+            if idle < 0.9 {
+                ui.ctx().request_repaint_after(std::time::Duration::from_secs_f32(0.9 - idle));
+            } else {
+                ui.ctx().request_repaint();
+            }
         }
     }
 
@@ -1467,7 +1501,7 @@ impl Canvas {
                     continue;
                 }
                 PenPhase::Down => {
-                    let on_canvas = rect.contains(e.pos) && ui.ctx().layer_id_at(e.pos) == Some(layer) && env.popup_closed_this_frame == false;
+                    let on_canvas = rect.contains(e.pos) && !self.blocked.is_some_and(|b| b.contains(e.pos)) && ui.ctx().layer_id_at(e.pos) == Some(layer) && env.popup_closed_this_frame == false;
                     if !on_canvas {
                         continue;
                     }
@@ -1706,7 +1740,7 @@ impl Canvas {
         let doc = st.doc.as_ref()?;
         if let Some(b) = self.selection_box(st) {
             let r = Rect::from_two_pos(to_s(b[0], b[1]), to_s(b[2], b[3]));
-            if Rect::from_center_size(r.right_bottom(), vec2(18.0, 18.0)).contains(pos) {
+            if Rect::from_center_size(r.right_bottom(), vec2(24.0, 24.0)).contains(pos) {
                 return Some(C::ResizeNwSe);
             }
             if r.contains(pos) {
@@ -1719,10 +1753,10 @@ impl Canvas {
                 if matches!(el, PageElement::Shape(_) | PageElement::Image(_) | PageElement::Pdf(_)) {
                     let rs = Rect::from_two_pos(to_s(r[0], r[1]), to_s(r[2], r[3]));
                     let a = rotation_deg(el) as f32;
-                    if Rect::from_center_size(rot_about(rs.right_bottom(), rs.center(), a), vec2(18.0, 18.0)).contains(pos) {
+                    if Rect::from_center_size(rot_about(rs.right_bottom(), rs.center(), a), vec2(24.0, 24.0)).contains(pos) {
                         return Some(C::ResizeNwSe);
                     }
-                    if rot_handle_pos(rs, a).distance(pos) <= 11.0 {
+                    if rot_handle_pos(rs, a).distance(pos) <= 12.0 {
                         return Some(C::Grab);
                     }
                 }
@@ -1791,7 +1825,7 @@ impl Canvas {
             let r = Rect::from_two_pos(to_s(b[0], b[1]), to_s(b[2], b[3]));
             let els: Vec<PageElement> = doc.page.elements.iter().filter(|el| st.selection.iter().any(|s| s == el.id())).cloned().collect();
             let strokes: Vec<Arc<Stroke>> = doc.strokes.iter().filter(|s| st.selected_strokes.contains(&s.id)).cloned().collect();
-            if Rect::from_center_size(r.right_bottom(), vec2(18.0, 18.0)).contains(e.pos) {
+            if Rect::from_center_size(r.right_bottom(), vec2(24.0, 24.0)).contains(e.pos) {
                 let (ox, oy) = (b[0] + 8.0, b[1] + 8.0);
                 self.gesture = Some(Gesture::Scale { origin: e.pos, ox, oy, w: (b[2] - b[0] - 16.0).max(1.0), h: (b[3] - b[1] - 16.0).max(1.0), els, strokes, k: 1.0 });
                 return true;
@@ -1809,11 +1843,11 @@ impl Canvas {
                 let a = rotation_deg(&el) as f32;
                 let br = rot_about(rs.right_bottom(), rs.center(), a);
                 let resizable = matches!(el, PageElement::Shape(_) | PageElement::Image(_) | PageElement::Pdf(_));
-                if resizable && Rect::from_center_size(br, vec2(18.0, 18.0)).contains(e.pos) {
+                if resizable && Rect::from_center_size(br, vec2(24.0, 24.0)).contains(e.pos) {
                     self.gesture = Some(Gesture::Resize { origin: e.pos, before: el });
                     return true;
                 }
-                if resizable && rot_handle_pos(rs, a).distance(e.pos) <= 11.0 {
+                if resizable && rot_handle_pos(rs, a).distance(e.pos) <= 12.0 {
                     let c = rs.center();
                     let ang = ((e.pos.y - c.y) as f64).atan2((e.pos.x - c.x) as f64);
                     self.gesture = Some(Gesture::Rotate { center: c, start_ang: ang, start_rot: a as f64, before: el });
@@ -1903,7 +1937,7 @@ impl Canvas {
                     self.apply_audio_prefs();
                 }
                 Err(e) => {
-                    st.set_notice(&format!("Die Aufnahme lässt sich nicht abspielen: {e}"), None);
+                    st.set_notice(&format!("Die Aufnahme konnte nicht abgespielt werden: {e}"), None);
                     return true;
                 }
             }
@@ -1924,7 +1958,7 @@ impl Canvas {
             if pl.is_playing() {
                 pl.pause();
             } else if let Err(e) = pl.play() {
-                st.set_notice(&format!("Die Aufnahme lässt sich nicht abspielen: {e}"), None);
+                st.set_notice(&format!("Die Aufnahme konnte nicht abgespielt werden: {e}"), None);
             }
         }
         true
@@ -1983,7 +2017,12 @@ impl Canvas {
                 let double = now - self.last_click.0 < 0.5 && self.last_click.1.distance(e.pos) < 5.0;
                 self.last_click = (now, e.pos, if double { 2 } else { 1 });
                 if double {
-                    self.open_file = Some((f.asset.clone(), f.name.clone()));
+                    // PDFs und Bilder öffnen neben der Seite, alles andere im Programm des Systems.
+                    if super::splitview::previewable(&f.name) {
+                        self.open_split = Some((f.asset.clone(), f.name.clone()));
+                    } else {
+                        self.open_file = Some((f.asset.clone(), f.name.clone()));
+                    }
                     return;
                 }
             }
@@ -2568,15 +2607,32 @@ impl Canvas {
         }
         let p = env.pal.clone();
         let Some((_, has_target, (px, py))) = self.menu_at else { return };
+        // Eine einzelne markierte Anlage: im Programm oder neben der Seite öffnen.
+        let file_target = st.doc.as_ref().filter(|_| st.selection.len() == 1).and_then(|d| match d.element(&st.selection[0]) {
+            Some(PageElement::File(f)) => Some((f.asset.clone(), f.name.clone())),
+            _ => None,
+        });
+        let mut pick: Option<(bool, (String, String))> = None;
         resp.pn_menu(&p, None, |ui| {
             use super::rail::{menu_item, menu_sep};
+            if let Some(t) = &file_target {
+                if super::splitview::previewable(&t.1) && menu_item(ui, "Neben der Seite öffnen", false, &p) {
+                    pick = Some((true, t.clone()));
+                    ui.close();
+                }
+                if menu_item(ui, "Im Programm öffnen", false, &p) {
+                    pick = Some((false, t.clone()));
+                    ui.close();
+                }
+                menu_sep(ui, &p);
+            }
             if has_target {
                 if menu_item(ui, "Assistent fragen …", false, &p) {
                     env.ai_compose = Some("Zur Auswahl: ".into());
                     ui.close();
                 }
                 if !st.selected_strokes.is_empty() && menu_item(ui, "Handschrift in Text umwandeln", false, &p) {
-                    env.ai_quick = Some("Wandle die ausgewählte Handschrift in getippten Text um und stell ihn daneben.".into());
+                    env.ai_quick = Some("Wandle die ausgewählte Handschrift in getippten Text um und platziere ihn daneben.".into());
                     ui.close();
                 }
                 menu_sep(ui, &p);
@@ -2608,6 +2664,11 @@ impl Canvas {
                 }
             }
         });
+        match pick {
+            Some((true, t)) => self.open_split = Some(t),
+            Some((false, t)) => self.open_file = Some(t),
+            None => {}
+        }
         let _ = ui;
     }
 }

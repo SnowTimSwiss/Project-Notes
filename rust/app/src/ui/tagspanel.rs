@@ -142,15 +142,16 @@ impl TagsPanel {
             }
             let shadow = egui::epaint::Shadow { offset: [0, 12], blur: 40, spread: 0, color: Color32::from_black_alpha(64) };
             ui.painter().add(shadow.as_shape(card, 0));
-            ui.painter().rect_filled(card, 0.0, p.paper);
-            rect_stroke_inside(ui.painter(), card, 1.0, p.divider);
+            shadow_md(ui.painter(), card, st.dark);
+            ui.painter().rect_filled(card, theme::R_LG, p.paper);
+            ui.painter().rect_stroke(card, theme::R_LG, egui::Stroke::new(1.0, p.divider_soft), egui::StrokeKind::Inside);
             let inner = card.shrink(1.0);
             // Kopf
             text(ui, ui.painter(), pos2(inner.left() + 14.0, inner.top() + 10.0 + 12.0), Align2::LEFT_CENTER, "Aufgaben und Tags", theme::bold(16.0), p.text);
             let cb = Rect::from_center_size(pos2(inner.right() - 14.0 - 14.0, inner.top() + 22.0), vec2(28.0, 26.0));
             let cr = hit(ui, cb, "tags-close");
             if cr.hovered() {
-                ui.painter().rect_filled(cb, 0.0, p.hover);
+                ui.painter().rect_filled(cb, 6.0, p.hover);
             }
             text(ui, ui.painter(), cb.center(), Align2::CENTER_CENTER, "✕", theme::body(12.0), p.text);
             if cr.tip("Schliessen (Esc)").clicked() {
@@ -168,8 +169,7 @@ impl TagsPanel {
                 let br = Rect::from_min_size(pos2(fx, fy), vec2(bw, 26.0));
                 let r = hit(ui, br, ("tagfilter", id));
                 let active = self.filter == id;
-                ui.painter().rect_filled(br, 0.0, if active { p.accent_tint } else { p.paper });
-                rect_stroke_inside(ui.painter(), br, 1.0, if active { p.accent } else { p.divider });
+                ui.painter().rect_filled(br, 14.0, if active { p.accent_tint } else { p.surface });
                 if let Some(d) = def {
                     tag_chip(ui, ui.painter(), pos2(br.left() + 10.0 + 8.0, br.center().y), 16.0, d);
                 }
@@ -184,10 +184,10 @@ impl TagsPanel {
             let enabled = active_nb.is_some();
             let srr = hit(ui, sr, "tags-scope");
             let boxr = Rect::from_center_size(pos2(sr.left() + 6.5, sr.center().y), vec2(13.0, 13.0));
-            ui.painter().rect_filled(boxr, 2.0, if self.only_notebook { p.accent } else { p.paper });
+            ui.painter().rect_filled(boxr, 2.0, if self.only_notebook { p.btn_fill(false) } else { p.paper });
             ui.painter().rect_stroke(boxr, 2.0, egui::Stroke::new(1.0, if self.only_notebook { p.accent } else { p.dim }), egui::StrokeKind::Inside);
             if self.only_notebook {
-                text(ui, ui.painter(), boxr.center(), Align2::CENTER_CENTER, "✓", theme::bold(10.0), Color32::WHITE);
+                text(ui, ui.painter(), boxr.center(), Align2::CENTER_CENTER, "✓", theme::bold(10.0), p.on_btn());
             }
             text(ui, ui.painter(), pos2(sr.left() + 18.0, sr.center().y), Align2::LEFT_CENTER, "nur dieses Notizbuch", theme::body(12.0), if enabled { p.dim } else { p.dim.gamma_multiply(0.5) });
             if enabled && srr.clicked() {
@@ -201,7 +201,7 @@ impl TagsPanel {
             } else if self.entries.is_none() {
                 Some("Wird gelesen …".to_string())
             } else if empty {
-                Some(if self.filter == "open" { "Keine offenen Aufgaben. Mit Strg+1 machst du eine Zeile in einem Textblock zur Aufgabe.".to_string() } else { "Nichts mit diesem Tag gefunden.".to_string() })
+                Some(if self.filter == "open" { "Keine offenen Aufgaben. Mit Strg+1 wird eine Zeile im Textblock zur Aufgabe.".to_string() } else { "Nichts mit diesem Tag gefunden.".to_string() })
             } else {
                 None
             };
@@ -218,7 +218,7 @@ impl TagsPanel {
                         ui.add_space(4.0);
                         let (pr, presp) = ui.allocate_exact_size(vec2(list.width(), 4.0 + 21.0 + 16.5 + 4.0), Sense::click());
                         if presp.hovered() {
-                            ui.painter().rect_filled(pr, 0.0, p.hover);
+                            ui.painter().rect_filled(pr, 7.0, p.hover);
                         }
                         let tg = galley_elided(ui, &g[0].title, theme::semibold(14.0), p.text, pr.width() - 28.0);
                         put(ui.painter(), tg, pos2(pr.left() + 14.0, pr.top() + 4.0 + 10.5), Align2::LEFT_CENTER);
@@ -236,7 +236,7 @@ impl TagsPanel {
                             let is_todo = e.found.tag == "todo" || e.found.tag == "done";
                             let on_chip = is_todo && rresp.hover_pos().map(|hp| chip_r.expand(3.0).contains(hp)).unwrap_or(false);
                             if rresp.hovered() {
-                                ui.painter().rect_filled(rr, 0.0, p.hover);
+                                ui.painter().rect_filled(rr, 7.0, p.hover);
                             }
                             if let Some(d) = tag_def(&e.found.tag) {
                                 if on_chip {

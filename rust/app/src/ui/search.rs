@@ -111,7 +111,7 @@ pub fn results_popup(ui: &Ui, env: &Env, st: &State, anchor: Rect, searcher: &Se
             let h = content_h.min(360.0) + 2.0;
             let (outer, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
             shadow_md(ui.painter(), outer, st.dark);
-            ui.painter().rect_filled(outer, 0.0, p.paper);
+            ui.painter().rect_filled(outer, theme::R_LG, p.paper);
             let inner = outer.shrink(1.0);
             if rows.is_empty() {
                 text(ui, ui.painter(), pos2(inner.left() + 12.0, inner.top() + 14.0 + 9.75), Align2::LEFT_CENTER, "Keine Treffer.", theme::body(13.0), p.dim);
@@ -121,7 +121,7 @@ pub fn results_popup(ui: &Ui, env: &Env, st: &State, anchor: Rect, searcher: &Se
                     for (rh, hitr) in &rows {
                         let (r, resp) = ui.allocate_exact_size(vec2(inner.width(), *rh), Sense::click());
                         if resp.hovered() {
-                            ui.painter().rect_filled(r, 0.0, p.hover);
+                            ui.painter().rect_filled(r.shrink2(egui::vec2(4.0, 0.0)), 7.0, p.hover);
                             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                         }
                         let x = r.left() + pad;
@@ -143,7 +143,7 @@ pub fn results_popup(ui: &Ui, env: &Env, st: &State, anchor: Rect, searcher: &Se
                     }
                 });
             }
-            rect_stroke_inside(ui.painter(), outer, 1.0, p.divider);
+            ui.painter().rect_stroke(outer, theme::R_LG, egui::Stroke::new(1.0, p.divider_soft), egui::StrokeKind::Inside);
         });
     picked
 }

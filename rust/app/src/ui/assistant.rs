@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
-const HEADER_H: f32 = 59.0;
+const HEADER_H: f32 = 44.0;
 const PADDING: f64 = 24.0;
 const MAX_EDGE: f64 = 1024.0;
 
@@ -30,14 +30,14 @@ fn quick_actions(has_selection: bool, has_ink: bool) -> Vec<(&'static str, Strin
     let target = if has_selection { "die Auswahl" } else { "diese Seite" };
     let mut v = vec![
         ("Zusammenfassen", format!("Fasse {target} kurz zusammen.")),
-        ("Lernkarten", format!("Erstelle aus {target} Lernkarten (Frage und Antwort) und schreib sie als Tabelle unten auf die Seite.")),
-        ("To-dos herausziehen", format!("Zieh aus {target} alle Aufgaben heraus und schreib sie unten als Aufgabenliste mit Kästchen auf die Seite.")),
-        ("Übersetzen", format!("Übersetze {target} ins Englische und schreib die Übersetzung daneben.")),
+        ("Lernkarten", format!("Erstelle aus {target} Lernkarten (Frage und Antwort) und schreibe sie als Tabelle unten auf die Seite.")),
+        ("Aufgaben sammeln", format!("Sammle aus {target} alle Aufgaben und schreibe sie unten als Aufgabenliste mit Kästchen auf die Seite.")),
+        ("Übersetzen", format!("Übersetze {target} ins Englische und schreibe die Übersetzung daneben.")),
     ];
     if has_ink {
         v.push((
             "Handschrift → Text",
-            if has_selection { "Wandle die ausgewählte Handschrift in getippten Text um und stell ihn daneben.".into() } else { "Wandle die Handschrift auf dieser Seite in getippten Text um und stell ihn daneben.".into() },
+            if has_selection { "Wandle die ausgewählte Handschrift in getippten Text um und platziere ihn daneben.".into() } else { "Wandle die Handschrift auf dieser Seite in getippten Text um und platziere ihn daneben.".into() },
         ));
     }
     v.push(("Offene Aufgaben", "Welche Aufgaben sind in meinen Notizen noch offen? Gruppiere sie nach Notizbuch.".into()));
@@ -140,7 +140,7 @@ impl Assistant {
             let when = chrono::DateTime::parse_from_rfc3339(&t.at).map(|d| d.with_timezone(&chrono::Local).format("%d.%m. %H:%M").to_string()).unwrap_or_default();
             messages.push(Msg {
                 user: false,
-                parts: vec![Part::Text(format!("Aus einer früheren Sitzung ({when}): Der Assistent hat deine Notizen geändert."))],
+                parts: vec![Part::Text(format!("Frühere Sitzung ({when}): Der Assistent hat deine Notizen geändert."))],
                 changes: Some(Changes { count: t.changes.len(), undone: false, notes: vec![] }),
             });
         }
@@ -378,7 +378,7 @@ impl Assistant {
                     st.save();
                     let what = if n == 1 { "eine Änderung".to_string() } else { format!("{n} Änderungen") };
                     st.set_notice(
-                        &if undo { format!("Zurückgenommen: {what} des Assistenten.") } else { format!("Der Assistent hat {what} gemacht. Mit Strg+Z nimmst du sie zurück.") },
+                        &if undo { format!("Zurückgenommen: {what} des Assistenten.") } else { format!("Der Assistent hat {what} vorgenommen. Mit Strg+Z lässt sich das zurücknehmen.") },
                         Some("ai-edit"),
                     );
                     let _ = reply.send(true);
@@ -420,7 +420,7 @@ impl Assistant {
         job.waiting = None;
         let Some(png) = image.as_ref().and_then(encode_png) else {
             let job = self.rasters.pop_front().unwrap();
-            job.fail("Die Seite liess sich nicht rastern.".into());
+            job.fail("Die Seite konnte nicht als Bild erzeugt werden.".into());
             return;
         };
         let region = job.shots[job.next].0;
@@ -506,24 +506,26 @@ impl Assistant {
         }
         self.was_open = true;
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 0.0, p.surface);
+        painter.rect_filled(rect, 0.0, theme::list_bg(&p));
 
-        // Kopf
+        // Kopf: ✦ Assistent … Schliessen
         let head = Rect::from_min_size(rect.min, vec2(rect.width(), HEADER_H));
-        text_spaced(ui, &painter, pos2(head.left() + 12.0, head.top() + 17.0), Align2::LEFT_CENTER, "ASSISTENT", theme::bold(10.5), p.dim, 0.1);
         let page_title = st.doc.as_ref().map(|d| d.page.title.clone());
-        let g = galley_elided(ui, page_title.as_deref().unwrap_or("Notizen"), FontId::new(15.0, FontFamily::Name(theme::BOLD.into())), p.text, head.width() - 60.0);
-        put(&painter, g, pos2(head.left() + 12.0, head.top() + 37.0), Align2::LEFT_CENTER);
-        let cb = Rect::from_center_size(pos2(head.right() - 24.0, head.center().y), vec2(24.0, 24.0));
-        let cresp = hit(ui, cb, "ai-collapse").tip("Assistent einklappen");
+        env.icons.paint(&painter, "Spark", pos2(head.left() + 16.0 + 8.0, head.center().y), 16.0, p.text);
+        text(ui, &painter, pos2(head.left() + 16.0 + 16.0 + 8.0, head.center().y), Align2::LEFT_CENTER, "Assistent", theme::semibold(13.5), p.text);
+        let cb = Rect::from_center_size(pos2(head.right() - 24.0, head.center().y), vec2(26.0, 26.0));
+        let cresp = hit(ui, cb, "ai-collapse").tip("Assistent schliessen");
         if cresp.hovered() {
-            painter.rect_filled(cb, 0.0, p.hover_strong);
+            painter.rect_filled(cb, 6.0, p.hover_strong);
         }
-        double_chevron(&painter, cb.center(), false, if cresp.hovered() { p.text } else { p.dim });
+        let (c, d) = (cb.center(), 4.5);
+        let xs = egui::Stroke::new(1.5, if cresp.hovered() { p.text } else { p.dim });
+        painter.line_segment([c + vec2(-d, -d), c + vec2(d, d)], xs);
+        painter.line_segment([c + vec2(d, -d), c + vec2(-d, d)], xs);
         if cresp.clicked() {
             *collapse = true;
         }
-        hline(&painter, rect.left(), rect.right(), head.bottom() - 1.0, 1.0, p.divider);
+        hline(&painter, rect.left(), rect.right(), head.bottom() - 1.0, 1.0, p.divider_soft);
 
         // Eingabe unten (Höhe vom letzten Bild)
         let compose = Rect::from_min_max(pos2(rect.left(), rect.bottom() - self.compose_h), rect.max);
@@ -549,7 +551,7 @@ impl Assistant {
                 if self.busy {
                     let t = ui.input(|i| i.time);
                     let a = 0.25 + 0.75 * ((t * std::f64::consts::PI / 1.4).cos().abs() as f32);
-                    ui.label(egui::RichText::new("denkt nach …").size(11.5).color(p.dim.gamma_multiply(a)));
+                    ui.label(egui::RichText::new("Denkt nach …").size(11.5).color(p.dim.gamma_multiply(a)));
                 }
                 if let Some(e) = &self.error {
                     egui::Frame::new().fill(p.accent_tint).inner_margin(egui::Margin { left: 9, right: 9, top: 7, bottom: 7 }).show(ui, |ui| {
@@ -564,8 +566,13 @@ impl Assistant {
         // Linker Rand an der Fehlermeldung wäre nett; der Rest ist wie im Original.
 
         // Eingabe
-        hline(&painter, rect.left(), rect.right(), compose.top(), 1.0, p.divider);
-        let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(compose.shrink2(vec2(10.0, 8.0))).layout(egui::Layout::top_down(egui::Align::Min)));
+        // Abgerundete Eingabebox auf Papier, Akzentrand beim Tippen.
+        let input_id = egui::Id::unique("ai-input");
+        let focused = ui.memory(|m| m.has_focus(input_id));
+        let boxr = compose.shrink2(vec2(12.0, 10.0));
+        painter.rect_filled(boxr, 10.0, p.paper);
+        painter.rect_stroke(boxr, 10.0, egui::Stroke::new(1.0, if focused { p.accent } else { p.divider }), egui::StrokeKind::Inside);
+        let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(boxr.shrink2(vec2(6.0, 6.0))).layout(egui::Layout::top_down(egui::Align::Min)));
         cui.spacing_mut().item_spacing = vec2(6.0, 6.0);
         let has_page = st.doc.is_some();
         // „/“-Befehle: die Schnellaktionen, nur sichtbar, wenn man sie sucht.
@@ -579,8 +586,6 @@ impl Assistant {
             }
             None => Vec::new(),
         };
-        let input_id = egui::Id::unique("ai-input");
-        let focused = cui.memory(|m| m.has_focus(input_id));
         let menu_open = focused && !matches.is_empty();
         if menu_open {
             self.cmd_sel = self.cmd_sel.min(matches.len() - 1);
@@ -604,7 +609,7 @@ impl Assistant {
             }
         }
         if menu_open {
-            if let Some(i) = command_menu(ui, &p, &matches, self.cmd_sel, pos2(compose.left() + 10.0, compose.top() - 4.0), compose.width() - 20.0) {
+            if let Some(i) = command_menu(ui, &p, &matches, self.cmd_sel, pos2(boxr.left(), boxr.top() - 4.0), boxr.width()) {
                 actions.push(Action::Command(matches[i].1.clone()));
             }
         }
@@ -612,10 +617,10 @@ impl Assistant {
             .id(input_id)
             .desired_rows(3)
             .desired_width(f32::INFINITY)
-            .hint_text("Frag etwas … oder / für Befehle")
+            .hint_text("Frage etwas … oder tippe / für Befehle")
             .font(theme::body(13.0))
-            .margin(egui::Margin::symmetric(8, 6))
-            .background_color(p.paper);
+            .margin(egui::Margin::symmetric(4, 2))
+            .frame(egui::Frame::NONE);
         let tresp = cui.add(te);
         if self.focus_input {
             tresp.request_focus();
@@ -638,8 +643,8 @@ impl Assistant {
             let (nr, nresp) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
             let enabled = !self.messages.is_empty();
             let nresp = nresp.tip("Neuer Chat (der bisherige Verlauf wird gelöscht)");
-            ui.painter().rect_filled(nr, 0.0, p.paper);
-            rect_stroke_inside(ui.painter(), nr, 1.0, if enabled && nresp.hovered() { p.accent } else { p.divider });
+            ui.painter().rect_filled(nr, 6.0, if enabled && nresp.hovered() { p.hover } else { p.paper });
+            ui.painter().rect_stroke(nr, 6.0, egui::Stroke::new(1.0, p.control()), egui::StrokeKind::Inside);
             let pc = if !enabled { p.dim.gamma_multiply(0.4) } else if nresp.hovered() { p.text } else { p.dim };
             let c = nr.center();
             ui.painter().line_segment([c - vec2(5.0, 0.0), c + vec2(5.0, 0.0)], egui::Stroke::new(1.5, pc));
@@ -693,7 +698,7 @@ impl Assistant {
                 actions.push(Action::SetActive(id));
             }
         }
-        let used = cui.min_rect().height() + 16.0;
+        let used = cui.min_rect().height() + 32.0;
         if (used - self.compose_h).abs() > 0.5 {
             self.compose_h = used.clamp(80.0, rect.height() * 0.6);
             ctx.request_repaint();
@@ -737,11 +742,11 @@ impl Assistant {
         let f = |font: FontId, color: Color32| egui::TextFormat { font_id: font, color, line_height: Some(19.4), ..Default::default() };
         match page_title {
             Some(t) => {
-                job.append("Frag etwas zu ", 0.0, f(theme::body(12.5), p.dim));
+                job.append("Frage etwas zu ", 0.0, f(theme::body(12.5), p.dim));
                 job.append(t, 0.0, f(theme::bold(12.5), p.dim));
                 job.append(" oder zu all deinen Notizen.", 0.0, f(theme::body(12.5), p.dim));
             }
-            None => job.append("Frag etwas zu deinen Notizen.", 0.0, f(theme::body(12.5), p.dim)),
+            None => job.append("Frage etwas zu deinen Notizen.", 0.0, f(theme::body(12.5), p.dim)),
         }
         job.wrap.max_width = ui.available_width();
         ui.label(job);
@@ -765,18 +770,19 @@ fn mono(size: f32) -> FontId {
 
 fn small_btn(ui: &mut Ui, p: &Palette, label: &str, primary: bool, enabled: bool) -> bool {
     let font = if primary { theme::semibold(12.5) } else { theme::body(12.5) };
-    let g = ui.fonts_mut(|f| f.layout_no_wrap(label.to_string(), font, if primary { Color32::WHITE } else { p.text }));
+    let g = ui.fonts_mut(|f| f.layout_no_wrap(label.to_string(), font, if primary { p.on_btn() } else { p.text }));
     let (r, resp) = ui.allocate_exact_size(vec2(g.size().x + 24.0, 26.0), if enabled { Sense::click() } else { Sense::hover() });
     let hov = enabled && resp.hovered();
     if primary {
-        let fill = if !enabled { p.accent.gamma_multiply(0.45) } else if hov { p.accent600 } else { p.accent };
-        ui.painter().rect_filled(r, 0.0, fill);
+        let fill = if !enabled { p.btn_fill(false).gamma_multiply(0.45) } else { p.btn_fill(hov) };
+        ui.painter().rect_filled(r, theme::R_MD, fill);
     } else {
-        ui.painter().rect_filled(r, 0.0, if hov { p.hover } else { Color32::TRANSPARENT });
-        rect_stroke_inside(ui.painter(), r, 1.0, p.divider);
+        ui.painter().rect_filled(r, theme::R_MD, if hov { p.hover } else { Color32::TRANSPARENT });
+        ui.painter().rect_stroke(r, theme::R_MD, egui::Stroke::new(1.0, p.control()), egui::StrokeKind::Inside);
     }
     let gs = g.size();
-    ui.painter().galley(r.center() - gs / 2.0, g, Color32::WHITE);
+    ui.painter().galley(r.center() - gs / 2.0, g, Color32::PLACEHOLDER);
+    super::widgets::focus_ring(ui, &resp, r, theme::R_MD, p);
     enabled && resp.clicked()
 }
 
@@ -875,7 +881,7 @@ fn msg_ui(ui: &mut Ui, p: &Palette, m: &Msg, open: &mut HashSet<String>, actions
         let w = ui.available_width();
         let g = ui.fonts_mut(|f| f.layout(t, theme::semibold(13.0), p.text, w - 18.0 - 2.0));
         let (r, _) = ui.allocate_exact_size(vec2(w, g.size().y + 12.0), Sense::hover());
-        ui.painter().rect_filled(r, 0.0, p.accent_tint);
+        ui.painter().rect_filled(r, theme::R_SM, p.accent_tint);
         ui.painter().rect_filled(Rect::from_min_size(r.min, vec2(2.0, r.height())), 0.0, p.accent);
         ui.painter().galley(pos2(r.left() + 11.0, r.top() + 6.0), g, p.text);
         return;
@@ -902,7 +908,7 @@ fn msg_ui(ui: &mut Ui, p: &Palette, m: &Msg, open: &mut HashSet<String>, actions
             let g = ui.fonts_mut(|f| f.layout(msg, theme::body(11.5), p.dim, w - 18.0 - btn_w));
             let (r, _) = ui.allocate_exact_size(vec2(w, (g.size().y + 10.0).max(26.0)), Sense::hover());
             if !c.undone {
-                ui.painter().rect_filled(r, 0.0, p.accent_tint);
+                ui.painter().rect_filled(r, theme::R_SM, p.accent_tint);
             }
             ui.painter().rect_filled(Rect::from_min_size(r.min, vec2(2.0, r.height())), 0.0, if c.undone { p.divider } else { p.accent });
             ui.painter().galley(pos2(r.left() + 10.0, r.center().y - g.size().y / 2.0), g, p.dim);
@@ -942,7 +948,7 @@ fn tool_row(ui: &mut Ui, p: &Palette, run: &ToolRun, is_open: bool, actions: &mu
     put(ui.painter(), lg, pos2(r.left() + 20.0, r.center().y), Align2::LEFT_CENTER);
     let ngs = ng.size();
     ui.painter().galley(pos2(nx, r.center().y - ngs.y / 2.0), ng, p.dim);
-    text(ui, ui.painter(), pos2(r.right() - 6.0 - cw / 2.0, r.center().y), Align2::CENTER_CENTER, chev, theme::body(9.0), fg);
+    text(ui, ui.painter(), pos2(r.right() - 6.0 - cw / 2.0, r.center().y), Align2::CENTER_CENTER, chev, theme::body(11.0), fg);
     if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
         actions.push(Action::ToggleTool(run.id.clone()));
     }
@@ -968,11 +974,11 @@ fn tool_row(ui: &mut Ui, p: &Palette, run: &ToolRun, is_open: bool, actions: &mu
                         });
                     };
                     if !run.detail.is_empty() {
-                        cap(ui, "gefragt");
+                        cap(ui, "Anfrage");
                         pre(ui, &run.detail);
                     }
-                    cap(ui, if run.ok == Some(false) { "Fehler" } else { "bekommen" });
-                    let body = run.result.clone().unwrap_or_else(|| if run.ok.is_none() { "läuft …".into() } else { run.summary.clone() });
+                    cap(ui, if run.ok == Some(false) { "Fehler" } else { "Ergebnis" });
+                    let body = run.result.clone().unwrap_or_else(|| if run.ok.is_none() { "Läuft …".into() } else { run.summary.clone() });
                     pre(ui, &body);
                     ui.add_space(4.0);
                 });
@@ -989,7 +995,7 @@ fn confirm_card(ui: &mut Ui, p: &Palette, pending: &Pending, actions: &mut Vec<A
     egui::Frame::new().fill(p.paper).stroke(egui::Stroke::new(1.0, p.accent)).shadow(shadow).inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
         ui.set_width(w - 26.0);
         ui.spacing_mut().item_spacing.y = 3.0;
-        ui.label(egui::RichText::new(format!("Der Assistent möchte „{}\" ändern:", pending.title)).font(theme::semibold(13.0)).color(p.text));
+        ui.label(egui::RichText::new(format!("Der Assistent möchte „{}“ ändern:", pending.title)).font(theme::semibold(13.0)).color(p.text));
         ui.add_space(3.0);
         for item in pending.items.iter().take(12) {
             let color = match item.chars().next() {
@@ -1171,7 +1177,7 @@ fn command_menu(ui: &mut Ui, p: &Palette, items: &[(&'static str, String)], sel:
                     let (r, resp) = ui.allocate_exact_size(vec2(w - 8.0, 40.0), Sense::click());
                     let active = i == sel || resp.hovered();
                     if active {
-                        ui.painter().rect_filled(r, 0.0, p.accent_tint);
+                        ui.painter().rect_filled(r, theme::R_SM, p.accent_tint);
                     }
                     text(ui, ui.painter(), pos2(r.left() + 10.0, r.top() + 12.0), Align2::LEFT_CENTER, &format!("/{}", label.to_lowercase()), theme::semibold(12.5), if active { p.accent700 } else { p.text });
                     let g = galley_elided(ui, prompt, theme::body(11.0), p.dim, r.width() - 20.0);
