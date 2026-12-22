@@ -183,10 +183,10 @@ impl LinkPicker {
             // Eingabe
             let ir = Rect::from_min_size(card.min + vec2(15.0, 1.0 + 12.0), vec2(w - 30.0, 22.5));
             let hint = if self.label.is_empty() {
-                "Seite suchen oder Webadresse einfügen, z. B. studium/analysis oder https://…".to_string()
+                crate::i18n::tr("Seite suchen oder Webadresse einfügen, z. B. studium/analysis oder https://…").into_owned()
             } else {
                 let l: String = self.label.chars().take(40).collect();
-                format!("„{}{}“ verknüpfen mit einer Seite oder https://…", l, if self.label.chars().count() > 40 { "…" } else { "" })
+                crate::i18n::tr(&format!("„{}{}“ verknüpfen mit einer Seite oder https://…", l, if self.label.chars().count() > 40 { "…" } else { "" })).into_owned()
             };
             let resp = ui.put(
                 ir,
@@ -218,8 +218,8 @@ impl LinkPicker {
                         if i == self.index {
                             ui.painter().rect_filled(r.shrink2(egui::vec2(4.0, 0.0)), 7.0, p.accent_tint);
                         }
-                        let (icon, name, trail) = match row {
-                            Row::Url(u) => ("Link", "Webadresse einfügen".to_string(), u.clone()),
+                        let (icon, name, trail, translate_name) = match row {
+                            Row::Url(u) => ("Link", crate::i18n::tr("Webadresse einfügen").into_owned(), u.clone(), true),
                             Row::Target(t) => (
                                 match t.kind {
                                     "page" => "Page",
@@ -228,14 +228,19 @@ impl LinkPicker {
                                 },
                                 t.name.clone(),
                                 t.trail.clone(),
+                                false,
                             ),
                         };
                         env.icons.paint(ui.painter(), icon, pos2(r.left() + 14.0 + 7.5, r.center().y), 15.0, p.dim);
                         let tx = r.left() + 14.0 + 15.0 + 10.0;
                         let tw = r.right() - 14.0 - tx;
-                        let g = galley_elided(ui, &name, theme::semibold(14.0), p.text, tw);
+                        let g = if translate_name {
+                            galley_elided(ui, &name, theme::semibold(14.0), p.text, tw)
+                        } else {
+                            galley_elided_raw(ui, &name, theme::semibold(14.0), p.text, tw)
+                        };
                         put(ui.painter(), g, pos2(tx, r.top() + 8.0 + 10.5), Align2::LEFT_CENTER);
-                        let g = galley_elided(ui, &trail, theme::body(11.5), p.dim, tw);
+                        let g = galley_elided_raw(ui, &trail, theme::body(11.5), p.dim, tw);
                         put(ui.painter(), g, pos2(tx, r.top() + 8.0 + 21.0 + 8.6), Align2::LEFT_CENTER);
                         if rr.clicked() {
                             chosen = Some(i);

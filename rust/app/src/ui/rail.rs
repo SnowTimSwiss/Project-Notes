@@ -96,6 +96,8 @@ const MENU_ROW_H: f32 = 26.0;
 /// Gefährliche Einträge (Löschen, Papierkorb) lösen auch mit Entf oder Rücktaste aus, solange
 /// das Menü offen ist: Rechtsklick, ⌫, Enter.
 pub fn menu_item(ui: &mut Ui, label: &str, danger: bool, p: &theme::Palette) -> bool {
+    let label = crate::i18n::tr(label);
+    let label = &*label;
     let font = theme::body(13.0);
     let g = ui.fonts_mut(|f| f.layout_no_wrap(label.to_string(), font.clone(), p.text));
     let key_w = if danger { 22.0 } else { 0.0 };
@@ -160,6 +162,8 @@ impl PnMenu for egui::Response {
             ui.set_width(w);
             ui.spacing_mut().item_spacing.y = 0.0;
             if let Some(t) = title {
+                let t = crate::i18n::tr(t);
+                let t = &*t;
                 let (r, _) = ui.allocate_exact_size(egui::vec2(w, 24.0), Sense::hover());
                 let g = ui.fonts_mut(|f| {
                     let mut job = egui::text::LayoutJob::simple_singleline(t.to_string(), theme::bold(11.5), p.dim);
@@ -190,7 +194,7 @@ pub fn color_menu(ui: &mut Ui, current: Option<&str>, p: &theme::Palette) -> Opt
     menu_need(ui, 12.0 * 2.0 + per_row as f32 * SW + (per_row - 1) as f32 * GAP);
     let w = ui.available_width().max(MENU_MIN_W);
     let (head, _) = ui.allocate_exact_size(egui::vec2(w, 20.0), Sense::hover());
-    ui.painter().text(egui::pos2(head.left() + 12.0, head.bottom() - 4.0), egui::Align2::LEFT_BOTTOM, "Farbe", theme::body(11.0), p.dim);
+    ui.painter().text(egui::pos2(head.left() + 12.0, head.bottom() - 4.0), egui::Align2::LEFT_BOTTOM, &*crate::i18n::tr("Farbe"), theme::body(11.0), p.dim);
     let (area, _) = ui.allocate_exact_size(egui::vec2(w, rows as f32 * (SW + GAP) + 4.0), Sense::hover());
     for (i, c) in COLORS.iter().enumerate() {
         let col = theme::parse_css_color(c).unwrap_or(Color32::GRAY);
@@ -329,7 +333,7 @@ impl Rail {
         if st.spaces.is_empty() {
             let r = rect.shrink2(egui::vec2(RAIL_X0, 18.0));
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r));
-            child.label(egui::RichText::new("Noch kein Speicherort eingerichtet.").color(p.dim));
+            child.label(egui::RichText::new(crate::i18n::tr("Noch kein Speicherort eingerichtet.").into_owned()).color(p.dim));
             child.add_space(8.0);
             if super::widgets::primary_btn(&mut child, &p, "Ordner hinzufügen", 13.0, 32.0).clicked() {
                 env.pick_space = true;
@@ -337,7 +341,7 @@ impl Rail {
             child.add_space(14.0);
             child.label(
                 egui::RichText::new(
-                    "Tipp: Ein synchronisierter Ordner hält deine Notizen auf allen Geräten aktuell. Du kannst auch mehrere Ordner einrichten.",
+                    crate::i18n::tr("Tipp: Ein synchronisierter Ordner hält deine Notizen auf allen Geräten aktuell. Du kannst auch mehrere Ordner einrichten.").into_owned(),
                 )
                 .size(12.0)
                 .color(p.dim),
@@ -437,7 +441,7 @@ impl Rail {
                     self.renaming_space = None;
                 }
             } else {
-                let g = galley_spaced(ui, &sp.name.to_uppercase(), theme::body(11.5), dim, 0.08);
+                let g = galley_spaced_raw(ui, &sp.name.to_uppercase(), theme::body(11.5), dim, 0.08);
                 let r = put(&painter, g, pos2(x0 + 50.0, row.center().y), Align2::LEFT_CENTER);
                 if !sp.available {
                     text(ui, &painter, pos2(r.right() + 6.0, row.center().y), Align2::LEFT_CENTER, "nicht erreichbar", egui::FontId::new(11.0, egui::FontFamily::Name(theme::ITALIC.into())), Color32::from_rgb(0xb4, 0x53, 0x09));
@@ -568,7 +572,7 @@ impl Rail {
                 }
             }
         } else {
-            let g = galley_elided(ui, &nb.name, theme::semibold(14.0), p.text, x1 - 16.0 - (x0 + 53.0));
+            let g = galley_elided_raw(ui, &nb.name, theme::semibold(14.0), p.text, x1 - 16.0 - (x0 + 53.0));
             put(painter, g, pos2(x0 + 53.0, row.center().y), Align2::LEFT_CENTER);
         }
         if resp.drag_started() {
@@ -762,7 +766,7 @@ impl Rail {
             } else {
                 let font = if current { theme::semibold(13.0) } else { theme::body(13.0) };
                 let right = if has_children { 38.0 } else { 14.0 };
-                let g = galley_elided(ui, &sec.name, font, p.text, x1 - right - nx);
+                let g = galley_elided_raw(ui, &sec.name, font, p.text, x1 - right - nx);
                 put(painter, g, pos2(nx, row.center().y), Align2::LEFT_CENTER);
             }
             if resp.drag_started() {

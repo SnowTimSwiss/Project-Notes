@@ -124,7 +124,7 @@ impl TagsPanel {
                 content_h += 4.0 + 4.0 + 21.0 + 16.5 + 4.0 + 8.0;
                 let mut ls = Vec::new();
                 for e in g {
-                    let t = if e.found.text.is_empty() { "(leer)".to_string() } else { e.found.text.clone() };
+                    let t = if e.found.text.is_empty() { crate::i18n::tr("(leer)").into_owned() } else { e.found.text.clone() };
                     let gal = ui.fonts_mut(|f| f.layout(t, theme::body(14.0), p.text, text_w));
                     content_h += 3.0 + gal.size().y.max(21.0) + 3.0;
                     ls.push(gal);
@@ -197,11 +197,11 @@ impl TagsPanel {
             // Liste
             let list = Rect::from_min_size(pos2(inner.left(), inner.top() + head_h + filters_h), vec2(inner.width(), list_h));
             let msg = if let Some(e) = &self.error {
-                Some(format!("Die Tags konnten nicht gelesen werden: {e}"))
+                Some(crate::i18n::tr(&format!("Die Tags konnten nicht gelesen werden: {e}")).into_owned())
             } else if self.entries.is_none() {
-                Some("Wird gelesen …".to_string())
+                Some(crate::i18n::tr("Wird gelesen …").into_owned())
             } else if empty {
-                Some(if self.filter == "open" { "Keine offenen Aufgaben. Mit Strg+1 wird eine Zeile im Textblock zur Aufgabe.".to_string() } else { "Nichts mit diesem Tag gefunden.".to_string() })
+                Some(crate::i18n::tr(if self.filter == "open" { "Keine offenen Aufgaben. Mit Strg+1 wird eine Zeile im Textblock zur Aufgabe." } else { "Nichts mit diesem Tag gefunden." }).into_owned())
             } else {
                 None
             };
@@ -220,9 +220,9 @@ impl TagsPanel {
                         if presp.hovered() {
                             ui.painter().rect_filled(pr, 7.0, p.hover);
                         }
-                        let tg = galley_elided(ui, &g[0].title, theme::semibold(14.0), p.text, pr.width() - 28.0);
+                        let tg = galley_elided_raw(ui, &g[0].title, theme::semibold(14.0), p.text, pr.width() - 28.0);
                         put(ui.painter(), tg, pos2(pr.left() + 14.0, pr.top() + 4.0 + 10.5), Align2::LEFT_CENTER);
-                        let trail = galley_elided(ui, &format!("{} / {}", g[0].notebook, g[0].section), theme::body(11.0), p.dim, pr.width() - 28.0);
+                        let trail = galley_elided_raw(ui, &format!("{} / {}", g[0].notebook, g[0].section), theme::body(11.0), p.dim, pr.width() - 28.0);
                         put(ui.painter(), trail, pos2(pr.left() + 14.0, pr.top() + 4.0 + 21.0 + 8.25), Align2::LEFT_CENTER);
                         if presp.clicked() {
                             go = Some(g[0].file.clone());

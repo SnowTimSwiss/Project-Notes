@@ -4,6 +4,7 @@
 mod ai;
 mod audio;
 mod dialogs;
+mod i18n;
 mod assets;
 mod ink;
 mod instance;

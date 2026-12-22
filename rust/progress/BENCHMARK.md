@@ -1,95 +1,93 @@
-# Rust-Fassung gegen Electron 26.8.3 (Stand 11.12.2026)
+# Rust version vs. Electron 26.8.3 (as of 2026-12-11)
 
-Gemessen in einem Linux-Container (4 Kerne) unter Xvfb **ohne GPU**: beide Fassungen zeichnen
-mit Mesa/llvmpipe in Software. Electron 44 aus dem Repository (`electron-vite build`), Rust als
-Release-Build. Dieselbe Testseite für beide: 8 Textblöcke, 400 Striche mit je 80 Punkten,
-3 PDF-Seiten, ein SVG-Bild, eine Aufnahme (`bench/mkvault.py`). Startwerte sind Mediane aus
-5 Läufen, alles andere aus 3.
+Measured in a Linux container (4 cores) under Xvfb **without a GPU**: both versions render in
+software using Mesa/llvmpipe. Electron 44 from the repository (`electron-vite build`), Rust as a
+release build. Both use the same test page: 8 text blocks, 400 strokes with 80 points each,
+3 PDF pages, one SVG image, and one recording (`bench/mkvault.py`). Startup figures are medians
+of 5 runs; all others are medians of 3.
 
 | | Rust | Electron | |
 |---|---:|---:|---|
-| Fenster erscheint nach dem Start | 35 ms¹ | 200 ms | 5–6× schneller |
-| Oberfläche fertig gezeichnet | 395 ms¹ | 509 ms | ~20 % schneller |
-| Testseite öffnen bis zum fertigen Bild | 374 ms | 303 ms | gleich auf (Messraster ~80 ms) |
-| Arbeitsspeicher (PSS, ganzer Prozessbaum) mit offener Seite | 192 MB | 396 MB | halb so viel |
-| Prozesse | 1 | 6 | |
-| CPU im Leerlauf | 0,1–0,2 % | 0,0 % | beide praktisch null |
-| CPU-Zeit für 80 Mausrad-Schritte (ohne GPU) | 36,5 s | 2,4 s | **Rust 15× mehr**, siehe unten |
-| deb-Paket | 8,4 MB | 128,6 MB | 15× kleiner |
-| installiert (deb) | 28,7 MB | 393 MB | 14× kleiner |
-| AppImage | 12,0 MB | 161,7 MB | 13× kleiner |
-| rpm | 12,1 MB | 106,4 MB | 9× kleiner |
+| Window appears after launch | 35 ms¹ | 200 ms | 5–6× faster |
+| Interface fully drawn | 395 ms¹ | 509 ms | ~20% faster |
+| Open test page until fully rendered | 374 ms | 303 ms | about even (measurement granularity ~80 ms) |
+| Memory (PSS, entire process tree) with page open | 192 MB | 396 MB | half as much |
+| Processes | 1 | 6 | |
+| Idle CPU | 0.1–0.2% | 0.0% | negligible for both |
+| CPU time for 80 scroll-wheel steps (no GPU) | 36.5 s | 2.4 s | **Rust uses 15× more**, see below |
+| deb package | 8.4 MB | 128.6 MB | 15× smaller |
+| Installed (deb) | 28.7 MB | 393 MB | 14× smaller |
+| AppImage | 12.0 MB | 161.7 MB | 13× smaller |
+| rpm | 12.1 MB | 106.4 MB | 9× smaller |
 
-¹ Nach dem Start-Umbau (Schriften und Notizbuch-Daten werden in einem eigenen Thread geladen,
-während Fenster und OpenGL entstehen; die Zwischenablage wird erst bei Bedarf geöffnet).
-Vorher 53 / 403 ms im direkten Wechsel-Vergleich (Median aus 8), in der ersten Messung 62 / 411 ms.
-Mit `PROJECT_NOTES_TRACE_START=1` schreibt die App die Zeitpunkte der Startschritte auf stderr:
-erstes Bild gezeigt nach ~210–250 ms, davon ~60 ms OpenGL-Aufbau und ~60 ms Puffertausch –
-beides fast nur Software-OpenGL (llvmpipe) dieses Testrechners; mit einer (i)GPU fällt das weg.
+¹ After the startup refactor (fonts and notebook data load on a separate thread while the window
+and OpenGL are initialized; the clipboard is opened only when needed). Previously 53 / 403 ms in
+a direct A/B comparison (median of 8), and 62 / 411 ms in the first measurement. With
+`PROJECT_NOTES_TRACE_START=1`, the app prints startup step timings to stderr: the first frame
+appears after ~210–250 ms, including ~60 ms for OpenGL initialization and ~60 ms for buffer
+swap—both mostly due to this machine's software OpenGL (llvmpipe); a GPU removes that overhead.
 
-Die Electron-Paketgrössen stammen aus dem Release v26.8.3. Den Windows-Installer der Rust-Fassung
-gibt es erst nach dem ersten Release-Lauf; das Programm allein ist unter Linux 29 MB gross.
+Electron package sizes are from release v26.8.3. The Rust Windows installer will be available
+after its first release run; the program alone is 29 MB on Linux.
 
-## Viel Geschriebenes
+## Heavy writing workload
 
-Stress-Seite aus `bench/mkheavy.py`: 12 000 Striche mit Druck (420 000 Punkte, etwa 28 A4-Seiten
-Handschrift, gespeichert wie von der App in 48 Häppchen unter `.strokes/`) und 120 Textblöcke.
-`bench/heavy.sh` misst mit `PROJECT_NOTES_TRACE_FRAMES=1` die Zeit, die die App pro Bild selbst
-braucht (Oberfläche aufbauen, zerlegen, GL-Befehle absetzen; ohne Puffertausch):
+Stress-test page from `bench/mkheavy.py`: 12,000 pressure-sensitive strokes (420,000 points,
+about 28 A4 pages of handwriting, stored as the app does in 48 chunks under `.strokes/`) and
+120 text blocks. With `PROJECT_NOTES_TRACE_FRAMES=1`, `bench/heavy.sh` measures the time the app
+itself spends per frame (building the interface, tessellating, issuing GL commands; excluding
+buffer swap):
 
-| App-Zeit pro Bild (Median / 95 %) | vorher | jetzt |
+| App time per frame (median / 95th percentile) | Before | After |
 |---|---:|---:|
-| Scrollen | 29,0 / 35,2 ms | 4,9 / 6,2 ms |
-| Zoomen | 33,3 / 49,5 ms | 4,4 / 22,1 ms |
-| Schreiben mit der Maus | 27,7 / 38,1 ms | 1,9 / 2,9 ms |
-| Seite öffnen (Einlesen + Zerlegen + Hochladen) | ≈ 160 + 440 + 110 ms | ≈ 60 + 120 + 80 ms |
+| Scrolling | 29.0 / 35.2 ms | 4.9 / 6.2 ms |
+| Zooming | 33.3 / 49.5 ms | 4.4 / 22.1 ms |
+| Writing with the mouse | 27.7 / 38.1 ms | 1.9 / 2.9 ms |
+| Open page (read + tessellate + upload) | ≈ 160 + 440 + 110 ms | ≈ 60 + 120 + 80 ms |
 
-Was sich geändert hat, ohne dass sich am Bild etwas ändert (alt und neu sind an mehreren
-Scrollpositionen pixelgleich):
+What changed without affecting the rendered image (the old and new versions are pixel-identical
+at several scroll positions):
 
-- **Nur sichtbare Striche zeichnen.** Vorher ging in jedem Bild der ganze Vertex-Puffer an die
-  GPU, auch alles ausserhalb des Fensters. Jetzt kennt der Renderer den Rahmen jedes Strichs und
-  zeichnet nur die Index-Bereiche, die ins Bild ragen, in derselben Reihenfolge.
-- **Tinten-Häppchen direkt einlesen** statt über `serde_json::Value` (etwa dreimal so schnell).
-  Ist ein Strich kaputt, liest die App das Häppchen wie bisher tolerant und lässt nur ihn weg.
-- **Striche beim Öffnen auf alle Kerne verteilt zerlegen**, mit einem Zerleger pro Thread.
-  Unveränderte Striche erkennt der Cache jetzt am selben `Arc`, ohne alle Punkte neu zu hashen.
+- **Draw only visible strokes.** Previously, every frame sent the entire vertex buffer to the GPU,
+  including content outside the window. The renderer now tracks each stroke's bounds and draws
+  only the index ranges visible on screen, in the same order.
+- **Read ink chunks directly** instead of going through `serde_json::Value` (about three times
+  faster). If a stroke is corrupt, the app still tolerates the chunk and skips only that stroke.
+- **Tessellate strokes across all cores when opening a page**, with one tessellator per thread.
+  The cache now identifies unchanged strokes by the same `Arc`, without hashing every point again.
 
-Zum Vergleich mit Electron auf derselben Seite (CPU-Sekunden, ganzer Prozessbaum, ohne GPU):
-Öffnen 0,9 / 0,6 s, Scrollen 35,9 / 2,1 s, Schreiben 11,4 / 3,9 s, Speicher 497 / 627 MB. Das
-ist dasselbe Bild wie im Abschnitt unten: Die Summe ist fast ganz Software-OpenGL für das ganze
-Fenster in jedem Bild (die Rust-Fassung zeichnet jetzt auch mehr Bilder pro Sekunde, weil jedes
-billiger ist). Mit einer GPU, auch einer iGPU, bleiben davon die 2–5 ms App-Zeit pro Bild.
+For comparison, Electron on the same page (CPU seconds, entire process tree, no GPU): opening
+0.9 / 0.6 s, scrolling 35.9 / 2.1 s, writing 11.4 / 3.9 s, memory 497 / 627 MB. This matches the
+section below: nearly all of the total is software OpenGL rendering the whole window every frame
+(the Rust version now also draws more frames per second because each one is cheaper). With a GPU,
+even an integrated one, app time remains at 2–5 ms per frame.
 
-## Scrollen ohne GPU
+## Scrolling without a GPU
 
-Ohne Grafikkarte ist die Rust-Fassung beim Scrollen und Zoomen deutlich teurer. Die Zeit liegt zu
-95 % in den llvmpipe-Threads von Mesa, also in der Software-Nachbildung der GPU, nicht im
-Programm (das Programm selbst braucht 0,8 s). Mit einer fast leeren Seite ist es genauso teuer,
-und ohne Multisampling ändert sich nichts. Es liegt also an der Bildwiederholung: egui zeichnet
-in jedem Bild das ganze Fenster neu und rendert während des Scrollens durchgehend, Chromium
-zeichnet nur die geänderten Kacheln.
+Without a graphics card, the Rust version uses significantly more CPU while scrolling and zooming.
+95% of the time is spent in Mesa's llvmpipe threads (the software GPU), not in the app itself
+(which takes 0.8 s). An almost empty page costs just as much, and disabling multisampling makes no
+difference. The cause is full-frame redraw: egui redraws the entire window on every frame and
+renders continuously while scrolling, whereas Chromium redraws only changed tiles.
 
-Mit einer echten GPU kostet das kaum etwas. Ohne GPU, also in virtuellen Maschinen, über
-Remote-Desktop oder mit Windows' „Microsoft Basic Render Driver“, hat die Rust-Fassung dagegen
-spürbar mehr Last. Gegenmittel wären: nur die geänderten Bereiche neu zeichnen oder die
-Bildrate bei Software-Rendering begrenzen.
+With a real GPU, this is negligible. Without one—in virtual machines, over Remote Desktop, or with
+Windows' “Microsoft Basic Render Driver”—the Rust version has noticeably higher load. Possible
+mitigations: redraw only changed regions or limit the frame rate during software rendering.
 
-Nicht gemessen, weil es in diesem Container nicht geht: echte GPU, Windows, Stiftlatenz.
+Not measured because this container cannot test them: a real GPU, Windows, and pen latency.
 
-## Selbst messen
+## Measure it yourself
 
 ```bash
 export BENCH_DIR=/tmp/pn-bench; mkdir -p $BENCH_DIR
-node rust/progress/bench/mkpdf.js $BENCH_DIR/skript.pdf     # braucht Playwright
+node rust/progress/bench/mkpdf.js $BENCH_DIR/script.pdf     # requires Playwright
 python3 rust/progress/bench/mkvault.py
 Xvfb :99 -screen 0 1400x900x24 &
-rust/progress/bench/start.sh rust      # ms bis Fenster, ms bis Oberfläche
-rust/progress/bench/run.sh rust        # Fenster, Seite öffnen, PSS MB, CPU % Leerlauf, Prozesse
-rust/progress/bench/scroll.sh rust     # CPU-Sekunden für 80 Mausrad-Schritte
-rust/progress/bench/heavy.sh           # Stress-Seite: App-Zeit pro Bild je Phase (legt sie selbst an)
+rust/progress/bench/start.sh rust      # ms to window, ms to interface
+rust/progress/bench/run.sh rust        # window, open page, PSS MB, idle CPU %, processes
+rust/progress/bench/scroll.sh rust     # CPU seconds for 80 scroll-wheel steps
+rust/progress/bench/heavy.sh           # stress page: app time per frame and phase (creates it)
 ```
 
-Für Electron dasselbe mit `electron` (vorher `npm ci && npx electron-vite build`). Die
-Bildschirmfotos `13-bench-rust.png` und `13-bench-electron.png` zeigen die Testseite in beiden
-Fassungen.
+For Electron, run the same commands with `electron` (first run `npm ci && npx electron-vite build`).
+The screenshots `13-bench-rust.png` and `13-bench-electron.png` show the test page in both versions.

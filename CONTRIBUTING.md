@@ -11,8 +11,9 @@ issue first so we can agree on an approach before you put a lot of work in.
   deb, rpm, Flatpak, Nix, Windows) and the app version.
 - **Suggest features:** open a feature request and describe the problem you want solved, not
   only the solution you have in mind.
-- **Translations:** the interface is German only for now. If you'd like to help with English or
-  another language, please open an issue first so we can agree on how to set up i18n.
+- **Translations:** the interface is available in English and German. Contributions to either
+  translation, or to adding another language, are welcome. Please open an issue before starting
+  a new language so we can coordinate.
 - **Code and docs:** pull requests are welcome, especially for issues we've already talked
   about.
 

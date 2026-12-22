@@ -126,10 +126,10 @@ pub fn results_popup(ui: &Ui, env: &Env, st: &State, anchor: Rect, searcher: &Se
                         }
                         let x = r.left() + pad;
                         let mut y = r.top() + 8.0;
-                        let g = galley_elided(ui, &hitr.title, theme::semibold(14.0), p.text, r.width() - 2.0 * pad);
+                        let g = galley_elided_raw(ui, &hitr.title, theme::semibold(14.0), p.text, r.width() - 2.0 * pad);
                         put(ui.painter(), g, pos2(x, y + 10.5), Align2::LEFT_CENTER);
                         y += 21.0;
-                        let g = galley_elided(ui, &format!("{} › {}", hitr.notebook, hitr.section), theme::body(11.0), p.dim, r.width() - 2.0 * pad);
+                        let g = galley_elided_raw(ui, &format!("{} › {}", hitr.notebook, hitr.section), theme::body(11.0), p.dim, r.width() - 2.0 * pad);
                         put(ui.painter(), g, pos2(x, y + 8.25), Align2::LEFT_CENTER);
                         y += 16.5;
                         if !hitr.snippet.is_empty() {

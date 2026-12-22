@@ -537,19 +537,23 @@ impl State {
         self.spaces.iter().map(|s| SpaceEntry { id: s.id.clone(), name: s.name.clone(), path: s.path.clone() }).collect()
     }
 
-    pub fn add_space(&mut self, path: std::path::PathBuf) {
+    pub fn add_space(&mut self, path: std::path::PathBuf) -> Result<(), String> {
         let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Speicherort".into());
         let mut entries = self.space_entries();
         let p = path.to_string_lossy().to_string();
         if entries.iter().any(|e| e.path == p) {
             self.set_notice("Dieser Ordner ist bereits als Speicherort eingerichtet.", None);
-            return;
+            return Ok(());
         }
-        let _ = Vault::init_space(&path);
+        if !path.is_dir() {
+            return Err("Der ausgewählte Pfad ist kein Ordner.".into());
+        }
+        Vault::init_space(&path).map_err(|e| e.to_string())?;
         entries.push(SpaceEntry { id: new_id(), name, path: p });
         self.settings.set_space_entries(&entries);
         self.vault.configure_spaces(&entries);
         self.refresh_tree();
+        Ok(())
     }
 
     pub fn rename_space(&mut self, id: &str, name: &str) {

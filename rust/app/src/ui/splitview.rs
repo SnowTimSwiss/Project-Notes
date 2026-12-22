@@ -2,7 +2,7 @@
 
 use super::pdf::{self, PdfPages};
 use super::theme::{self, Palette};
-use super::widgets::{galley_elided, ghost_btn, hline, put};
+use super::widgets::{galley_elided_raw, ghost_btn, hline, put, Tip};
 use egui::{pos2, vec2, Align, Align2, Rect, Sense, TextureHandle, Ui};
 use pn_core::vault::Vault;
 
@@ -89,20 +89,20 @@ impl SplitView {
         const HEAD: f32 = 36.0;
         let head = Rect::from_min_size(rect.min, vec2(rect.width(), HEAD));
         let mut hui = ui.new_child(egui::UiBuilder::new().max_rect(head.shrink2(vec2(8.0, 4.0))).layout(egui::Layout::right_to_left(Align::Center)));
-        if ghost_btn(&mut hui, p, "✕", 13.0, 26.0, true).on_hover_text("Schliessen").clicked() {
+        if ghost_btn(&mut hui, p, "✕", 13.0, 26.0, true).tip("Schliessen").clicked() {
             action = Action::Close;
         }
         if ghost_btn(&mut hui, p, "Im Programm öffnen", 12.0, 26.0, true).clicked() {
             action = Action::External;
         }
-        if ghost_btn(&mut hui, p, "+", 13.0, 26.0, true).on_hover_text("Vergrössern (Strg+Mausrad)").clicked() {
+        if ghost_btn(&mut hui, p, "+", 13.0, 26.0, true).tip("Vergrössern (Strg+Mausrad)").clicked() {
             v.zoom = (v.zoom * 1.25).min(6.0);
         }
-        if ghost_btn(&mut hui, p, "−", 13.0, 26.0, true).on_hover_text("Verkleinern").clicked() {
+        if ghost_btn(&mut hui, p, "−", 13.0, 26.0, true).tip("Verkleinern").clicked() {
             v.zoom = (v.zoom / 1.25).max(0.3);
         }
         let used = hui.min_rect().left();
-        let g = galley_elided(ui, &v.name, theme::semibold(13.0), p.text, (used - rect.left() - 20.0).max(40.0));
+        let g = galley_elided_raw(ui, &v.name, theme::semibold(13.0), p.text, (used - rect.left() - 20.0).max(40.0));
         put(ui.painter(), g, pos2(rect.left() + 12.0, head.center().y), Align2::LEFT_CENTER);
         hline(ui.painter(), rect.left(), rect.right(), head.bottom(), 1.0, p.divider);
 

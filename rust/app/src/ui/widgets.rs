@@ -9,6 +9,11 @@ use std::sync::Arc;
 
 /// Text mit Laufweite (CSS `letter-spacing`, in em).
 pub fn galley_spaced(ui: &Ui, text: &str, font: FontId, color: Color32, spacing_em: f32) -> Arc<Galley> {
+    galley_spaced_raw(ui, &crate::i18n::tr(text), font, color, spacing_em)
+}
+
+/// Wie [`galley_spaced`], aber ohne Übersetzung (für Nutzerinhalte wie Namen und Titel).
+pub fn galley_spaced_raw(ui: &Ui, text: &str, font: FontId, color: Color32, spacing_em: f32) -> Arc<Galley> {
     let mut job = LayoutJob::default();
     let spacing = font.size * spacing_em;
     job.append(text, 0.0, TextFormat { font_id: font, color, extra_letter_spacing: spacing, ..Default::default() });
@@ -16,12 +21,22 @@ pub fn galley_spaced(ui: &Ui, text: &str, font: FontId, color: Color32, spacing_
 }
 
 pub fn galley(ui: &Ui, text: &str, font: FontId, color: Color32) -> Arc<Galley> {
+    galley_raw(ui, &crate::i18n::tr(text), font, color)
+}
+
+/// Wie [`galley`], aber ohne Übersetzung (für Nutzerinhalte).
+pub fn galley_raw(ui: &Ui, text: &str, font: FontId, color: Color32) -> Arc<Galley> {
     ui.fonts_mut(|f| f.layout_no_wrap(text.to_string(), font, color))
 }
 
 /// Text in eine Breite kürzen (CSS `text-overflow: ellipsis`).
 pub fn galley_elided(ui: &Ui, text: &str, font: FontId, color: Color32, max_w: f32) -> Arc<Galley> {
-    let g = galley(ui, text, font.clone(), color);
+    galley_elided_raw(ui, &crate::i18n::tr(text), font, color, max_w)
+}
+
+/// Wie [`galley_elided`], aber ohne Übersetzung (für Nutzerinhalte).
+pub fn galley_elided_raw(ui: &Ui, text: &str, font: FontId, color: Color32, max_w: f32) -> Arc<Galley> {
+    let g = galley_raw(ui, text, font.clone(), color);
     if g.size().x <= max_w || max_w <= 0.0 {
         return g;
     }
@@ -42,6 +57,12 @@ pub fn text(ui: &Ui, painter: &Painter, pos: Pos2, align: Align2, s: &str, font:
     put(painter, g, pos, align)
 }
 
+/// Wie [`text`], aber ohne Übersetzung (für Nutzerinhalte wie Namen und Titel).
+pub fn text_raw(ui: &Ui, painter: &Painter, pos: Pos2, align: Align2, s: &str, font: FontId, color: Color32) -> Rect {
+    let g = galley_raw(ui, s, font, color);
+    put(painter, g, pos, align)
+}
+
 pub fn text_spaced(ui: &Ui, painter: &Painter, pos: Pos2, align: Align2, s: &str, font: FontId, color: Color32, em: f32) -> Rect {
     let g = galley_spaced(ui, s, font, color, em);
     put(painter, g, pos, align)
@@ -56,7 +77,7 @@ pub trait Tip {
 
 impl Tip for Response {
     fn tip(self, text: impl AsRef<str>) -> Response {
-        let text = text.as_ref();
+        let text = crate::i18n::tr(text.as_ref()).into_owned();
         if text.is_empty() {
             return self;
         }
@@ -76,6 +97,8 @@ impl Tip for Response {
 
 /// Zeile in einem Aufklappmenü des Menübands (`.rb-menu-item`): beim Überfahren `surface-2`.
 pub fn menu_row(ui: &mut Ui, p: &theme::Palette, label: &str, min_w: f32, h: f32, size: f32) -> bool {
+    let label = crate::i18n::tr(label);
+    let label = &*label;
     let w = ui.available_width().max(min_w);
     let (r, resp) = ui.allocate_exact_size(egui::vec2(w, h), Sense::click());
     if resp.hovered() {
@@ -144,6 +167,8 @@ pub fn chevron(painter: &Painter, center: Pos2, dir: Vec2, size: f32, color: Col
 
 /// Knopf „Neues Notizbuch“ in der Fusszeile: eine ruhige Zeile wie die Einträge darüber.
 pub fn pane_add(ui: &mut Ui, icons: &mut Icons, p: &Palette, rect: Rect, label: &str, id: &str) -> Response {
+    let label = crate::i18n::tr(label);
+    let label = &*label;
     let resp = hit(ui, rect, id);
     let hover = fade(ui.ctx(), resp.id.with("hover"), resp.hovered());
     let painter = ui.painter();
@@ -162,6 +187,7 @@ pub fn pane_add(ui: &mut Ui, icons: &mut Icons, p: &Palette, rect: Rect, label: 
 
 /// Eingeklappte Spalte: schmaler Streifen mit senkrechtem Namen.
 pub fn collapsed_strip(ui: &mut Ui, p: &Palette, rect: Rect, label: &str, right: bool, id: &str) -> Response {
+    let label = crate::i18n::tr(label).into_owned();
     let resp = hit(ui, rect, id);
     let painter = ui.painter();
     // `.pane-collapsed:hover { background: var(--hover-tint-strong) }`: die halbdurchsichtige
@@ -229,6 +255,11 @@ pub fn shadow_sm(painter: &egui::Painter, r: Rect, dark: bool) {
 
 /// Umbrochener Text bis zur Breite `max_w`, zentriert.
 pub fn galley_wrapped(ui: &Ui, text: &str, font: FontId, color: Color32, max_w: f32) -> Arc<Galley> {
+    galley_wrapped_raw(ui, &crate::i18n::tr(text), font, color, max_w)
+}
+
+/// Wie [`galley_wrapped`], aber ohne Übersetzung (für Nutzerinhalte).
+pub fn galley_wrapped_raw(ui: &Ui, text: &str, font: FontId, color: Color32, max_w: f32) -> Arc<Galley> {
     let mut job = LayoutJob::single_section(text.to_string(), TextFormat { font_id: font, color, ..Default::default() });
     job.wrap.max_width = max_w;
     job.halign = egui::Align::Center;
@@ -238,7 +269,8 @@ pub fn galley_wrapped(ui: &Ui, text: &str, font: FontId, color: Color32, max_w: 
 /// `.ghost` / `.select`-Knopf aus dem Electron-CSS: transparent mit Divider-Rand,
 /// beim Hover `--hover-tint` und Rand in Textfarbe.
 pub fn ghost_btn(ui: &mut Ui, p: &Palette, label: &str, size: f32, h: f32, enabled: bool) -> Response {
-    let g = galley(ui, label, theme::body(size), p.text);
+    let label = crate::i18n::tr(label);
+    let g = galley_raw(ui, &label, theme::body(size), p.text);
     let (r, resp) = ui.allocate_exact_size(egui::vec2(g.size().x + 24.0, h), if enabled { Sense::click() } else { Sense::hover() });
     let hov = enabled && resp.hovered();
     ui.painter().rect_filled(r, theme::R_MD, if hov { p.hover } else { p.paper });
@@ -255,7 +287,7 @@ pub fn ghost_btn(ui: &mut Ui, p: &Palette, label: &str, size: f32, h: f32, enabl
 
 /// `.primary`-Knopf: Akzentfläche, beim Hover `--color-accent-600`.
 pub fn primary_btn(ui: &mut Ui, p: &Palette, label: &str, size: f32, h: f32) -> Response {
-    let g = galley(ui, label, theme::bold(size), p.on_btn());
+    let g = galley_raw(ui, &crate::i18n::tr(label), theme::bold(size), p.on_btn());
     let (r, resp) = ui.allocate_exact_size(egui::vec2(g.size().x + 28.0, h), Sense::click());
     ui.painter().rect_filled(r, theme::R_MD, p.btn_fill(resp.hovered()));
     ui.painter().galley(r.center() - g.size() / 2.0, g, p.on_btn());

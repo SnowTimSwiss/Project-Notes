@@ -235,6 +235,7 @@ pub fn dialog(ui: &mut Ui, prompt: &ImportPrompt, p: &Palette, dark: bool) -> Op
 }
 
 fn galley_wrap(ui: &Ui, text: &str, font: egui::FontId, color: Color32, max_w: f32) -> std::sync::Arc<egui::Galley> {
+    let text = crate::i18n::tr(text);
     let mut job = egui::text::LayoutJob::single_section(text.to_string(), egui::TextFormat { font_id: font, color, ..Default::default() });
     job.wrap.max_width = max_w;
     ui.fonts_mut(|f| f.layout_job(job))

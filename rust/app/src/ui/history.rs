@@ -19,18 +19,19 @@ pub fn when(ms: i64) -> String {
     use chrono::TimeZone;
     let Some(d) = chrono::Local.timestamp_millis_opt(ms).single() else { return String::new() };
     let today = chrono::Local::now().date_naive();
+    let de = crate::i18n::lang() == crate::i18n::Lang::De;
     let day = if d.date_naive() == today {
         "Heute".to_string()
     } else if Some(d.date_naive()) == today.pred_opt() {
         "Gestern".to_string()
     } else {
-        d.format("%-d.%-m.%Y").to_string()
+        d.format(if de { "%-d.%-m.%Y" } else { "%m/%d/%Y" }).to_string()
     };
-    format!("{day}, {}", d.format("%H:%M"))
+    format!("{day}, {}", if de { d.format("%H:%M").to_string() } else { d.format("%I:%M %p").to_string() })
 }
 
 fn details(v: &VersionInfo) -> String {
-    let n = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    let n = |n: usize, one: &str, many: &str| format!("{n} {}", crate::i18n::tr(if n == 1 { one } else { many }));
     let mut parts = vec![n(v.elements, "Element", "Elemente")];
     if v.strokes > 0 {
         parts.push(n(v.strokes, "Strich", "Striche"));
@@ -108,9 +109,9 @@ impl HistoryDialog {
                     let restore_r = Rect::from_min_size(pos2(row.right() - 122.0, row.center().y - 14.0), vec2(112.0, 28.0));
                     let copy_r = Rect::from_min_size(pos2(restore_r.left() - 118.0, restore_r.top()), vec2(112.0, 28.0));
                     let max_w = copy_r.left() - row.left() - 24.0;
-                    let g = galley(ui, &when(v.at), theme::semibold(13.5), p.text);
+                    let g = galley_raw(ui, &when(v.at), theme::semibold(13.5), p.text);
                     put(ui.painter(), g, pos2(row.left() + 12.0, row.top() + 9.0), Align2::LEFT_TOP);
-                    let g = galley_elided(ui, &details(v), theme::body(12.0), p.dim, max_w);
+                    let g = galley_elided_raw(ui, &details(v), theme::body(12.0), p.dim, max_w);
                     put(ui.painter(), g, pos2(row.left() + 12.0, row.top() + 29.0), Align2::LEFT_TOP);
                     for (br, label, id) in [(copy_r, "Als Kopie öffnen", "copy"), (restore_r, "Wiederherstellen", "restore")] {
                         let resp = ui.interact(br, ui.scope_id().with((id, &v.file)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -138,7 +139,8 @@ impl HistoryDialog {
         if let Some((version, at)) = copy {
             use chrono::TimeZone;
             let stamp = chrono::Local.timestamp_millis_opt(at).single().map(|d| d.format("%d.%m. %H.%M").to_string()).unwrap_or_default();
-            st.copy_version(&self.file, &version, &format!("{} (Stand {stamp})", self.title));
+            let copy_title = crate::i18n::tr_fmt("{} (Stand {})", &[&self.title, &stamp]);
+            st.copy_version(&self.file, &version, &copy_title);
             open = false;
         }
         open

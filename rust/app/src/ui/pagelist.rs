@@ -45,7 +45,7 @@ impl PageList {
         let trail = if parts.len() > 2 { parts[1..parts.len() - 1].join("  ›  ") } else { String::new() };
         let line = head.top() + if trail.is_empty() { head.height() / 2.0 } else { 38.0 };
         if !trail.is_empty() {
-            let g = galley_elided(ui, &trail, theme::body(11.5), p.dim, head.width() - 60.0);
+            let g = galley_elided_raw(ui, &trail, theme::body(11.5), p.dim, head.width() - 60.0);
             put(&painter, g, pos2(head.left() + 16.0, head.top() + 17.0), Align2::LEFT_CENTER);
         }
         let mut tx = head.left() + 16.0;
@@ -53,7 +53,7 @@ impl PageList {
             painter.circle_filled(pos2(tx + 4.0, line), 4.5, color);
             tx += 17.0;
         }
-        let g = galley_elided(ui, title, theme::semibold(15.0), p.text, head.right() - 16.0 - cw - 10.0 - tx);
+        let g = galley_elided_raw(ui, title, theme::semibold(15.0), p.text, head.right() - 16.0 - cw - 10.0 - tx);
         put(&painter, g, pos2(tx, line), Align2::LEFT_CENTER);
         text(ui, &painter, pos2(head.right() - 14.0, line), Align2::RIGHT_CENTER, &count_s, theme::body(12.0), p.dim);
         let chevron_y = if trail.is_empty() { head.center().y - 14.0 } else { head.top() + 17.0 };
@@ -145,7 +145,7 @@ impl PageList {
                 }
             } else {
                 let font = if current { theme::semibold(13.5) } else { theme::body(13.5) };
-                let g = galley_elided(ui, &pg.title, font, p.text, row.width() - 28.0);
+                let g = galley_elided_raw(ui, &pg.title, font, p.text, row.width() - 28.0);
                 put(&lp, g, pos2(row.left() + 16.0, row.center().y), Align2::LEFT_CENTER);
             }
             if resp.drag_started() && !renaming {

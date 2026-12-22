@@ -1222,7 +1222,7 @@ impl Canvas {
                 painter.rect_filled(r, 0.0, p.paper);
                 rect_stroke_inside(painter, r, 1.0, if selected { p.accent } else if hovered { p.text } else { p.divider });
                 env.icons.paint(painter, "Paperclip", pos2(r.left() + 12.0 * z + 10.0 * z, r.center().y), 20.0 * z, p.accent);
-                let g = galley_elided(ui, &f.name, theme::semibold(13.0 * z), p.text, r.width() - 54.0 * z);
+                let g = galley_elided_raw(ui, &f.name, theme::semibold(13.0 * z), p.text, r.width() - 54.0 * z);
                 put(painter, g, pos2(r.left() + 42.0 * z, r.center().y - 8.0 * z), Align2::LEFT_CENTER);
                 text(ui, painter, pos2(r.left() + 42.0 * z, r.center().y + 9.0 * z), Align2::LEFT_CENTER, &format!("{} · {}", file_ext_label(&f.name), human_size(f.size)), theme::body(11.0 * z), p.dim);
             }
@@ -1235,9 +1235,10 @@ impl Canvas {
                 painter.rect_filled(r, 0.0, p.paper);
                 rect_stroke_inside(painter, r, 1.0, if selected { p.accent } else if hovered { p.text } else { p.divider });
                 env.icons.paint(painter, "Mic", pos2(r.left() + 21.0 * z, r.top() + 19.0 * z), 16.0 * z, p.accent);
-                let created = chrono::DateTime::parse_from_rfc3339(&a.created).map(|d| d.with_timezone(&chrono::Local).format("%d.%m.%Y, %H:%M").to_string()).unwrap_or_default();
-                let head = format!("Aufnahme · {} · {created}", fmt_duration(a.duration));
-                let g = galley_elided(ui, &head, theme::body(12.0 * z), p.dim, r.width() - 47.0 * z);
+                let date_format = if crate::i18n::lang() == crate::i18n::Lang::En { "%m/%d/%Y, %I:%M %p" } else { "%d.%m.%Y, %H:%M" };
+                let created = chrono::DateTime::parse_from_rfc3339(&a.created).map(|d| d.with_timezone(&chrono::Local).format(date_format).to_string()).unwrap_or_default();
+                let head = format!("{} · {} · {created}", crate::i18n::tr("Aufnahme"), fmt_duration(a.duration));
+                let g = galley_elided_raw(ui, &head, theme::body(12.0 * z), p.dim, r.width() - 47.0 * z);
                 put(painter, g, pos2(r.left() + 35.0 * z, r.top() + 19.0 * z), Align2::LEFT_CENTER);
 
                 // Der Player (nachgebaut nach Chromiums <audio controls>).
@@ -2608,7 +2609,7 @@ impl Canvas {
             let name = format!("Aufnahme {when}.{ext}").replace("  ", " ");
             if let Some(src) = src {
                 std::thread::spawn(move || {
-                    if let Some(dest) = crate::dialogs::save_file("Aufnahme speichern", &name, Some(("Audio", if ext.eq_ignore_ascii_case("ogg") { "ogg" } else { "webm" }))) {
+                    if let Some(dest) = crate::dialogs::save_file(&crate::i18n::tr("Aufnahme speichern"), &name, Some(("Audio", if ext.eq_ignore_ascii_case("ogg") { "ogg" } else { "webm" }))) {
                         if let Err(e) = std::fs::copy(&src, &dest) {
                             eprintln!("Aufnahme speichern: {e}");
                         }

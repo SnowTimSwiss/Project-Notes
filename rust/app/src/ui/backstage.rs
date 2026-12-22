@@ -136,7 +136,7 @@ fn hint(ui: &mut Ui, p: &theme::Palette, s: &str) {
     ui.add_space(14.0);
     ui.scope(|ui| {
         ui.set_max_width(560.0);
-        ui.add(egui::Label::new(RichText::new(s).size(12.5).color(p.dim)).wrap());
+        ui.add(egui::Label::new(RichText::new(crate::i18n::tr(s).into_owned()).size(12.5).color(p.dim)).wrap());
     });
 }
 
@@ -222,7 +222,7 @@ impl BackstageView {
                     Backstage::Pen => "Stift",
                     Backstage::Shortcuts => "Tastenkürzel",
                 };
-                ui.label(RichText::new(title).font(egui::FontId::new(30.0, egui::FontFamily::Name(theme::BOLD.into()))).color(p.text));
+                ui.label(RichText::new(crate::i18n::tr(title).into_owned()).font(egui::FontId::new(30.0, egui::FontFamily::Name(theme::BOLD.into()))).color(p.text));
                 ui.add_space(22.0);
                 match panel {
                     Backstage::Info => self.info(ui, st, env),
@@ -250,15 +250,17 @@ impl BackstageView {
                     use chrono::TimeZone;
                     chrono::Local.timestamp_millis_opt(m as i64).single()
                 })
-                .map(|d| d.format("%d.%m.%Y, %H:%M").to_string())
+                .map(|d| d.format(if crate::i18n::lang() == crate::i18n::Lang::En { "%m/%d/%Y, %I:%M %p" } else { "%d.%m.%Y, %H:%M" }).to_string())
                 .unwrap_or_else(|| "—".into());
             let rows = vec![
                 ("Pfad".to_string(), file.clone()),
                 ("Zuletzt gespeichert".to_string(), saved),
-                ("Status".to_string(), if st.dirty { "Ungespeicherte Änderungen".into() } else { "Alle Änderungen gespeichert".into() }),
+                ("Status".to_string(), if st.dirty { crate::i18n::tr("Ungespeicherte Änderungen").into_owned() } else { crate::i18n::tr("Alle Änderungen gespeichert").into_owned() }),
                 ("Inhalt".to_string(), {
                     let (n, s) = (doc.page.elements.len(), doc.strokes.len());
-                    format!("{n} {} · {s} {}", if n == 1 { "Objekt" } else { "Objekte" }, if s == 1 { "Strich" } else { "Striche" })
+                    let obj = if n == 1 { crate::i18n::tr("Objekt") } else { crate::i18n::tr("Objekte") };
+                    let strich = if s == 1 { crate::i18n::tr("Strich") } else { crate::i18n::tr("Striche") };
+                    format!("{n} {obj} · {s} {strich}")
                 }),
             ];
             card(ui, &p, |ui| {
@@ -267,7 +269,7 @@ impl BackstageView {
             });
             ui.add_space(18.0);
         } else {
-            ui.label(RichText::new("Keine Seite geöffnet.").size(12.5).color(p.dim));
+            ui.label(RichText::new(crate::i18n::tr("Keine Seite geöffnet.").into_owned()).size(12.5).color(p.dim));
             ui.add_space(14.0);
         }
         let mut sections = 0;
@@ -308,7 +310,7 @@ impl BackstageView {
             self.mem = Some((std::time::Instant::now(), crate::memstat::process_memory()));
         }
         ui.ctx().request_repaint_after(std::time::Duration::from_secs(2));
-        let mem = self.mem.and_then(|(_, m)| m).map(crate::memstat::format_mb).unwrap_or_else(|| "nicht verfügbar".into());
+        let mem = self.mem.and_then(|(_, m)| m).map(crate::memstat::format_mb).unwrap_or_else(|| crate::i18n::tr("nicht verfügbar").into_owned());
         let rows = vec![
             ("Version".to_string(), env!("CARGO_PKG_VERSION").to_string()),
             ("Arbeitsspeicher".to_string(), mem),
@@ -318,6 +320,28 @@ impl BackstageView {
             card_head(ui, env, "Info", "Project Notes");
             facts(ui, &p, &rows, false);
         });
+
+        let current_language = crate::i18n::lang();
+        let mut selected_language = current_language;
+        card(ui, &p, |ui| {
+            card_head(ui, env, "Info", "Sprache");
+            ui.horizontal(|ui| {
+                ui.label(crate::i18n::tr("Oberflächensprache").into_owned());
+                egui::ComboBox::from_id_salt("interface-language")
+                    .selected_text(match selected_language {
+                        crate::i18n::Lang::De => "Deutsch",
+                        crate::i18n::Lang::En => "English",
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut selected_language, crate::i18n::Lang::De, "Deutsch");
+                        ui.selectable_value(&mut selected_language, crate::i18n::Lang::En, "English");
+                    });
+            });
+        });
+        if selected_language != current_language {
+            crate::i18n::set_lang(selected_language);
+            st.settings.set_ui("language", serde_json::json!(selected_language.code()));
+        }
     }
 
     fn pen(&mut self, ui: &mut Ui, st: &mut State, env: &mut Env) {
@@ -325,9 +349,9 @@ impl BackstageView {
         card(ui, &p, |ui| {
             card_head(ui, env, "Pen", "Zeichnen");
             let mut changed = false;
-            changed |= ui.checkbox(&mut st.eraser_partial, RichText::new("Teilradierer: nur den berührten Teil eines Strichs löschen").size(13.0).color(p.text)).changed();
+            changed |= ui.checkbox(&mut st.eraser_partial, RichText::new(crate::i18n::tr("Teilradierer: nur den berührten Teil eines Strichs löschen").into_owned()).size(13.0).color(p.text)).changed();
             ui.add_space(6.0);
-            changed |= ui.checkbox(&mut st.shape_recognition, RichText::new("Formen erkennen: Linien, Kreise und Rechtecke nach dem Zeichnen begradigen").size(13.0).color(p.text)).changed();
+            changed |= ui.checkbox(&mut st.shape_recognition, RichText::new(crate::i18n::tr("Formen erkennen: Linien, Kreise und Rechtecke nach dem Zeichnen begradigen").into_owned()).size(13.0).color(p.text)).changed();
             if changed {
                 st.save_prefs();
             }
@@ -341,16 +365,16 @@ impl BackstageView {
             card_head(ui, env, "Pen", "Stiftgerät");
             match self.pen_devices.clone().flatten() {
                 None => {
-                    ui.label(RichText::new("Unter Wayland und Windows liefert das System die Stiftdaten selbst. Eine Auswahl ist nicht nötig.").size(12.5).color(p.dim));
+                    ui.label(RichText::new(crate::i18n::tr("Unter Wayland und Windows liefert das System die Stiftdaten selbst. Eine Auswahl ist nicht nötig.").into_owned()).size(12.5).color(p.dim));
                 }
                 Some(devices) => {
                     let current = st.settings.ui("penDevice").and_then(|v| v.as_str()).map(String::from);
                     let mut pick = current.clone();
                     egui::ComboBox::from_id_salt("pen-device")
                         .width(420.0)
-                        .selected_text(pick.clone().unwrap_or_else(|| "Automatisch erkennen".into()))
+                        .selected_text(pick.clone().unwrap_or_else(|| crate::i18n::tr("Automatisch erkennen").into_owned()))
                         .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut pick, None, "Automatisch erkennen");
+                            ui.selectable_value(&mut pick, None, crate::i18n::tr("Automatisch erkennen").into_owned());
                             for d in &devices {
                                 ui.selectable_value(&mut pick, Some(d.clone()), d.as_str());
                             }
@@ -396,7 +420,7 @@ impl BackstageView {
         card(ui, &p, |ui| {
             card_head(ui, env, "Folder", "Eingerichtete Ordner");
             if spaces.is_empty() {
-                ui.label(RichText::new("Noch kein Speicherort eingerichtet.").size(12.5).color(p.dim));
+                ui.label(RichText::new(crate::i18n::tr("Noch kein Speicherort eingerichtet.").into_owned()).size(12.5).color(p.dim));
             }
             for sp in &spaces {
                 ui.add_space(10.0);
@@ -420,7 +444,7 @@ impl BackstageView {
                             ui.horizontal(|ui| {
                                 ui.label(RichText::new(&sp.name).font(theme::bold(14.0)).color(p.text));
                                 if !sp.available {
-                                    ui.label(RichText::new("nicht erreichbar").italics().size(11.0).color(Color32::from_rgb(0xb4, 0x53, 0x09)));
+                                    ui.label(RichText::new(crate::i18n::tr("nicht erreichbar").into_owned()).italics().size(11.0).color(Color32::from_rgb(0xb4, 0x53, 0x09)));
                                 }
                             });
                         }
@@ -430,7 +454,7 @@ impl BackstageView {
                             ui.add_space(8.0);
                             let known = trash.get(&sp.id).map(|t| t.2);
                             let mut on = known.unwrap_or(true);
-                            let check = egui::Checkbox::new(&mut on, RichText::new("Versionsverlauf führen").size(12.5).color(p.text));
+                            let check = egui::Checkbox::new(&mut on, RichText::new(crate::i18n::tr("Versionsverlauf führen").into_owned()).size(12.5).color(p.text));
                             if ui.add_enabled(known.is_some(), check).changed() {
                                 history = Some((sp.id.clone(), on));
                             }
@@ -444,7 +468,7 @@ impl BackstageView {
                                 }
                                 let (n, bytes) = trash.get(&sp.id).map(|t| (t.0, t.1)).unwrap_or((0, 0));
                                 if n > 0 {
-                                    let label = format!("Papierkorb leeren ({}, {})", if n == 1 { "1 Eintrag".to_string() } else { format!("{n} Einträge") }, human_bytes(bytes));
+                                    let label = format!("Papierkorb leeren ({}, {})", if n == 1 { crate::i18n::tr("1 Eintrag").into_owned() } else { crate::i18n::tr_fmt("{} Einträge", &[&n.to_string()]) }, human_bytes(bytes));
                                     if ghost(ui, &p, &label) {
                                         let (id, name) = (sp.id.clone(), sp.name.clone());
                                         action = Some(Box::new(move |_, env| {
@@ -459,7 +483,7 @@ impl BackstageView {
                                         }));
                                     }
                                 } else if trash.contains_key(&sp.id) {
-                                    ui.label(RichText::new("Papierkorb leer").size(12.0).color(p.dim));
+                                    ui.label(RichText::new(crate::i18n::tr("Papierkorb leer").into_owned()).size(12.0).color(p.dim));
                                 }
                             });
                         }
@@ -517,7 +541,7 @@ impl BackstageView {
         card(ui, &p, |ui| {
             card_head(ui, env, "Spark", "Verhalten");
             let mut ask = st.settings.ui("aiConfirmEdits").and_then(|v| v.as_bool()).unwrap_or(true);
-            if ui.checkbox(&mut ask, RichText::new("Vor Änderungen an Seiten fragen").size(13.0).color(p.text)).changed() {
+            if ui.checkbox(&mut ask, RichText::new(crate::i18n::tr("Vor Änderungen an Seiten fragen").into_owned()).size(13.0).color(p.text)).changed() {
                 st.settings.set_ui("aiConfirmEdits", serde_json::json!(ask));
             }
             hint(ui, &p, "Aus: Der Assistent ändert Seiten direkt. Änderungen lassen sich jederzeit mit Strg+Z rückgängig machen. Tippe im Chat „/“, um die Befehle zu sehen.");
@@ -535,13 +559,13 @@ impl BackstageView {
                     } else if resp.hovered() {
                         ui.painter().rect_filled(r, theme::R_SM, p.hover);
                     }
-                    text(ui, ui.painter(), r.left_top() + vec2(8.0, 4.0), Align2::LEFT_TOP, &prof.label, theme::semibold(13.0), p.text);
+                    text_raw(ui, ui.painter(), r.left_top() + vec2(8.0, 4.0), Align2::LEFT_TOP, &prof.label, theme::semibold(13.0), p.text);
                     let sub = format!(
                         "{} · {}",
-                        if prof.model.is_empty() { "kein Modell" } else { &prof.model },
-                        if prof.base_url.is_empty() { "keine Adresse" } else { &prof.base_url }
+                        if prof.model.is_empty() { crate::i18n::tr("kein Modell") } else { std::borrow::Cow::Borrowed(prof.model.as_str()) },
+                        if prof.base_url.is_empty() { crate::i18n::tr("keine Adresse") } else { std::borrow::Cow::Borrowed(prof.base_url.as_str()) }
                     );
-                    text(ui, ui.painter(), r.left_top() + vec2(8.0, 22.0), Align2::LEFT_TOP, &sub, theme::body(11.5), p.dim);
+                    text_raw(ui, ui.painter(), r.left_top() + vec2(8.0, 22.0), Align2::LEFT_TOP, &sub, theme::body(11.5), p.dim);
                     if resp.clicked() {
                         self.ai_selected = Some(prof.id.clone());
                     }
@@ -561,12 +585,13 @@ impl BackstageView {
                 ui.add_space(4.0);
             }
             if cfg.profiles.is_empty() {
-                ui.label(RichText::new("Noch kein Modell eingerichtet. Füge unten eines hinzu.").size(12.5).color(p.dim));
+                ui.label(RichText::new(crate::i18n::tr("Noch kein Modell eingerichtet. Füge unten eines hinzu.").into_owned()).size(12.5).color(p.dim));
             }
             ui.add_space(10.0);
             ui.horizontal_wrapped(|ui| {
                 for pr in &PRESETS {
-                    if super::widgets::ghost_btn(ui, &p, &format!("+ {}", pr.label), 12.5, 26.0, true).tip(pr.hint).clicked() {
+                    let preset_label = format!("+ {}", crate::i18n::tr(pr.label));
+                    if super::widgets::ghost_btn(ui, &p, &preset_label, 12.5, 26.0, true).tip(pr.hint).clicked() {
                         let mut prof = (pr.profile)();
                         prof.id = format!("{}-{}", pr.id, radix36(chrono::Utc::now().timestamp_millis() as u64));
                         if next.active_id.is_empty() {
@@ -591,7 +616,7 @@ impl BackstageView {
                         ui.horizontal(|ui| {
                             let (r, _) = ui.allocate_exact_size(vec2(150.0, 26.0), egui::Sense::hover());
                             text(ui, ui.painter(), pos2(r.left(), r.center().y), Align2::LEFT_CENTER, k, theme::body(13.0), p.dim);
-                            ch = ui.add(egui::TextEdit::singleline(v).hint_text(hint_text).password(password).desired_width(ui.available_width())).changed();
+                            ch = ui.add(egui::TextEdit::singleline(v).hint_text(crate::i18n::tr(hint_text).into_owned()).password(password).desired_width(ui.available_width())).changed();
                         });
                         ui.add_space(6.0);
                         ch
@@ -602,10 +627,10 @@ impl BackstageView {
                         let (r, _) = ui.allocate_exact_size(vec2(150.0, 26.0), egui::Sense::hover());
                         text(ui, ui.painter(), pos2(r.left(), r.center().y), Align2::LEFT_CENTER, "Protokoll", theme::body(13.0), p.dim);
                         egui::ComboBox::from_id_salt("ai-provider")
-                            .selected_text(if prof.provider == "ollama" { "Ollama (/api/chat)" } else { "OpenAI-kompatibel (/v1)" })
+                            .selected_text(if prof.provider == "ollama" { crate::i18n::tr("Ollama (/api/chat)").into_owned() } else { crate::i18n::tr("OpenAI-kompatibel (/v1)").into_owned() })
                             .show_ui(ui, |ui| {
-                                changed |= ui.selectable_value(&mut prof.provider, "ollama".into(), "Ollama (/api/chat)").changed();
-                                changed |= ui.selectable_value(&mut prof.provider, "openai".into(), "OpenAI-kompatibel (/v1)").changed();
+                                changed |= ui.selectable_value(&mut prof.provider, "ollama".into(), crate::i18n::tr("Ollama (/api/chat)").into_owned()).changed();
+                                changed |= ui.selectable_value(&mut prof.provider, "openai".into(), crate::i18n::tr("OpenAI-kompatibel (/v1)").into_owned()).changed();
                             });
                     });
                     ui.add_space(6.0);
@@ -620,7 +645,7 @@ impl BackstageView {
                         if !models.is_empty() {
                             ui.horizontal(|ui| {
                                 ui.add_space(150.0 + ui.spacing().item_spacing.x);
-                                egui::ComboBox::from_id_salt(id).selected_text(RichText::new("Vorschläge").size(12.0).color(p.dim)).show_ui(ui, |ui| {
+                                egui::ComboBox::from_id_salt(id).selected_text(RichText::new(crate::i18n::tr("Vorschläge").into_owned()).size(12.0).color(p.dim)).show_ui(ui, |ui| {
                                     for m in &models {
                                         if ui.selectable_label(v == m, m).clicked() {
                                             *v = m.clone();
@@ -691,8 +716,8 @@ impl BackstageView {
                             let (mark, color) = if s.ok { ("✓", Color32::from_rgb(0x15, 0x80, 0x3d)) } else { ("✕", Color32::from_rgb(0xb4, 0x23, 0x18)) };
                             job.append(mark, 0.0, egui::TextFormat { font_id: theme::bold(13.0), color, ..Default::default() });
                             job.append("  ", 0.0, egui::TextFormat { font_id: theme::body(13.0), color: p.text, ..Default::default() });
-                            job.append(&format!("{}:", s.name), 0.0, egui::TextFormat { font_id: theme::bold(13.0), color: p.text, ..Default::default() });
-                            job.append(&format!(" {}", s.detail), 0.0, egui::TextFormat { font_id: theme::body(13.0), color: p.text, ..Default::default() });
+                            job.append(&crate::i18n::tr_fmt("{}:", &[&crate::i18n::tr(&s.name)]), 0.0, egui::TextFormat { font_id: theme::bold(13.0), color: p.text, ..Default::default() });
+                            job.append(&format!(" {}", crate::i18n::tr(&s.detail)), 0.0, egui::TextFormat { font_id: theme::body(13.0), color: p.text, ..Default::default() });
                             job.wrap.max_width = 560.0;
                             ui.label(job);
                             ui.add_space(4.0);
@@ -726,12 +751,13 @@ fn radix36(mut n: u64) -> String {
 
 fn human_bytes(b: u64) -> String {
     let b = b as f64;
+    let sep = |s: String| if crate::i18n::lang() == crate::i18n::Lang::En { s } else { s.replace('.', ",") };
     if b < 1024.0 * 1024.0 {
         format!("{:.0} KB", (b / 1024.0).max(1.0))
     } else if b < 1024.0 * 1024.0 * 1024.0 {
-        format!("{:.1} MB", b / 1024.0 / 1024.0).replace('.', ",")
+        sep(format!("{:.1} MB", b / 1024.0 / 1024.0))
     } else {
-        format!("{:.1} GB", b / 1024.0 / 1024.0 / 1024.0).replace('.', ",")
+        sep(format!("{:.1} GB", b / 1024.0 / 1024.0 / 1024.0))
     }
 }
 
@@ -803,8 +829,11 @@ fn activity_chart(ui: &mut Ui, p: &theme::Palette, days: &std::collections::Hash
     let h = TOP + 7.0 * (CELL + GAP);
     let (r, resp) = ui.allocate_exact_size(vec2(w, h), egui::Sense::hover());
     let painter = ui.painter_at(r);
-    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
-    for (row, label) in [(0, "Mo"), (2, "Mi"), (4, "Fr")] {
+    const MONTHS_DE: [&str; 12] = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
+    const MONTHS_EN: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let months: &[&str; 12] = if crate::i18n::lang() == crate::i18n::Lang::En { &MONTHS_EN } else { &MONTHS_DE };
+    let wd: [&str; 7] = if crate::i18n::lang() == crate::i18n::Lang::En { ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] } else { ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"] };
+    for (row, label) in [(0, wd[0]), (2, wd[2]), (4, wd[4])] {
         painter.text(pos2(r.left(), r.top() + TOP + row as f32 * (CELL + GAP) + CELL / 2.0), Align2::LEFT_CENTER, label, theme::body(11.5), p.dim);
     }
     let empty = p.hover_strong;
@@ -824,7 +853,7 @@ fn activity_chart(ui: &mut Ui, p: &theme::Palette, days: &std::collections::Hash
         let x = r.left() + LEFT + wk as f32 * (CELL + GAP);
         if last_month != Some(monday.month()) {
             if last_month.is_some() || monday.day() <= 7 {
-                painter.text(pos2(x, r.top()), Align2::LEFT_TOP, MONTHS[monday.month0() as usize], theme::body(11.5), p.dim);
+                painter.text(pos2(x, r.top()), Align2::LEFT_TOP, months[monday.month0() as usize], theme::body(11.5), p.dim);
             }
             last_month = Some(monday.month());
         }
@@ -841,31 +870,41 @@ fn activity_chart(ui: &mut Ui, p: &theme::Palette, days: &std::collections::Hash
             }
             if hover.is_some_and(|h| cell.expand(GAP / 2.0).contains(h)) {
                 let what = match n {
-                    0 => "Keine Änderungen".to_string(),
-                    1 => "1 Änderung".to_string(),
-                    n => format!("{n} Änderungen"),
+                    0 => crate::i18n::tr("Keine Änderungen").into_owned(),
+                    1 => crate::i18n::tr("1 Änderung").into_owned(),
+                    n => crate::i18n::tr_fmt("{} Änderungen", &[&n.to_string()]),
                 };
-                tip = Some(format!("{what} am {}", d.format("%d.%m.%Y")));
+                tip = Some(if crate::i18n::lang() == crate::i18n::Lang::En {
+                    format!("{what} on {}", d.format("%m/%d/%Y"))
+                } else {
+                    format!("{what} am {}", d.format("%d.%m.%Y"))
+                });
             }
         }
     }
     if let Some(t) = tip {
-        resp.on_hover_text(t);
+        resp.tip(t);
     }
     ui.add_space(8.0);
     ui.horizontal(|ui| {
-        let tage = if active == 1 { "Tag" } else { "Tagen" };
-        ui.label(RichText::new(format!("{total} Änderungen an {active} {tage} in den letzten {weeks} Wochen")).size(12.0).color(p.dim));
+        let changes = if total == 1 { crate::i18n::tr("Änderung") } else { crate::i18n::tr("Änderungen") };
+        let days = if active == 1 { crate::i18n::tr("Tag") } else { crate::i18n::tr("Tagen") };
+        let weeks_w = if weeks == 1 { crate::i18n::tr("Woche") } else { crate::i18n::tr("Wochen") };
+        let summary = crate::i18n::tr_fmt(
+            "{} {} an {} {} in den letzten {} {}",
+            &[&total.to_string(), &changes, &active.to_string(), &days, &weeks.to_string(), &weeks_w],
+        );
+        ui.label(RichText::new(summary).size(12.0).color(p.dim));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 3.0;
-            ui.label(RichText::new("mehr").size(11.0).color(p.dim));
+            ui.label(RichText::new(crate::i18n::tr("mehr").into_owned()).size(11.0).color(p.dim));
             for a in [1.0, 0.75, 0.5, 0.3] {
                 let (c, _) = ui.allocate_exact_size(vec2(CELL, CELL), egui::Sense::hover());
                 ui.painter().rect_filled(c, 2.5, p.accent.gamma_multiply(a));
             }
             let (c, _) = ui.allocate_exact_size(vec2(CELL, CELL), egui::Sense::hover());
             ui.painter().rect_filled(c, 2.5, empty);
-            ui.label(RichText::new("weniger").size(11.0).color(p.dim));
+            ui.label(RichText::new(crate::i18n::tr("weniger").into_owned()).size(11.0).color(p.dim));
         });
     });
 }

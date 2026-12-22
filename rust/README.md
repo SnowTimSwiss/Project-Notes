@@ -1,20 +1,20 @@
-# Project Notes – Rust-Fassung
+# Project Notes – Rust version
 
-Ab Version 27 ersetzt diese Fassung die Electron-App (`../src`). Datenformat, `settings.json`,
-Paketnamen und Update-Dateien sind gleich, deshalb aktualisiert sich eine installierte
-Electron-Fassung über ihren eingebauten Updater direkt hierher. Was wie weit ist, steht in
-[PARITY.md](PARITY.md); Ideen, die beim Umschreiben aufgefallen sind, in [IDEEN.md](IDEEN.md).
+Starting with version 27, this version replaces the Electron app (`../src`). The data format,
+`settings.json`, package names, and update files are unchanged, so an installed Electron version
+can update directly to this one through its built-in updater. See [PARITY.md](PARITY.md) for
+feature parity and [IDEAS.md](IDEAS.md) for ideas that came up during the rewrite.
 
-## Aufbau
+## Structure
 
-- `core/`: Datenmodell, Vault, Suche, Tags, Archiv, KI-Anbieter, Office-Dateien, localStorage-Leser (ohne Oberfläche)
-- `app/`: Fenster und Stift (winit, glutin), Oberfläche (egui), Tinte auf der GPU, PDF, Audio, Updater
-- `packaging/`: Pakete für Linux, Windows und Flatpak
-- `progress/`: Screenshots vom Fortschritt
+- `core/`: data model, vault, search, tags, archive, AI providers, Office files, `localStorage` reader (no UI)
+- `app/`: window and pen (winit, glutin), interface (egui), GPU ink, PDF, audio, updater
+- `packaging/`: packages for Linux, Windows, and Flatpak
+- `progress/`: progress screenshots
 
-## Bauen und testen
+## Build and test
 
-Linux braucht die Entwicklungsdateien von ALSA, xkbcommon und Wayland
+On Linux, you need the development files for ALSA, xkbcommon, and Wayland
 (Debian/Ubuntu: `libasound2-dev libxkbcommon-dev libwayland-dev pkg-config`).
 
 ```bash
@@ -25,28 +25,30 @@ cargo run --release
 cargo test
 ```
 
-## Pakete
+## Packages
 
-Die Pakete entstehen im Release-Workflow (`.github/workflows/release.yml`). Von Hand:
+Packages are built by the release workflow (`.github/workflows/release.yml`). To build them
+manually:
 
 ```bash
 packaging/linux/build.sh target/dist
 ```
 
-Das braucht zusätzlich `dpkg-deb` und `rpmbuild` und
-legt deb, rpm und `latest-linux.yml` ab. Unter Windows (mit NSIS):
+This also requires `dpkg-deb` and `rpmbuild`, and produces deb, rpm, and `latest-linux.yml`
+packages. On Windows (with NSIS):
 
 ```powershell
 pwsh packaging\windows\build.ps1 -OutDir target\dist
 ```
 
-Flatpak: `flatpak-builder --user --install build packaging/flatpak/ch.tim.projectnotes.yml`.
+For Flatpak:
+`flatpak-builder --user --install build packaging/flatpak/ch.tim.projectnotes.yml`.
 
-## Umgebungsvariablen
+## Environment variables
 
-- `PROJECT_NOTES_USER_DATA`: anderer Ordner für `settings.json` (Tests)
-- `PROJECT_NOTES_PEN_DEVICE`: Namensteil des Stiftgeräts unter X11, falls es nicht erkannt wird
-- `PROJECT_NOTES_UPDATE_FEED`: andere Update-Quelle als GitHub (Tests)
-- `PROJECT_NOTES_PACKAGE_TYPE`: Installationsart erzwingen (`deb`, `rpm`, `nsis`, `flatpak`)
-- `PROJECT_NOTES_TRACE_START`: Zeitpunkte der Startschritte auf stderr ausgeben
-- `PROJECT_NOTES_TRACE_FRAMES`: pro Bild die Zeiten für Aufbau, Zerlegen, Zeichnen und Anzeigen ausgeben
+- `PROJECT_NOTES_USER_DATA`: use a different directory for `settings.json` (tests)
+- `PROJECT_NOTES_PEN_DEVICE`: substring of the X11 pen device name, if it is not detected
+- `PROJECT_NOTES_UPDATE_FEED`: use an update feed other than GitHub (tests)
+- `PROJECT_NOTES_PACKAGE_TYPE`: force the package type (`deb`, `rpm`, `nsis`, `flatpak`)
+- `PROJECT_NOTES_TRACE_START`: print startup step timings to stderr
+- `PROJECT_NOTES_TRACE_FRAMES`: print per-frame timings for building, tessellating, drawing, and presenting

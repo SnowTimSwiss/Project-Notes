@@ -1,6 +1,6 @@
 # Project Notes
 
-[Deutsch](README.de.md) · [Contributing](CONTRIBUTING.md) · [AI disclosure](AI_DISCLOSURE.md) · [License: GPL-3.0-or-later](LICENSE)
+[Contributing](CONTRIBUTING.md) · [AI disclosure](AI_DISCLOSURE.md) · [License: GPL-3.0-or-later](LICENSE)
 
 Project Notes is a desktop note-taking app in the spirit of OneNote. You get an open canvas instead
 of fixed page margins, pen and keyboard work equally well, and every note is a readable file in a
@@ -15,8 +15,8 @@ machine via [Ollama](https://ollama.com), or through any OpenAI-compatible API.
 > things can take a while. Issues, ideas and pull requests are still very welcome. The file
 > format and features may change, so please keep backups of notes you care about.
 >
-> **Language:** The interface is German only for now. If you'd like to help with translations,
-> have a look at [CONTRIBUTING.md](CONTRIBUTING.md).
+> **Language:** The interface is available in English and German. Choose a language during
+> first-time setup, or change it later in the app.
 
 ## Features
 

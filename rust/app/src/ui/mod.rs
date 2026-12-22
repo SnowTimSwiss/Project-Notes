@@ -21,6 +21,7 @@ pub mod history;
 pub mod import;
 pub mod richtext;
 pub mod search;
+pub mod setup;
 pub mod linkpicker;
 pub mod tagspanel;
 pub mod shapes;
@@ -145,6 +146,8 @@ pub struct App {
     /// Geteilte Ansicht: Anlage (PDF/Bild) neben der Seite.
     split: splitview::SplitView,
     backstage: backstage::BackstageView,
+    /// Einrichtung beim ersten Start (Sprache, Speicherort, fertig).
+    setup: Option<setup::Setup>,
     styled_dark: Option<bool>,
     title: String,
 }
@@ -155,6 +158,9 @@ impl App {
         crate::mark("Schriften");
         let mut st = State::new();
         crate::mark("State::new");
+        crate::i18n::set_lang(crate::i18n::initial_lang(&st.settings));
+        // Wer schon Speicherorte hat (auch aus einer älteren Fassung), braucht die Einrichtung nicht.
+        let setup_done = !st.settings.space_entries().is_empty() || st.settings.ui("setupDone").and_then(|v| v.as_bool()).unwrap_or(false);
         let c = ctx.clone();
         st.start_loading(move || c.request_repaint());
         crate::secrets::init(&st.settings);
@@ -216,12 +222,17 @@ impl App {
             title_w: 240.0,
             shown_page: (None, 0.0),
             backstage: backstage::BackstageView::default(),
+            setup: if setup_done { None } else { Some(setup::Setup::new()) },
             styled_dark: None,
             title: String::new(),
         }
     }
 
     fn shortcuts(&mut self, ui: &Ui) {
+        // Die Einrichtung fängt alles ab; im Hintergrund soll nichts reagieren.
+        if self.setup.is_some() {
+            return;
+        }
         let st = &mut self.st;
         let typing = ui.ctx().egui_wants_keyboard_input();
         let events = ui.input(|i| i.events.clone());
@@ -341,7 +352,7 @@ impl App {
             return;
         }
         let msg = if self.st.spaces.is_empty() {
-            "Wähle zuerst einen Ordner für deine Notizen. Ein synchronisierter Ordner macht sie auf allen Geräten verfügbar."
+            "Wähle zuerst einen Ordner für deine Notizen."
         } else if self.st.loading() {
             "Deine Notizen werden geladen …"
         } else {
@@ -352,7 +363,7 @@ impl App {
         text(ui, &painter, pos2(c.x, y), Align2::CENTER_TOP, "Project Notes", egui::FontId::new(22.0, egui::FontFamily::Name(theme::BOLD.into())), p.text);
         y += 27.0 + 8.0;
         let g = ui.fonts_mut(|f| {
-            let mut job = egui::text::LayoutJob::simple(msg.to_string(), theme::body(14.0), p.dim, (rect.width() - 80.0).min(640.0));
+            let mut job = egui::text::LayoutJob::simple(crate::i18n::tr(msg).into_owned(), theme::body(14.0), p.dim, (rect.width() - 80.0).min(640.0));
             job.halign = egui::Align::Center;
             f.layout_job(job)
         });
@@ -418,15 +429,15 @@ impl App {
                 .id(id)
                 .font(font.clone())
                 .text_color(p.text)
-                .hint_text(egui::RichText::new("Ohne Titel").font(font.clone()).color(p.dim.gamma_multiply(0.6)))
+                .hint_text(egui::RichText::new(crate::i18n::tr("Ohne Titel").into_owned()).font(font.clone()).color(p.dim.gamma_multiply(0.6)))
                 .frame(egui::Frame::NONE)
                 .margin(egui::Margin::ZERO)
                 .desired_width(f32::INFINITY),
         );
         // Linie unter dem Titel: wächst mit ihm und leuchtet beim Schreiben.
-        let shown = if buf.text.is_empty() { "Ohne Titel" } else { &buf.text };
+        let shown = if buf.text.is_empty() { crate::i18n::tr("Ohne Titel") } else { std::borrow::Cow::Borrowed(buf.text.as_str()) };
         // In Seiteneinheiten rechnen, damit die Linie beim Zoomen nicht nachzieht.
-        let want = (text_width(ui, shown, font) / z + 36.0).max(240.0).min(max_w / z);
+        let want = (galley_raw(ui, &shown, font, Color32::WHITE).size().x / z + 36.0).max(240.0).min(max_w / z);
         let line = widgets::glide(ui.ctx(), egui::Id::unique(("title-line", &file)), want);
         let w = line * z;
         let on = widgets::fade(ui.ctx(), egui::Id::unique("title-line-on"), resp.has_focus());
@@ -487,7 +498,7 @@ impl App {
     fn notice(&mut self, ui: &mut Ui, rect: Rect) -> f32 {
         let Some(n) = &self.st.notice else { return 0.0 };
         let p = self.env.pal.clone();
-        let text_s = n.text.clone();
+        let text_s = crate::i18n::tr(&n.text).into_owned();
         let key = n.key.clone();
         // Wie `.notice span { flex: 1 }`: der Text bricht vor den Knöpfen um.
         let btns = text_width(ui, "ok", theme::body(12.0)) + 16.0 + 10.0 + key.as_ref().map(|_| text_width(ui, "Nicht mehr anzeigen", theme::body(12.0)) + 16.0 + 10.0).unwrap_or(0.0);
@@ -544,7 +555,7 @@ impl App {
         }
         let mut act = None;
         let small = |ui: &mut Ui, label: &str, ghost: bool| -> bool {
-            let g = ui.fonts_mut(|f| f.layout_no_wrap(label.to_string(), theme::body(12.5), p.text));
+            let g = ui.fonts_mut(|f| f.layout_no_wrap(crate::i18n::tr(label).into_owned(), theme::body(12.5), p.text));
             let (r, resp) = ui.allocate_exact_size(vec2(g.size().x + 20.0, 26.0), egui::Sense::click());
             let hov = resp.hovered();
             ui.painter().rect_filled(r, 0.0, if hov { p.hover_strong } else if ghost { Color32::TRANSPARENT } else { p.surface });
@@ -562,6 +573,7 @@ impl App {
                 ui.set_width(w - 26.0);
                 ui.spacing_mut().item_spacing = vec2(10.0, 6.0);
                 let row = |ui: &mut Ui, text_s: &str, check: bool, buttons: &mut dyn FnMut(&mut Ui)| {
+                    let text_s = crate::i18n::tr(text_s);
                     ui.horizontal(|ui| {
                         if check {
                             let (r, _) = ui.allocate_exact_size(vec2(20.0, 20.0), egui::Sense::hover());
@@ -588,7 +600,7 @@ impl App {
                         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 4.0), egui::Sense::hover());
                         ui.painter().rect_filled(r, 2.0, p.divider_soft);
                         ui.painter().rect_filled(Rect::from_min_size(r.min, vec2(r.width() * (pct as f32 / 100.0), 4.0)), 2.0, p.accent);
-                        ui.label(egui::RichText::new(format!("{} von {} MB · {} MB/s", mb(*transferred as f64), mb(*total as f64), mb(*bytes_per_second))).size(11.0).color(p.dim));
+                        ui.label(egui::RichText::new(crate::i18n::tr(&format!("{} von {} MB · {} MB/s", mb(*transferred as f64), mb(*total as f64), mb(*bytes_per_second))).into_owned()).size(11.0).color(p.dim));
                     }
                     Status::Installing { version, auth } => {
                         row(ui, &if *auth { "Warte auf Passworteingabe …".to_string() } else { format!("Version {version} wird installiert …") }, false, &mut |_| {});
@@ -599,7 +611,8 @@ impl App {
                         let bar = Rect::from_min_max(pos2(r.left() + x.max(0.0), r.top()), pos2((r.left() + x + r.width() * 0.4).min(r.right()), r.bottom()));
                         ui.painter().rect_filled(bar, 2.0, p.accent);
                         ui.ctx().request_repaint();
-                        ui.label(egui::RichText::new(if *auth { "Das System fragt in einem eigenen Fenster nach dem Passwort." } else { "Du kannst währenddessen weiterarbeiten." }).size(11.0).color(p.dim));
+                        let hint = if *auth { "Das System fragt in einem eigenen Fenster nach dem Passwort." } else { "Du kannst währenddessen weiterarbeiten." };
+                        ui.label(egui::RichText::new(crate::i18n::tr(hint).into_owned()).size(11.0).color(p.dim));
                     }
                     Status::Installed { version } => {
                         row(ui, &format!("Version {version} ist installiert. Starte die App neu, um sie zu verwenden."), true, &mut |ui| {
@@ -626,7 +639,7 @@ impl App {
                             }
                         });
                         if let Some(e) = error {
-                            ui.label(egui::RichText::new(e).size(12.0).color(p.accent));
+                            ui.label(egui::RichText::new(crate::i18n::tr(e).into_owned()).size(12.0).color(p.accent));
                         }
                     }
                     Status::Available { version, url, flatpak } => {
@@ -684,7 +697,7 @@ impl App {
             let painter = ui.painter().clone();
             painter.rect_filled(bg, 0.0, if dark { Color32::from_black_alpha(140) } else { Color32::from_rgba_unmultiplied(32, 30, 29, 56) });
             let w = 420f32.min(screen.width() * 0.92);
-            let mut job = egui::text::LayoutJob::single_section(text_s.clone(), egui::TextFormat { font_id: theme::body(14.0), color: p.text, ..Default::default() });
+            let mut job = egui::text::LayoutJob::single_section(crate::i18n::tr(&text_s).into_owned(), egui::TextFormat { font_id: theme::body(14.0), color: p.text, ..Default::default() });
             job.wrap.max_width = w - 40.0;
             let g = ui.fonts_mut(|f| f.layout_job(job));
             let btn_h = 30.0;
@@ -927,7 +940,7 @@ impl App {
             return;
         }
         let ctx = self.ctx.clone();
-        self.jobs.push(Job::Folder(crate::dialogs::spawn(|| crate::dialogs::pick_directory("Ordner für deine Notizen wählen"), move || ctx.request_repaint())));
+        self.jobs.push(Job::Folder(crate::dialogs::spawn(|| crate::dialogs::pick_directory(&crate::i18n::tr("Ordner für deine Notizen wählen")), move || ctx.request_repaint())));
     }
 
     /// Einzelinstanz: Startargumente (Doppelklick auf .projectnotes) und spätere Starts.
@@ -944,7 +957,15 @@ impl App {
         for job in jobs {
             match job {
                 Job::Folder(rx) => match rx.try_recv() {
-                    Ok(Some(dir)) => self.st.add_space(dir),
+                    Ok(Some(dir)) => {
+                        if let Err(e) = self.st.add_space(dir) {
+                            if let Some(setup) = &mut self.setup {
+                                setup.set_folder_error(&e);
+                            } else {
+                                self.st.set_notice(&format!("Ordner konnte nicht eingerichtet werden: {e}"), None);
+                            }
+                        }
+                    }
                     Ok(None) => {}
                     Err(std::sync::mpsc::TryRecvError::Empty) => self.jobs.push(Job::Folder(rx)),
                     Err(_) => {}
@@ -1001,7 +1022,7 @@ impl App {
                     let name = nb.rsplit('/').next().unwrap_or("Notizbuch").to_string();
                     self.jobs.push(Job::Export(crate::dialogs::spawn(
                         move || {
-                            let Some(dest) = crate::dialogs::save_file("Notizbuch exportieren", &format!("{name}.projectnotes"), Some(("Project-Notes-Notizbuch", "projectnotes"))) else { return Ok(None) };
+                            let Some(dest) = crate::dialogs::save_file(&crate::i18n::tr("Notizbuch exportieren"), &format!("{name}.projectnotes"), Some((crate::i18n::tr_static("Project-Notes-Notizbuch"), "projectnotes"))) else { return Ok(None) };
                             pn_core::archive::export_notebook(&vault, &nb, &dest).map(|_| Some(dest)).map_err(|e| e.to_string())
                         },
                         move || ctx.request_repaint(),
@@ -1012,7 +1033,7 @@ impl App {
                     let file = format!("{name} {}.projectnotes", chrono::Local::now().format("%Y-%m-%d"));
                     self.jobs.push(Job::Export(crate::dialogs::spawn(
                         move || {
-                            let Some(dest) = crate::dialogs::save_file("Speicherort sichern", &file, Some(("Project-Notes-Sicherung", "projectnotes"))) else { return Ok(None) };
+                            let Some(dest) = crate::dialogs::save_file(&crate::i18n::tr("Speicherort sichern"), &file, Some((crate::i18n::tr_static("Project-Notes-Sicherung"), "projectnotes"))) else { return Ok(None) };
                             pn_core::archive::export_space(&vault, &space, &name, &dest).map(|_| Some(dest)).map_err(|e| e.to_string())
                         },
                         move || ctx.request_repaint(),
@@ -1021,7 +1042,7 @@ impl App {
                 ArchiveReq::Import(space) => {
                     self.jobs.push(Job::Import(crate::dialogs::spawn(
                         move || {
-                            let Some(file) = crate::dialogs::open_files("Notizbuch importieren", Some(("Project-Notes-Notizbuch", "projectnotes")), false).into_iter().next() else { return Ok(None) };
+                            let Some(file) = crate::dialogs::open_files(&crate::i18n::tr("Notizbuch importieren"), Some((crate::i18n::tr_static("Project-Notes-Notizbuch"), "projectnotes")), false).into_iter().next() else { return Ok(None) };
                             pn_core::archive::import_archive(&vault, &file, &space).map(Some).map_err(|e| e.to_string())
                         },
                         move || ctx.request_repaint(),
@@ -1074,7 +1095,7 @@ impl App {
                     let ctx = ui.ctx().clone();
                     self.jobs.push(Job::Pdf(crate::dialogs::spawn(
                         move || {
-                            let Some(dest) = crate::dialogs::save_file("Als PDF exportieren", &name, Some(("PDF", "pdf"))) else { return Ok(None) };
+                            let Some(dest) = crate::dialogs::save_file(&crate::i18n::tr("Als PDF exportieren"), &name, Some(("PDF", "pdf"))) else { return Ok(None) };
                             let bytes = export_pdf::build_pdf(&images)?;
                             std::fs::write(&dest, bytes).map(|_| Some(dest)).map_err(|e| e.to_string())
                         },
@@ -1337,8 +1358,17 @@ impl ShellApp for App {
                 self.history = None;
             }
         }
-        self.update_banner(ui);
+        if self.setup.is_none() {
+            self.update_banner(ui);
+        }
         self.confirm_dialog(ui);
+        if self.setup.is_some() {
+            let picking = self.jobs.iter().any(|j| matches!(j, Job::Folder(_)));
+            let done = self.setup.as_mut().is_some_and(|s| s.show(ui, &mut self.st, &mut self.env, picking));
+            if done {
+                self.setup = None;
+            }
+        }
 
         if self.env.pick_space {
             self.env.pick_space = false;
@@ -1348,7 +1378,7 @@ impl ShellApp for App {
             self.env.pick_insert = false;
             if self.st.doc.is_some() && !self.jobs.iter().any(|j| matches!(j, Job::Files(_))) {
                 let ctx = self.ctx.clone();
-                self.jobs.push(Job::Files(crate::dialogs::spawn(|| crate::dialogs::open_files("Datei einfügen", None, true), move || ctx.request_repaint())));
+                self.jobs.push(Job::Files(crate::dialogs::spawn(|| crate::dialogs::open_files(&crate::i18n::tr("Datei einfügen"), None, true), move || ctx.request_repaint())));
             }
         }
         // Formatbefehle ohne Editor: Hinweis
@@ -1501,10 +1531,18 @@ struct TitleBuf {
 
 /// „Montag, 14. Dezember 2026 · 09:30“ aus einem ISO-Zeitstempel.
 fn long_date(iso: &str) -> String {
-    const M: [&str; 12] = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
+    const M_DE: [&str; 12] = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
+    const M_EN: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+    const W_DE: [&str; 7] = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"];
+    const W_EN: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
     let Ok(d) = chrono::DateTime::parse_from_rfc3339(iso) else { return String::new() };
     use chrono::Datelike;
-    const W: [&str; 7] = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"];
     let d = d.with_timezone(&chrono::Local);
-    format!("{}, {}. {} {} · {}", W[d.weekday().num_days_from_monday() as usize], d.day(), M[d.month0() as usize], d.year(), d.format("%H:%M"))
+    let wd = d.weekday().num_days_from_monday() as usize;
+    let m = d.month0() as usize;
+    if crate::i18n::lang() == crate::i18n::Lang::En {
+        format!("{}, {} {} {} · {}", W_EN[wd], M_EN[m], d.day(), d.year(), d.format("%H:%M"))
+    } else {
+        format!("{}, {}. {} {} · {}", W_DE[wd], d.day(), M_DE[m], d.year(), d.format("%H:%M"))
+    }
 }

@@ -30,6 +30,12 @@ fn open_target(target: &std::ffi::OsStr) -> Result<(), String> {
     }
 }
 
+/// Vorgeschlagener Ordner für Notizen beim ersten Einrichten (`Dokumente/Project Notes`).
+pub fn suggested_notes_dir() -> Option<PathBuf> {
+    let base = dirs::document_dir().or_else(dirs::home_dir)?;
+    Some(base.join("Project Notes"))
+}
+
 /// Derselbe Ordner wie Electrons `app.getPath('userData')` für „Project Notes" — damit Einstellungen
 /// und Speicherorte nach dem Update einfach weiter gelten.
 pub fn user_data_dir() -> PathBuf {
