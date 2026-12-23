@@ -13,6 +13,9 @@ jobs:
   apk:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    env:
+      # avdmanager und emulator suchen auf diesen Rechnern sonst an verschiedenen Orten.
+      ANDROID_AVD_HOME: /tmp/avd
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -40,14 +43,21 @@ jobs:
           name: apk
           path: rust/android/gradle/app/build/outputs/apk/debug/app-debug.apk
       - name: Emulator starten
+        timeout-minutes: 10
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          mkdir -p "$ANDROID_AVD_HOME"
           echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -f -n t -k "system-images;android-34;google_apis;x86_64" -d pixel_6
           nohup "$ANDROID_HOME/emulator/emulator" -avd t -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 > emulator.log 2>&1 &
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
-          "$ANDROID_HOME/platform-tools/adb" wait-for-device
-          timeout 600 sh -c 'until [ "$("$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 5; done'
+          adb="$ANDROID_HOME/platform-tools/adb"
+          for i in $(seq 1 90); do
+            [ "$(timeout 10 "$adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break
+            pgrep -f qemu >/dev/null || { echo "Emulator beendet"; cat emulator.log; exit 1; }
+            sleep 5
+          done
+          [ "$("$adb" shell getprop sys.boot_completed | tr -d '\r')" = 1 ] || { cat emulator.log; exit 1; }
           sleep 30
       - name: Ausprobieren
         run: rust/android/emulator-test.sh shots
