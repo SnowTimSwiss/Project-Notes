@@ -1,6 +1,7 @@
 //! Kleine Dateihilfen: atomar schreiben, mtime in ms (wie Node `mtimeMs`), Verschieben über
 //! Dateisystemgrenzen.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -18,14 +19,40 @@ pub fn write_atomic_bytes(path: &Path, data: &[u8]) -> std::io::Result<()> {
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let stamp = std::time::SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
     let tmp = path.with_file_name(format!("{name}.tmp-{}-{stamp}", std::process::id()));
-    std::fs::write(&tmp, data)?;
-    match std::fs::rename(&tmp, path) {
-        Ok(()) => Ok(()),
+    // Erst auf die Platte, dann umbenennen: sonst kann nach einem Stromausfall eine leere Datei
+    // unter dem richtigen Namen liegen.
+    let written = std::fs::File::create(&tmp).and_then(|mut f| {
+        f.write_all(data)?;
+        sync(&f)
+    });
+    match written.and_then(|_| std::fs::rename(&tmp, path)) {
+        Ok(()) => {
+            sync_dir(path);
+            Ok(())
+        }
         Err(e) => {
             let _ = std::fs::remove_file(&tmp);
             Err(e)
         }
     }
+}
+
+/// Wie `File::sync_all`; Dateisysteme, die das gar nicht kennen, sind kein Fehler.
+pub fn sync(file: &std::fs::File) -> std::io::Result<()> {
+    match file.sync_all() {
+        Err(e) if matches!(e.kind(), std::io::ErrorKind::Unsupported | std::io::ErrorKind::InvalidInput) => Ok(()),
+        other => other,
+    }
+}
+
+/// Damit auch das Umbenennen selbst einen Stromausfall übersteht (nur unter Unix möglich).
+pub fn sync_dir(of: &Path) {
+    #[cfg(unix)]
+    if let Some(dir) = of.parent().and_then(|d| std::fs::File::open(d).ok()) {
+        let _ = dir.sync_all();
+    }
+    #[cfg(not(unix))]
+    let _ = of;
 }
 
 pub fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
@@ -195,6 +222,22 @@ pub fn to_json_pretty<T: serde::Serialize + ?Sized>(v: &T) -> serde_json::Result
 
 #[cfg(test)]
 mod json_tests {
+    #[test]
+    fn atomic_write_replaces_or_keeps_the_old_file_and_leaves_no_temp() {
+        use super::write_atomic;
+        let dir = std::env::temp_dir().join(format!("pn-atomic-{}", ulid::Ulid::generate()));
+        std::fs::create_dir_all(dir.join("ziel")).unwrap();
+        let file = dir.join("a.json");
+        write_atomic(&file, "alt").unwrap();
+        write_atomic(&file, "neu").unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "neu");
+        // Ein Ordner lässt sich nicht überschreiben: Fehler, und nichts bleibt liegen.
+        std::fs::write(dir.join("ziel/x"), "x").unwrap();
+        assert!(write_atomic(&dir.join("ziel"), "y").is_err());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
     #[test]
     fn js_numbers() {
         let v = serde_json::json!({"a": 112.0, "b": 0.5, "c": -0.0, "d": [1.0, 2.25], "e": 3});

@@ -518,6 +518,7 @@ pub(super) static EN: &[(&str, &str)] = &[
     ("Kein installiertes Modell kann Bilder lesen. Installiere eines, zum Beispiel mit `ollama pull gemma4`.", "No installed model can read images. Install one, for example with `ollama pull gemma4`."),
     ("Vorher/Nachher anzeigen", "Show before/after"),
     ("Vorher/Nachher ausblenden", "Hide before/after"),
+    ("Die Abschrift ist abgestürzt. Details stehen in der Datei crash.log im Datenordner.", "Transcription crashed. See the file crash.log in the data folder."),
 ];
 
 pub(super) static EN_TPL: &[(&str, &str)] = &[

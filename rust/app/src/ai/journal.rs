@@ -58,10 +58,7 @@ impl Journal {
             return;
         }
         let Ok(json) = serde_json::to_vec(&self.turns) else { return };
-        let tmp = path.with_extension("json.tmp");
-        if std::fs::write(&tmp, json).is_ok() {
-            let _ = std::fs::rename(&tmp, &path);
-        }
+        let _ = pn_core::fsutil::write_atomic_bytes(&path, &json);
     }
 
     /// Die letzte Antwort mit Änderungen, ohne sie zu entnehmen.

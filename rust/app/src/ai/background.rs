@@ -210,6 +210,12 @@ fn step(config: &Config, bridge: &Bridge, cancel: &Cancel, model: &mut Option<St
     Ok(if job.run(file, &page, None, 1)?.1.is_empty() { Step::Done } else { Step::More })
 }
 
+/// Ein Panic wird zum Fehler (die Einzelheiten stehen dann in crash.log).
+fn survive<T>(f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
+        .unwrap_or_else(|_| Err("Die Abschrift ist abgestürzt. Details stehen in der Datei crash.log im Datenordner.".into()))
+}
+
 fn work(shared: Arc<Shared>, bridge: Bridge) {
     let mut queue: VecDeque<Candidate> = VecDeque::new();
     let mut done: HashMap<String, SystemTime> = HashMap::new();
@@ -250,7 +256,8 @@ fn work(shared: Arc<Shared>, bridge: Bridge) {
             queue.rotate_left(1);
             continue;
         }
-        let result = step(&config, &bridge, &shared.cancel, &mut model, &next.file);
+        // Auch ein Absturz beim Abschreiben darf den Thread nicht still beenden.
+        let result = survive(|| step(&config, &bridge, &shared.cancel, &mut model, &next.file));
         match result {
             Ok(step) => {
                 if !matches!(step, Step::Nothing) {
@@ -282,6 +289,12 @@ fn work(shared: Arc<Shared>, bridge: Bridge) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_panic_becomes_an_error() {
+        assert!(survive::<()>(|| panic!("Testabsturz")).unwrap_err().contains("crash.log"));
+        assert_eq!(survive(|| Ok(1)), Ok(1));
+    }
 
     #[test]
     fn backoff_grows_and_stays_bounded() {

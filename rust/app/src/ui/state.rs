@@ -132,6 +132,9 @@ fn load_tree_cache(entries: &[SpaceEntry]) -> VaultTree {
     tree
 }
 
+const SAVE_IDLE: Duration = Duration::from_millis(800);
+const SAVE_LATEST: Duration = Duration::from_secs(5);
+
 pub struct State {
     pub settings: Settings,
     pub vault: Vault,
@@ -192,6 +195,8 @@ pub struct State {
     /// Zuletzt offene Seite, solange sie noch geladen wird.
     pending_page: Option<String>,
     save_due: Option<Instant>,
+    /// Seit wann die älteste noch nicht gespeicherte Änderung wartet.
+    save_since: Option<Instant>,
     /// Striche, wie sie zuletzt auf der Platte standen (für das Delta beim Speichern).
     saved_ink: Option<(String, Vec<Arc<Stroke>>)>,
     viewports: HashMap<String, Viewport>,
@@ -307,6 +312,7 @@ impl State {
             startup: None,
             pending_page: None,
             save_due: None,
+            save_since: None,
             saved_ink: None,
             viewports,
             viewport_save_due: None,
@@ -842,6 +848,7 @@ impl State {
             return;
         }
         self.save_due = None;
+        self.save_since = None;
         let rev = self.rev;
         let mut written = Vec::new();
         let res = match &self.saved_ink {
@@ -881,8 +888,11 @@ impl State {
         }
     }
 
+    /// Kurz nach der letzten Änderung speichern, bei pausenlosem Schreiben trotzdem regelmässig.
     fn schedule_save(&mut self) {
-        self.save_due = Some(Instant::now() + Duration::from_millis(800));
+        let now = Instant::now();
+        let since = *self.save_since.get_or_insert(now);
+        self.save_due = Some((now + SAVE_IDLE).min(since + SAVE_LATEST));
     }
 
     /// Regelmässig aufrufen: speichert, wenn die Wartezeit nach der letzten Änderung um ist.
@@ -1454,5 +1464,65 @@ mod open_tests {
         st.open_page_fast(&a);
         wait(&mut st, |s| s.current_file.is_none());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod crash_tests {
+    use super::*;
+
+    fn text(html: &str) -> PageElement {
+        serde_json::from_value(json!({"kind": "text", "id": "t", "x": 0, "y": 0, "w": 100, "z": 1, "html": html})).unwrap()
+    }
+
+    /// State mit einer offenen Seite in einem eigenen Ordner.
+    fn open_page(name: &str) -> (State, String, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("pn-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("vault/NB/S")).unwrap();
+        // Nie die echten Einstellungen anfassen.
+        std::env::set_var("PROJECT_NOTES_USER_DATA", dir.join("daten"));
+        let mut st = State::new();
+        st.vault.configure_spaces(&[pn_core::vault::SpaceEntry { id: "S".into(), name: "S".into(), path: dir.join("vault").to_string_lossy().to_string() }]);
+        let file = st.vault.create_page("S/NB/S", "A").unwrap();
+        st.open_page_fast(&file);
+        for _ in 0..400 {
+            st.poll_pages();
+            if st.current_file.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        (st, file, dir)
+    }
+
+    #[test]
+    fn a_crashing_frame_still_saves_what_was_typed() {
+        let (mut st, file, dir) = open_page("crash");
+        let ran = crate::shell::guard_frame(
+            &mut st,
+            |st| {
+                st.add_elements(vec![text("kurz vor dem Absturz")]);
+                panic!("Testabsturz");
+            },
+            |st| st.save(),
+        );
+        assert_eq!(ran, None::<()>);
+        let page = st.vault.read_page(&file, true).unwrap().page;
+        assert!(serde_json::to_string(&page).unwrap().contains("kurz vor dem Absturz"));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn steady_typing_cannot_postpone_saving_forever() {
+        let (mut st, _, dir) = open_page("steady");
+        st.add_elements(vec![text("a")]);
+        // Als würde seit zehn Sekunden ohne Pause geschrieben.
+        st.save_since = Some(Instant::now() - Duration::from_secs(10));
+        st.touch();
+        assert!(st.save_due.is_some_and(|t| t <= Instant::now()));
+        st.tick();
+        assert!(!st.dirty && st.save_since.is_none());
+        std::fs::remove_dir_all(dir).ok();
     }
 }
