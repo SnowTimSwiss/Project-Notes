@@ -149,6 +149,10 @@ pub trait ShellApp {
     }
     /// Die App verschwindet vom Bildschirm (Android): sofort speichern.
     #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    /// Aus einer anderen App geteilte Dateien (Android).
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    fn on_shared(&mut self, _files: Vec<std::path::PathBuf>) {}
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     fn on_pause(&mut self) {}
     /// Die App ist im Haupt-Thread abgestürzt (Panic): so viel wie möglich sichern.
     fn on_crash(&mut self) {}
@@ -269,6 +273,9 @@ struct Shell<A: ShellApp> {
     /// Nach dem nächsten Bild die Bildschirmtastatur neu anfangen lassen.
     #[cfg(target_os = "android")]
     reset_ime: bool,
+    /// Wo zuletzt abgehoben wurde: nur ein Tipp an die Schreibmarke holt die Tastatur zurück.
+    #[cfg(target_os = "android")]
+    last_up: egui::Pos2,
 }
 
 /// Punkte je Mausradraste ohne Beschleunigung (egui rechnet mit 40 je Zeile).
@@ -349,6 +356,8 @@ fn run_loop<A: ShellApp + Send + 'static>(title: &str, make_app: impl FnOnce() -
         pen_button: (egui::PointerButton::Primary, PenButton::Primary),
         #[cfg(target_os = "android")]
         reset_ime: false,
+        #[cfg(target_os = "android")]
+        last_up: egui::Pos2::ZERO,
         next_repaint: None,
         focused: true,
         ime_enabled: false,
@@ -803,7 +812,7 @@ impl<A: ShellApp> Shell<A> {
             }
         }
         match out.ime {
-            Some(_) => {
+            Some(ime) => {
                 if !self.ime_enabled {
                     crate::android::reset_keyboard();
                     crate::android::show_keyboard();
@@ -811,7 +820,10 @@ impl<A: ShellApp> Shell<A> {
                     self.reset_ime = false;
                 } else if std::mem::take(&mut self.reset_ime) {
                     crate::android::reset_keyboard();
-                    crate::android::show_keyboard();
+                    // Weggewischte Tastatur bleibt weg, ausser man tippt wieder an die Marke.
+                    if ime.rect.expand(28.0).contains(self.last_up) {
+                        crate::android::show_keyboard();
+                    }
                 }
             }
             None => {

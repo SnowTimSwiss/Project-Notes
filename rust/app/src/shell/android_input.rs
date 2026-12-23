@@ -74,6 +74,7 @@ impl<A: ShellApp> Shell<A> {
                     // lassen (und wieder zeigen, falls sie weggewischt wurde).
                     if action == UP && self.ime_enabled {
                         self.reset_ime = true;
+                        self.last_up = pos;
                     }
                 }
                 Input::Scroll { x, y, dx, dy } => {
@@ -112,6 +113,7 @@ impl<A: ShellApp> Shell<A> {
                     }
                 }
                 Input::Pause => self.app.get().on_pause(),
+                Input::Shared(files) => self.app.get().on_shared(files),
             }
         }
         self.request_redraw();

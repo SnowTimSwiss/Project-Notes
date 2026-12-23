@@ -22,6 +22,8 @@ pub enum Input {
     Key { code: i32, meta: i32, down: bool },
     Back,
     Pause,
+    /// Aus einer anderen App geteilte Dateien (Kopien im Cache).
+    Shared(Vec<PathBuf>),
 }
 
 struct Bridge {
@@ -236,14 +238,7 @@ pub extern "system" fn Java_ch_tim_projectnotes_MainActivity_nativePause(_env: J
 
 #[no_mangle]
 pub extern "system" fn Java_ch_tim_projectnotes_MainActivity_nativeFiles(mut env: JNIEnv, _class: JClass, request: jint, paths: JObjectArray) {
-    let n = env.get_array_length(&paths).unwrap_or(0);
-    let mut out = Vec::new();
-    for i in 0..n {
-        let Ok(o) = env.get_object_array_element(&paths, i) else { continue };
-        if let Ok(s) = string(&mut env, o) {
-            out.push(PathBuf::from(s));
-        }
-    }
+    let out = paths_of(&mut env, &paths);
     if let Some(tx) = lock(&WAITING).as_mut().and_then(|w| w.remove(&(request as u32))) {
         let _ = tx.send(out);
     }
@@ -286,4 +281,24 @@ pub fn run(app: AndroidApp) {
     if let Err(e) = crate::run_android(app) {
         log(&format!("Ende mit Fehler: {e}"));
     }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_ch_tim_projectnotes_MainActivity_nativeShared(mut env: JNIEnv, _class: JClass, paths: JObjectArray) {
+    let out = paths_of(&mut env, &paths);
+    if !out.is_empty() {
+        push(Input::Shared(out));
+    }
+}
+
+fn paths_of(env: &mut JNIEnv, paths: &JObjectArray) -> Vec<PathBuf> {
+    let n = env.get_array_length(paths).unwrap_or(0);
+    let mut out = Vec::new();
+    for i in 0..n {
+        let Ok(o) = env.get_object_array_element(paths, i) else { continue };
+        if let Ok(s) = string(env, o) {
+            out.push(PathBuf::from(s));
+        }
+    }
+    out
 }

@@ -54,6 +54,7 @@ public class MainActivity extends GameActivity {
     private static native void nativeKey(int key, int meta, boolean down);
     private static native void nativeBack();
     private static native void nativePause();
+    private static native void nativeShared(String[] paths);
     private static native void nativeFiles(int request, String[] paths);
 
     private static final int PERMISSION_MIC = 1;
@@ -90,6 +91,53 @@ public class MainActivity extends GameActivity {
                 nativeBack();
             }
         });
+        if (state == null) {
+            receive(getIntent());
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        receive(intent);
+    }
+
+    /** "Teilen" aus einer anderen App: die Dateien kopieren und an die offene Seite reichen. */
+    @SuppressWarnings("deprecation")
+    private void receive(Intent intent) {
+        if (intent == null) {
+            return;
+        }
+        List<Uri> uris = new ArrayList<>();
+        if (Intent.ACTION_SEND.equals(intent.getAction())) {
+            Uri uri = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+            if (uri != null) {
+                uris.add(uri);
+            }
+        } else if (Intent.ACTION_SEND_MULTIPLE.equals(intent.getAction())) {
+            List<Uri> many = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+            if (many != null) {
+                uris.addAll(many);
+            }
+        }
+        if (uris.isEmpty()) {
+            return;
+        }
+        new Thread(() -> {
+            List<String> paths = new ArrayList<>();
+            for (int i = 0; i < uris.size(); i++) {
+                try {
+                    // Nie Dateien aus dem eigenen privaten Speicher übernehmen lassen.
+                    Uri uri = uris.get(i);
+                    if ("content".equals(uri.getScheme()) && !(getPackageName() + ".files").equals(uri.getAuthority())) {
+                        paths.add(copyToCache(uri, i, "shared"));
+                    }
+                } catch (Exception e) {
+                    android.util.Log.w("pn", "Geteilte Datei nicht lesbar", e);
+                }
+            }
+            nativeShared(paths.toArray(new String[0]));
+        }).start();
     }
 
     @Override
@@ -240,7 +288,7 @@ public class MainActivity extends GameActivity {
                 return "";
             }
             String type = getContentResolver().getType(uri);
-            return type != null && type.startsWith("image/") ? copyToCache(uri, 0) : "";
+            return type != null && type.startsWith("image/") ? copyToCache(uri, 0, "picked") : "";
         } catch (Exception e) {
             return "";
         }
@@ -371,7 +419,7 @@ public class MainActivity extends GameActivity {
                 List<String> paths = new ArrayList<>();
                 for (int i = 0; i < uris.size(); i++) {
                     try {
-                        paths.add(copyToCache(uris.get(i), i));
+                        paths.add(copyToCache(uris.get(i), i, "picked"));
                     } catch (Exception e) {
                         android.util.Log.w("pn", "Datei nicht lesbar", e);
                     }
@@ -406,7 +454,7 @@ public class MainActivity extends GameActivity {
         }
     }
 
-    private String copyToCache(Uri uri, int index) throws java.io.IOException {
+    private String copyToCache(Uri uri, int index, String folder) throws java.io.IOException {
         String name = null;
         try (Cursor c = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
             if (c != null && c.moveToFirst()) {
@@ -421,7 +469,7 @@ public class MainActivity extends GameActivity {
             }
         }
         name = name.replace('/', '_');
-        File dir = new File(getCacheDir(), "picked/" + System.nanoTime() + "-" + index);
+        File dir = new File(getCacheDir(), folder + "/" + System.nanoTime() + "-" + index);
         if (!dir.mkdirs()) {
             throw new java.io.IOException("Ordner");
         }

@@ -357,6 +357,7 @@ pub(super) static EN: &[(&str, &str)] = &[
     ("Keine Antwort. Prüfe, ob der Dienst läuft und Adresse und Schlüssel stimmen.", "No response. Check that the service is running and that address and key are correct."),
     ("1 Modell erreichbar.", "1 model available."),
     ("Datei", "File"),
+    ("Öffne eine Seite, dann werden die geteilten Dateien dort eingefügt.", "Open a page and the shared files will be inserted there."),
     ("Vollbild zum Schreiben", "Full screen for writing"),
     ("Einstellungen", "Settings"),
     ("Bitte erlaube das Mikrofon und starte die Aufnahme danach noch einmal.", "Please allow microphone access, then start the recording again."),

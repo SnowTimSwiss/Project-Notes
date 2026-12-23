@@ -159,6 +159,8 @@ pub struct Env {
 }
 
 pub struct App {
+    /// Geteilte Dateien, die auf eine offene Seite warten.
+    shared: Vec<PathBuf>,
     /// Stand, bei dem die Schreibmarke zuletzt ins Sichtbare geholt wurde.
     caret_seen: Option<(u64, f32)>,
     compact: compact::Compact,
@@ -260,6 +262,7 @@ impl App {
             st,
             compact: Default::default(),
             caret_seen: None,
+            shared: Vec::new(),
             linkpicker: Default::default(),
             history: None,
             import_prompt: None,
@@ -1644,6 +1647,12 @@ impl ShellApp for App {
             }
         }
         self.poll_jobs();
+        // Geteiltes einfügen, sobald eine Seite zu sehen ist.
+        if !self.shared.is_empty() && self.st.doc.is_some() && self.st.section_path().is_some() && self.setup.is_none() && (!self.env.compact || self.compact.pane == compact::Pane::Page) {
+            let files = std::mem::take(&mut self.shared);
+            let v = self.st.viewport;
+            self.insert_files(files, ((-v.tx + 40.0) / v.zoom, (-v.ty + 80.0) / v.zoom));
+        }
         self.poll_backup();
         self.follow_locks();
         self.poll_background(ui.ctx());
@@ -1804,6 +1813,18 @@ impl ShellApp for App {
         self.updates.on_quit();
     }
 
+    fn on_shared(&mut self, files: Vec<PathBuf>) {
+        let (archives, files): (Vec<_>, Vec<_>) = files.into_iter().partition(|f| f.extension().is_some_and(|e| e.eq_ignore_ascii_case("projectnotes")));
+        self.pending_external.extend(archives);
+        if !files.is_empty() {
+            self.shared.extend(files);
+            if self.st.shown_file().is_none() && !self.st.loading() {
+                self.st.set_notice("Öffne eine Seite, dann werden die geteilten Dateien dort eingefügt.", None);
+            }
+        }
+        self.ctx.request_repaint();
+    }
+
     fn on_pause(&mut self) {
         self.commit_title();
         self.st.save();
@@ -1825,11 +1846,12 @@ impl ShellApp for App {
             || std::mem::take(&mut self.st.tags_open)
             || self.st.backstage.take().is_some()
         {
+        } else if std::mem::take(&mut self.st.ai_open) {
+            self.ctx.memory_mut(|m| m.stop_text_input());
         } else if self.st.editing_id.is_some() || self.ctx.egui_wants_keyboard_input() {
             self.commit_title();
             self.st.editing_id = None;
             self.ctx.memory_mut(|m| m.stop_text_input());
-        } else if std::mem::take(&mut self.st.ai_open) {
         } else if self.st.focus {
             self.st.focus_toggle = true;
         } else if self.split.is_open() {

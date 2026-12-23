@@ -53,6 +53,16 @@ adb shell am start -W -n $ID/.MainActivity >/dev/null; sleep 4
 check "handy: App läuft noch" front
 shot handy-15-wieder-da
 
+# "Teilen" aus einer anderen App: ein Bild kommt auf die offene Seite.
+tap 100 178       # Abschnitt
+tap 100 80        # erste Seite
+adb shell screencap -p /sdcard/Pictures/geteilt.png
+adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Pictures/geteilt.png >/dev/null; sleep 5
+MEDIA=$(adb shell content query --uri content://media/external/images/media --projection _id:_display_name | grep geteilt.png | grep -oE "_id=[0-9]+" | cut -d= -f2 | head -1)
+adb shell am start -W -a android.intent.action.SEND -t image/png --grant-read-uri-permission --eu android.intent.extra.STREAM content://media/external/images/media/${MEDIA:-1} -n $ID/.MainActivity >/dev/null
+shot handy-16-geteilt 5
+check "handy: geteiltes Bild ist gespeichert" "[ -n \"\$(data '*.png')\" ]"
+
 screen 2560 1600 320
 check "tablet: App ist zu sehen" front
 shot tablet-01-quer
