@@ -1,4 +1,4 @@
-<!-- project-notes:agents v1 -->
+<!-- project-notes:agents v2 -->
 # Project Notes – Instructions for AI agents
 
 > **For people:** Project Notes created this file for AI agents such as Claude Code. When you
@@ -46,6 +46,9 @@ sections are just folders), then read the relevant `.page.json` files. Most page
   Anything missing from them is appended, so you do not need to maintain these fields.
 - The app manages files and folders whose names start with `.`. Read them if needed, but do not
   modify them, except for color and order in the `.json` metadata files.
+
+A folder containing `.locked.json` is password protected: its files are encrypted and you cannot
+read them. Do not create, edit, move or delete anything inside it.
 
 ## A page (`<title>.page.json`)
 

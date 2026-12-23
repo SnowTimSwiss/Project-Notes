@@ -45,7 +45,7 @@ pub struct VersionInfo {
     pub snippet: String,
 }
 
-pub fn dir_of(page_abs: &Path, page_id: &str) -> PathBuf {
+pub(crate) fn dir_of(page_abs: &Path, page_id: &str) -> PathBuf {
     page_abs.parent().unwrap_or(Path::new("")).join(HISTORY_DIR).join(page_id)
 }
 

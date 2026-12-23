@@ -37,6 +37,8 @@ struct Space {
 pub struct Vault {
     spaces: Vec<Space>,
     pub ink: std::sync::Arc<InkStore>,
+    /// Geschützte Abschnitte gar nicht anfassen, auch wenn sie entsperrt sind (Assistent).
+    hide_protected: bool,
 }
 
 #[derive(serde::Deserialize, Default)]
@@ -167,18 +169,18 @@ fn basename(path: &Path) -> String {
 
 impl Vault {
     pub fn new(device: &str) -> Vault {
-        Vault { spaces: Vec::new(), ink: std::sync::Arc::new(InkStore::new(device)) }
+        Vault { spaces: Vec::new(), ink: std::sync::Arc::new(InkStore::new(device)), hide_protected: false }
     }
 
     /// Zweite Instanz mit denselben Speicherorten, nur zum Lesen (Suche im Hintergrund).
     pub fn reader(&self) -> Vault {
-        Vault { spaces: self.spaces.clone(), ink: std::sync::Arc::new(InkStore::new("reader")) }
+        Vault { spaces: self.spaces.clone(), ink: std::sync::Arc::new(InkStore::new("reader")), hide_protected: self.hide_protected }
     }
 
     /// Zweite Instanz mit denselben Speicherorten und demselben Tintenspeicher — zum Schreiben
     /// aus einem anderen Thread (Assistent).
     pub fn shared(&self) -> Vault {
-        Vault { spaces: self.spaces.clone(), ink: self.ink.clone() }
+        Vault { spaces: self.spaces.clone(), ink: self.ink.clone(), hide_protected: self.hide_protected }
     }
 
     pub fn configure_spaces(&mut self, entries: &[SpaceEntry]) {
@@ -254,7 +256,16 @@ impl Vault {
         if !target.starts_with(&space.path) {
             bail!("Der Pfad liegt ausserhalb des Speicherorts: {rel}");
         }
+        if self.hide_protected && crate::lock::protected_root(&target).is_some() {
+            bail!("Dieser Abschnitt ist passwortgeschützt und für den Assistenten nicht sichtbar.");
+        }
         Ok(target)
+    }
+
+    /// Dieselbe Instanz, die geschützte Abschnitte nicht öffnet.
+    pub fn without_protected(mut self) -> Vault {
+        self.hide_protected = true;
+        self
     }
 
     /// Absoluter Pfad → Vault-Pfad.
@@ -353,6 +364,7 @@ impl Vault {
             Vec::new()
         };
         SectionNode {
+            protected: names.iter().any(|n| n == crate::lock::MARKER),
             name: basename(dir),
             path: self.rel(dir).unwrap_or_default(),
             color: meta.color,
@@ -419,7 +431,10 @@ impl Vault {
     pub fn read_page(&self, rel: &str, with_strokes: bool) -> Result<LoadedPage> {
         let path = self.abs(rel)?;
         ensure_local(&path, 30_000)?;
-        let raw = std::fs::read_to_string(&path).with_context(|| format!("{}", path.display()))?;
+        if crate::lock::state(&path) == crate::lock::State::Locked {
+            bail!("Der Abschnitt ist gesperrt.");
+        }
+        let raw = crate::lock::read_to_string(&path).with_context(|| format!("{}", path.display()))?;
         let mtime = mtime_ms(&path).unwrap_or(0.0);
         let mut page = parse_page(&raw)?;
         page.title = file_title(&path);
@@ -438,7 +453,7 @@ impl Vault {
         }
         let title = file_title(path);
         let target = unique_path(path.parent().unwrap(), &format!("{title} (Konflikt {})", stamp()), PAGE_SUFFIX);
-        match std::fs::read_to_string(path).ok().and_then(|r| serde_json::from_str::<Value>(&r).ok()) {
+        match crate::lock::read_to_string(path).ok().and_then(|r| serde_json::from_str::<Value>(&r).ok()) {
             Some(Value::Object(mut theirs)) => {
                 theirs.insert("id".into(), Value::String(ulid::Ulid::generate().to_string()));
                 write_atomic(&target, &crate::fsutil::to_json(&Value::Object(theirs))?)?;
@@ -451,7 +466,7 @@ impl Vault {
     }
 
     fn inline_strokes(path: &Path) -> Vec<Stroke> {
-        std::fs::read_to_string(path)
+        crate::lock::read_to_string(path)
             .ok()
             .and_then(|r| parse_page(&r).ok())
             .map(|p| p.strokes)
@@ -487,7 +502,7 @@ impl Vault {
     /// Der Stand auf der Platte, mit allen Strichen. Liest mit eigenem Tintenspeicher, damit das
     /// Merken des Speicherns unberührt bleibt.
     fn page_on_disk(&self, path: &Path, page_id: &str) -> Option<Page> {
-        let raw = std::fs::read_to_string(path).ok()?;
+        let raw = crate::lock::read_to_string(path).ok()?;
         let mut page = parse_page(&raw).ok()?;
         if page.id != page_id {
             return None;
@@ -654,7 +669,7 @@ impl Vault {
         }
         if is_page {
             Self::move_ink_beside(&from, Some(&target));
-            if let Ok(raw) = std::fs::read_to_string(&target) {
+            if let Ok(raw) = crate::lock::read_to_string(&target) {
                 if let Ok(Value::Object(mut obj)) = serde_json::from_str::<Value>(&raw) {
                     obj.insert("title".into(), Value::String(file_title(&target)));
                     write_atomic(&target, &crate::fsutil::to_json(&Value::Object(obj))?)?;
@@ -671,7 +686,12 @@ impl Vault {
         if source_dir == target_dir {
             return Ok(rel.to_string());
         }
-        if let Ok(raw) = std::fs::read_to_string(&from) {
+        // Vorher prüfen: halb verschoben wäre schlimmer als gar nicht.
+        if [&source_dir, &target_dir].iter().any(|d| crate::lock::state(d) == crate::lock::State::Locked) {
+            bail!("Der Abschnitt ist gesperrt. Entsperre ihn, um Seiten zu verschieben.");
+        }
+        let mut moved = Vec::new();
+        if let Ok(raw) = crate::lock::read_to_string(&from) {
             if let Ok(page) = parse_page(&raw) {
                 let assets: std::collections::BTreeSet<String> =
                     page.elements.iter().filter_map(|e| e.asset().map(String::from)).collect();
@@ -683,7 +703,8 @@ impl Vault {
                         let src = source_dir.join("assets").join(&a);
                         let dest = ta.join(&a);
                         if !dest.exists() && src.exists() {
-                            std::fs::copy(src, dest)?;
+                            std::fs::copy(src, &dest)?;
+                            moved.push(dest);
                         }
                     }
                 }
@@ -693,6 +714,17 @@ impl Vault {
         move_file(&from, &target)?;
         Self::move_ink_beside(&from, Some(&target));
         self.carry_strokes(&from, &target);
+        // Zwischen geschützt und offen (oder zwei Passwörtern) die Dateien umschlüsseln.
+        let side = target.to_string_lossy().strip_suffix(PAGE_SUFFIX).map(|s| PathBuf::from(format!("{s}{INK_SUFFIX}")));
+        moved.extend(side);
+        moved.push(target.clone());
+        if let Some(id) = peek_page_id(&target) {
+            moved.push(crate::inkstore::strokes_dir(&target, &id));
+            moved.push(crate::history::dir_of(&target, &id));
+        }
+        for path in moved {
+            crate::lock::conform(&path)?;
+        }
         self.rel(&target)
     }
 
@@ -739,6 +771,10 @@ impl Vault {
     pub fn trash_entry(&self, rel: &str) -> Result<String> {
         let from = self.abs(rel)?;
         let (space, _) = self.locate(rel)?;
+        // Striche und Verlauf lassen sich nur mitnehmen, wenn die Seite lesbar ist.
+        if rel.ends_with(PAGE_SUFFIX) && crate::lock::state(&from) == crate::lock::State::Locked {
+            bail!("Der Abschnitt ist gesperrt.");
+        }
         let trash = space.path.join(TRASH_DIR).join(stamp());
         std::fs::create_dir_all(&trash)?;
         let target = trash.join(basename(&from));
@@ -791,12 +827,48 @@ impl Vault {
         let base = if is_page { file_title(&wanted) } else { basename(&wanted) };
         std::fs::create_dir_all(wanted.parent().unwrap())?;
         let target = unique_path(wanted.parent().unwrap(), &base, if is_page { PAGE_SUFFIX } else { "" });
+        if original_rel.ends_with(PAGE_SUFFIX) && crate::lock::state(&target) == crate::lock::State::Locked {
+            bail!("Der Abschnitt ist gesperrt.");
+        }
         std::fs::rename(&from, &target)?;
         if is_page {
             Self::move_ink_beside(&from, Some(&target));
             self.carry_strokes(&from, &target);
         }
         self.rel(&target)
+    }
+
+    /// Zustand des Passwortschutzes eines Abschnitts.
+    pub fn lock_state(&self, rel: &str) -> crate::lock::State {
+        self.abs(rel).map(|p| crate::lock::state(&p)).unwrap_or(crate::lock::State::Unprotected)
+    }
+
+    pub fn protect_section(&self, rel: &str, password: &str) -> Result<()> {
+        let dir = self.abs(rel)?;
+        Self::assert_no_placeholders(&dir)?;
+        crate::lock::protect(&dir, password)?;
+        Ok(())
+    }
+
+    /// `false` bei falschem Passwort.
+    pub fn unlock_section(&self, rel: &str, password: &str) -> Result<bool> {
+        let dir = self.abs(rel)?;
+        let root = crate::lock::protected_root(&dir).context("Dieser Ordner ist nicht geschützt.")?;
+        Ok(crate::lock::unlock(&root, password)?)
+    }
+
+    pub fn lock_section(&self, rel: &str) {
+        if let Some(root) = self.abs(rel).ok().and_then(|d| crate::lock::protected_root(&d)) {
+            crate::lock::lock(&root);
+        }
+    }
+
+    /// `false` bei falschem Passwort.
+    pub fn unprotect_section(&self, rel: &str, password: &str) -> Result<bool> {
+        let dir = self.abs(rel)?;
+        Self::assert_no_placeholders(&dir)?;
+        let trash = self.locate(rel)?.0.path.join(".trash");
+        Ok(crate::lock::unprotect(&dir, password, &trash)?)
     }
 
     /// Inhaltsadressiert unter `<Abschnitt>/assets/` ablegen; liefert den Dateinamen.
@@ -811,7 +883,7 @@ impl Vault {
         let name = format!("{}.{}", &hash[..32], safe);
         let target = dir.join(&name);
         if !target.exists() {
-            std::fs::write(&target, bytes)?;
+            crate::fsutil::write_atomic_bytes(&target, bytes)?;
         }
         Ok(name)
     }
@@ -823,7 +895,7 @@ impl Vault {
     pub fn read_asset(&self, section: &str, asset: &str) -> Result<Vec<u8>> {
         let f = self.asset_file(section, asset)?;
         ensure_local(&f, 30_000)?;
-        Ok(std::fs::read(f)?)
+        Ok(crate::lock::read(&f)?)
     }
 
     pub fn set_color(&self, rel: &str, color: Option<&str>) -> Result<()> {
@@ -1131,6 +1203,82 @@ mod tests {
         for query in ["标题", "の勉", "공부"] {
             assert_eq!(cache.search(&v, &tree, query, None, None).len(), 1, "{query}");
         }
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn protected_section_keeps_no_plain_text_on_disk() {
+        use crate::lock::State;
+        let root = tmp();
+        let mut v = Vault::new("dev");
+        v.configure_spaces(&[SpaceEntry { id: "S".into(), name: "x".into(), path: root.to_string_lossy().into() }]);
+        let nb = v.create_notebook("N", "S").unwrap();
+        let sec = v.create_section(&nb, "Geheim").unwrap();
+        let open = v.create_section(&nb, "Offen").unwrap();
+        let page = v.create_page(&sec, "P").unwrap();
+        let mut p = v.read_page(&page, true).unwrap().page;
+        let asset = v.import_asset(&sec, b"GEHEIMES BILD", "bin").unwrap();
+        p.elements.push(serde_json::from_value(serde_json::json!({"kind":"text","id":"t","x":0,"y":0,"w":10,"z":1,"html":"GEHEIMER TEXT"})).unwrap());
+        p.elements.push(serde_json::from_value(serde_json::json!({"kind":"image","id":"i","x":0,"y":0,"w":10,"h":10,"naturalW":10,"naturalH":10,"z":2,"asset":asset})).unwrap());
+        p.strokes.push(serde_json::from_value(serde_json::json!({"id":"s","tool":"pen","color":"#123456","size":2,"points":[1,2,0.5],"bbox":[1,2,1,2]})).unwrap());
+        let mut written = Vec::new();
+        v.write_page(&page, &p, None, &mut written).unwrap();
+        v.write_ink(&page, &InkCache { v: 1, blocks: vec![] }).unwrap();
+        v.snapshot_now(&page).unwrap();
+
+        v.protect_section(&sec, "pw").unwrap();
+        fn files(dir: &Path, out: &mut Vec<PathBuf>) {
+            for e in std::fs::read_dir(dir).unwrap().flatten() {
+                if e.path().is_dir() { files(&e.path(), out) } else { out.push(e.path()) }
+            }
+        }
+        let plain = |dir: &Path| {
+            let mut all = Vec::new();
+            files(dir, &mut all);
+            all.into_iter().filter(|f| !matches!(f.file_name().unwrap().to_str().unwrap(), ".locked.json" | ".section.json") && !crate::lock::is_sealed(&std::fs::read(f).unwrap())).collect::<Vec<_>>()
+        };
+        let sec_dir = v.abs(&sec).unwrap();
+        assert_eq!(plain(&sec_dir), Vec::<PathBuf>::new());
+        // Weiter benutzbar, auch für neue Striche und Bilder.
+        let loaded = v.read_page(&page, true).unwrap().page;
+        assert_eq!(loaded.strokes.len(), 1);
+        assert_eq!(v.read_asset(&sec, &asset).unwrap(), b"GEHEIMES BILD");
+        v.import_asset(&sec, b"neu", "bin").unwrap();
+        v.write_page(&page, &loaded, None, &mut written).unwrap();
+        assert_eq!(plain(&sec_dir), Vec::<PathBuf>::new());
+
+        let tree = v.read_tree();
+        let mut cache = crate::search::SearchCache::default();
+        assert_eq!(cache.search(&v, &tree, "geheimer", None, None).len(), 1);
+        assert!(v.shared().without_protected().read_page(&page, true).is_err());
+
+        crate::lock::lock(&sec_dir);
+        assert_eq!(v.lock_state(&sec), State::Locked);
+        assert!(v.read_page(&page, true).is_err());
+        assert!(cache.search(&v, &tree, "geheimer", None, None).is_empty());
+        assert!(v.move_page(&page, &open).is_err());
+
+        // Verschieben entschlüsselt, Zurückschieben verschlüsselt wieder.
+        assert!(crate::lock::unlock(&sec_dir, "pw").unwrap());
+        let moved = v.move_page(&page, &open).unwrap();
+        let open_dir = v.abs(&open).unwrap();
+        assert!(!crate::lock::is_sealed(&std::fs::read(v.abs(&moved).unwrap()).unwrap()));
+        assert_eq!(v.read_page(&moved, true).unwrap().page.strokes.len(), 1);
+        let mut all = Vec::new();
+        files(&open_dir, &mut all);
+        assert!(all.iter().all(|f| !crate::lock::is_sealed(&std::fs::read(f).unwrap())), "{all:?}");
+        v.move_page(&moved, &sec).unwrap();
+        assert_eq!(plain(&sec_dir), Vec::<PathBuf>::new());
+
+        // Eine Sicherung enthält nur Verschlüsseltes und lässt sich mit demselben Passwort öffnen.
+        let file = root.join("sicherung.projectnotes");
+        crate::archive::export_notebook(&v, &nb, &file).unwrap();
+        crate::lock::lock(&sec_dir);
+        let copy = crate::archive::import_archive(&v, &file, "S").unwrap().remove(0);
+        let copied = format!("{copy}/Geheim");
+        assert_eq!(v.lock_state(&copied), State::Locked);
+        assert!(v.unlock_section(&copied, "pw").unwrap());
+        assert_eq!(v.read_page(&format!("{copied}/P.page.json"), true).unwrap().page.strokes.len(), 1);
         std::fs::remove_dir_all(root).ok();
     }
 

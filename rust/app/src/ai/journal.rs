@@ -61,6 +61,12 @@ impl Journal {
         let _ = pn_core::fsutil::write_atomic_bytes(&path, &json);
     }
 
+    pub fn clear(&mut self) {
+        self.turns.clear();
+        self.current = None;
+        self.save();
+    }
+
     /// Die letzte Antwort mit Änderungen, ohne sie zu entnehmen.
     pub fn last(&self) -> Option<&Turn> {
         self.turns.last()

@@ -23,6 +23,7 @@ pub mod richtext;
 pub mod search;
 pub mod setup;
 pub mod linkpicker;
+pub mod lockdialog;
 pub mod tagspanel;
 pub mod shapes;
 pub mod splitview;
@@ -83,6 +84,28 @@ pub struct Confirm {
     pub action: Box<dyn FnOnce(&mut State) + Send>,
 }
 
+fn open_copies_dir() -> PathBuf {
+    std::env::temp_dir().join(format!("project-notes-open-{}", std::process::id()))
+}
+
+fn remove_open_copies() {
+    let _ = std::fs::remove_dir_all(open_copies_dir());
+}
+
+/// Entschlüsselte Kopie in einem Ordner, den nur der eigene Benutzer lesen kann.
+fn open_copy(source: &std::path::Path, name: &str) -> std::io::Result<PathBuf> {
+    let dir = open_copies_dir();
+    std::fs::create_dir_all(&dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+    }
+    let copy = dir.join(std::path::Path::new(name).file_name().unwrap_or_default());
+    std::fs::write(&copy, pn_core::lock::read(source)?)?;
+    Ok(copy)
+}
+
 /// Laufende Dialoge und Hintergrundarbeit.
 enum Job {
     Folder(std::sync::mpsc::Receiver<Option<PathBuf>>),
@@ -107,6 +130,8 @@ pub struct Env {
     pub pal: Palette,
     pub icons: icons::Icons,
     pub confirm: Option<Confirm>,
+    /// Passwortdialog für einen Abschnitt.
+    pub lock: Option<lockdialog::LockDialog>,
     pub drag_page: Option<String>,
     pub drag_page_release: bool,
     pub pick_space: bool,
@@ -167,6 +192,7 @@ pub struct App {
     /// Ein Dateiwächter, der gerade im Hintergrund eingerichtet wird.
     watcher_starting: Option<std::sync::mpsc::Receiver<crate::watcher::Watcher>>,
     tagspanel: tagspanel::TagsPanel,
+    seen_locks: u64,
     rail: rail::Rail,
     pages: pagelist::PageList,
     canvas: canvas::Canvas,
@@ -205,6 +231,7 @@ impl App {
                 pal,
                 icons: icons::Icons::default(),
                 confirm: None,
+                lock: None,
                 drag_page: None,
                 drag_page_release: false,
                 pick_space: false,
@@ -246,6 +273,7 @@ impl App {
             watcher: None,
             watcher_starting: None,
             tagspanel: Default::default(),
+            seen_locks: 0,
             ribbon: ribbon::Ribbon { searcher: Some(search::Searcher::new(ctx)), ..Default::default() },
             rail: rail::Rail::default(),
             pages: pagelist::PageList::default(),
@@ -923,6 +951,19 @@ impl App {
 
     fn open_attachment_in(&mut self, section: String, asset: String, name: String) {
         let Ok(path) = self.st.vault.asset_file(&section, &asset) else { return };
+        // Fremde Programme können Verschlüsseltes nicht lesen: eine Kopie bereitlegen, die beim
+        // Sperren und Beenden wieder verschwindet.
+        let path = if self.st.lock_root(&section).is_some() {
+            match open_copy(&path, &asset) {
+                Ok(copy) => copy,
+                Err(e) => {
+                    self.st.set_notice(&format!("„{name}“ konnte nicht geöffnet werden: {e}"), None);
+                    return;
+                }
+            }
+        } else {
+            path
+        };
         let tx = self.open_errors.0.clone();
         let ctx = self.ctx.clone();
         let run = move |path: PathBuf, name: String| {
@@ -1014,13 +1055,36 @@ impl App {
         let chosen = setting("inkProfile");
         let ai = crate::secrets::load_ai(&self.st.settings);
         let profile = crate::ai::background::pick_profile(&ai, &chosen)?.clone();
+        // Geschützte Seiten gehen nie an ein Modell im Netz.
+        let vault = if crate::ai::provider::is_local(&profile.base_url) { self.st.vault.reader() } else { self.st.vault.reader().without_protected() };
         Some(crate::ai::background::Config {
-            vault: std::sync::Arc::new(self.st.vault.reader()),
+            vault: std::sync::Arc::new(vault),
             profile,
             model: setting("inkModel"),
             local_only: chosen.is_empty(),
             spaces: self.st.tree.spaces.iter().filter(|s| s.available).map(|s| (s.id.clone(), s.path.clone().into())).collect(),
         })
+    }
+
+    /// Nach Sperren, Entsperren oder Schützen Gemerktes verwerfen.
+    fn follow_locks(&mut self) {
+        if std::mem::take(&mut self.st.forget_assistant) {
+            self.ai.forget();
+        }
+        if self.seen_locks == self.st.locks_changed {
+            return;
+        }
+        self.seen_locks = self.st.locks_changed;
+        if let Some(searcher) = &mut self.ribbon.searcher {
+            searcher.forget();
+        }
+        self.tagspanel.forget();
+        self.canvas.audio = None;
+        // Ein Textfeld der eben geschlossenen Seite darf nicht weiterleben.
+        if self.st.editing_id.is_none() {
+            self.canvas.editor = None;
+        }
+        remove_open_copies();
     }
 
     /// Stündlich nachsehen, ob eine automatische Sicherung fällig ist.
@@ -1271,6 +1335,7 @@ impl ShellApp for App {
         }
         self.poll_jobs();
         self.poll_backup();
+        self.follow_locks();
         self.poll_background(ui.ctx());
         self.run_export(ui, out);
         self.ai.poll(ui, &mut self.st, &mut self.env, out, self.stage);
@@ -1481,6 +1546,11 @@ impl ShellApp for App {
             self.update_banner(ui);
         }
         self.confirm_dialog(ui);
+        if let Some(dialog) = &mut self.env.lock {
+            if !dialog.show(ui, &mut self.st, &self.env.pal) {
+                self.env.lock = None;
+            }
+        }
         if self.setup.is_some() {
             let picking = self.jobs.iter().any(|j| matches!(j, Job::Folder(_)));
             let done = self.setup.as_mut().is_some_and(|s| s.show(ui, &mut self.st, &mut self.env, picking));
@@ -1583,6 +1653,7 @@ impl ShellApp for App {
 
     fn on_exit(&mut self) {
         self.st.save();
+        remove_open_copies();
         if !self.st.loading() {
             self.st.save_tree_cache();
         }

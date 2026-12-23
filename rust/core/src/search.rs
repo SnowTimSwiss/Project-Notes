@@ -253,6 +253,10 @@ pub struct SearchCache {
 impl SearchCache {
     fn text(&mut self, vault: &Vault, file: &str) -> String {
         let Ok(abs) = vault.abs(file) else { return String::new() };
+        if crate::lock::state(&abs) == crate::lock::State::Locked {
+            self.texts.remove(file);
+            return String::new();
+        }
         let ink = abs.to_string_lossy().strip_suffix(PAGE_SUFFIX).map(|s| format!("{s}{INK_SUFFIX}"));
         let key = (mtime(&abs), ink.map(|p| mtime(Path::new(&p))).unwrap_or(0.0));
         if let Some((k, t)) = self.texts.get(file) {
@@ -284,6 +288,10 @@ impl SearchCache {
         let mut hits: Vec<(f64, SearchHit)> = Vec::new();
         for nb in &tree.notebooks {
             for (sec, trail) in flatten_sections(&nb.sections, "") {
+                // Von gesperrten Abschnitten tauchen auch die Titel nicht auf.
+                if vault.lock_state(&sec.path) == crate::lock::State::Locked {
+                    continue;
+                }
                 for r in &sec.pages {
                     if scope.map(|s| !r.file.starts_with(s)).unwrap_or(false) {
                         continue;

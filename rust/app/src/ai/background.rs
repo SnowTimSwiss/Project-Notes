@@ -190,12 +190,18 @@ fn scan(spaces: &[(String, PathBuf)], done: &HashMap<String, SystemTime>) -> Vec
 enum Step {
     /// Alles schon abgeschrieben; es wurde kein Modell gefragt.
     Nothing,
+    /// Nicht lesbar, also auch nicht erledigt.
+    Skip,
     Done,
     More,
 }
 
 /// Ein Block einer Seite.
 fn step(config: &Config, bridge: &Bridge, cancel: &Cancel, model: &mut Option<String>, file: &str) -> Result<Step, String> {
+    // Gesperrt (oder für ein Modell im Netz tabu): später noch einmal ansehen.
+    if config.vault.abs(file).is_err() || config.vault.lock_state(file) == pn_core::lock::State::Locked {
+        return Ok(Step::Skip);
+    }
     let page = config.vault.read_page(file, true).map_err(|e| e.to_string())?.page;
     let cache = config.vault.read_ink(file);
     if group_ink(&page.strokes).iter().all(|b| cache.blocks.iter().any(|t| t.hash == b.hash)) {
@@ -260,14 +266,17 @@ fn work(shared: Arc<Shared>, bridge: Bridge) {
         let result = survive(|| step(&config, &bridge, &shared.cancel, &mut model, &next.file));
         match result {
             Ok(step) => {
-                if !matches!(step, Step::Nothing) {
+                if !matches!(step, Step::Nothing | Step::Skip) {
                     failures = 0;
                     let mut status = lock(&shared.status);
                     status.error = None;
                     status.model = model.clone();
                 }
-                skip_wait = matches!(step, Step::Nothing);
-                if !matches!(step, Step::More) {
+                skip_wait = matches!(step, Step::Nothing | Step::Skip);
+                if matches!(step, Step::Skip) {
+                    queue.pop_front();
+                }
+                if !matches!(step, Step::More | Step::Skip) {
                     if let Some(c) = queue.pop_front() {
                         done.insert(c.file, c.ink_changed);
                     }

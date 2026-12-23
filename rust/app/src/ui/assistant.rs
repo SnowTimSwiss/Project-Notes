@@ -215,6 +215,19 @@ impl Assistant {
         self.busy = false;
     }
 
+    /// Nach dem Schützen eines Abschnitts: Chat und Rücknahme-Protokoll verwerfen.
+    pub fn forget(&mut self) {
+        self.stop();
+        self.clear();
+        let conv = self.conv.clone();
+        // Eine laufende Antwort hält das Gespräch noch: im Hintergrund warten.
+        std::thread::spawn(move || {
+            let mut c = conv.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            c.reset();
+            c.journal.clear();
+        });
+    }
+
     fn clear(&mut self) {
         if self.busy {
             self.stop();
@@ -237,8 +250,11 @@ impl Assistant {
         if st.dirty {
             st.save();
         }
+        if page_is_protected(st) {
+            st.set_notice("Der Assistent sieht passwortgeschützte Seiten nicht.", None);
+        }
         let mut ectx = editor_context(st, self.stage);
-        let fingerprint = st.doc.as_ref().map(|d| page_fingerprint(&d.to_page()));
+        let fingerprint = st.doc.as_ref().filter(|_| !page_is_protected(st)).map(|d| page_fingerprint(&d.to_page()));
         let previous = self.snapshot.take().filter(|(f, _)| Some(f) == ectx.file.as_ref()).map(|(_, s)| s);
         if let (Some(fp), Some(prev)) = (&fingerprint, &previous) {
             ectx.changes = Some(diff_fingerprints(prev, fp));
@@ -258,7 +274,7 @@ impl Assistant {
         self.events = Some(rx);
         let cancel: Cancel = Arc::new(AtomicBool::new(false));
         self.cancel = Some(cancel.clone());
-        let job = AskJob { prompt: text, ctx: ectx, profile, vault: st.vault.shared(), bridge: self.bridge(ctx), cancel, conv: self.conv.clone(), emit: tx };
+        let job = AskJob { prompt: text, ctx: ectx, profile, vault: st.vault.shared().without_protected(), bridge: self.bridge(ctx), cancel, conv: self.conv.clone(), emit: tx };
         std::thread::spawn(move || agent::ask(job));
     }
 
@@ -370,7 +386,7 @@ impl Assistant {
                     let _ = tx.send(editor_context(st, self.stage));
                 }
                 BridgeReq::CurrentFile(tx) => {
-                    let _ = tx.send(st.current_file.clone());
+                    let _ = tx.send(st.current_file.clone().filter(|_| !page_is_protected(st)));
                 }
                 BridgeReq::OpenPage { file, reply } => {
                     let ok = st.open_page(&file).is_ok();
@@ -1097,6 +1113,11 @@ fn tool_name(t: Tool) -> &'static str {
     }
 }
 
+/// Liegt die offene Seite in einem geschützten Abschnitt? Dann geht nichts davon an den Assistenten.
+fn page_is_protected(st: &State) -> bool {
+    st.current_file.as_deref().is_some_and(|f| st.lock_root(f).is_some())
+}
+
 pub fn editor_context(st: &State, stage: Rect) -> EditorContext {
     let v = st.viewport;
     let visible = if stage.is_positive() {
@@ -1106,7 +1127,8 @@ pub fn editor_context(st: &State, stage: Rect) -> EditorContext {
     } else {
         None
     };
-    let page = st.doc.as_ref().map(|d| d.to_page());
+    let hidden_page = page_is_protected(st);
+    let page = st.doc.as_ref().filter(|_| !hidden_page).map(|d| d.to_page());
     let handles = page.as_ref().map(page_handles).unwrap_or_default();
     let overlaps = |b: [f64; 4]| visible.map(|[x0, y0, x1, y1]| b[0] < x1 as f64 && b[2] > x0 as f64 && b[1] < y1 as f64 && b[3] > y0 as f64).unwrap_or(true);
     let mut visible_handles = Vec::new();
@@ -1127,15 +1149,15 @@ pub fn editor_context(st: &State, stage: Rect) -> EditorContext {
         }
     }
     EditorContext {
-        file: st.current_file.clone(),
+        file: st.current_file.clone().filter(|_| !hidden_page),
         title: page.as_ref().map(|p| p.title.clone()),
         tool: tool_name(st.tool).into(),
         zoom: v.zoom,
         visible,
         visible_handles,
         hidden,
-        selection: st.selection.iter().map(|id| handles.handle_of.get(id).cloned().unwrap_or_else(|| id.clone())).collect(),
-        selected_strokes: st.selected_strokes.len(),
+        selection: st.selection.iter().filter(|_| !hidden_page).map(|id| handles.handle_of.get(id).cloned().unwrap_or_else(|| id.clone())).collect(),
+        selected_strokes: if hidden_page { 0 } else { st.selected_strokes.len() },
         selected_ink: handles.ink.iter().filter(|b| b.stroke_ids.iter().any(|id| st.selected_strokes.contains(id))).map(|b| b.handle.clone()).collect(),
         editing: st.editing_id.as_ref().and_then(|id| handles.handle_of.get(id).cloned()),
         changes: None,

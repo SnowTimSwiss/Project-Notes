@@ -140,6 +140,10 @@ pub struct State {
     pub vault: Vault,
     pub spaces: Vec<SpaceInfo>,
     pub tree: VaultTree,
+    /// Zählt jedes Sperren, Entsperren, Schützen: die Oberfläche verwirft dann Gemerktes.
+    pub locks_changed: u64,
+    /// Ein Abschnitt wurde geschützt: der Assistent soll vergessen, was er davon festhielt.
+    pub forget_assistant: bool,
 
     pub current_file: Option<String>,
     pub doc: Option<Doc>,
@@ -320,6 +324,8 @@ impl State {
             page_job: None,
             prefetch_job: None,
             prefetched: None,
+            locks_changed: 0,
+            forget_assistant: false,
             pending_since: Instant::now(),
             wake: Arc::new(|| {}),
             tree_job: None,
@@ -832,6 +838,73 @@ impl State {
                 let _ = self.open_page(&next);
             }
             Err(e) => self.set_notice(&format!("Kopie konnte nicht angelegt werden: {e}"), None),
+        }
+    }
+
+    /// Ob `path` (Datei oder Abschnitt) in einem gerade gesperrten Abschnitt liegt. Fragt die
+    /// Platte nur bei Ordnern, die laut Baum geschützt sind.
+    pub fn is_locked(&self, path: &str) -> bool {
+        self.lock_root(path).is_some_and(|root| self.vault.lock_state(&root) == pn_core::lock::State::Locked)
+    }
+
+    /// Der geschützte Abschnitt, in dem `path` liegt (oder der es ist).
+    pub fn lock_root(&self, path: &str) -> Option<String> {
+        let mut end = 0;
+        for part in path.split('/') {
+            end += part.len();
+            if self.tree.find_section(&path[..end]).is_some_and(|s| s.protected) {
+                return Some(path[..end].to_string());
+            }
+            end += 1;
+        }
+        None
+    }
+
+    /// Nichts aus dem Abschnitt mehr offen oder im Speicher halten.
+    pub fn leave_section(&mut self, section: &str) {
+        let inside = |f: &str| f.strip_prefix(section).is_some_and(|rest| rest.starts_with('/'));
+        if self.shown_file().is_some_and(inside) {
+            if self.dirty {
+                self.save();
+            }
+            self.pending_page = None;
+            self.page_job = None;
+            self.close_page();
+        }
+        self.page_cache.retain(|p| !inside(&p.file));
+        self.prefetch_job = None;
+        self.prefetched = None;
+    }
+
+    /// Sperrt den Abschnitt, in dem `path` liegt.
+    pub fn lock_section(&mut self, path: &str) {
+        let Some(root) = self.lock_root(path) else { return };
+        self.leave_section(&root);
+        self.vault.lock_section(&root);
+        self.locks_changed += 1;
+    }
+
+    /// Nach dem Passwortdialog.
+    pub fn lock_changed(&mut self, mode: super::lockdialog::Mode) {
+        self.locks_changed += 1;
+        // Frühere Änderungen des Assistenten halten Seiteninhalte im Klartext fest.
+        if mode == super::lockdialog::Mode::Protect {
+            self.forget_assistant = true;
+        }
+        // Vor dem Umschlüsseln Vorausgelesenes hat einen veralteten Stand.
+        self.prefetched = None;
+        self.prefetch_job = None;
+        self.refresh_tree();
+    }
+
+    /// Eine Seite frisch öffnen, deren Datei die App gerade selbst neu geschrieben hat: die
+    /// Meldung des Dateiwächters dazu ist keine fremde Änderung.
+    pub fn reopen_rewritten(&mut self, file: &str) {
+        if let Ok(abs) = self.vault.abs(file) {
+            self.own_writes.push((abs, Instant::now()));
+        }
+        if let Err(e) = self.open_page(file) {
+            self.set_notice(&format!("{e:#}"), None);
         }
     }
 
@@ -1494,6 +1567,25 @@ mod crash_tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         (st, file, dir)
+    }
+
+    #[test]
+    fn locking_saves_what_was_typed_and_closes_the_page() {
+        let (mut st, file, dir) = open_page("lock");
+        st.vault.protect_section("S/NB/S", "pw").unwrap();
+        st.refresh_tree();
+        st.reopen_rewritten(&file);
+        assert_eq!(st.lock_root(&file).as_deref(), Some("S/NB/S"));
+        assert!(!st.is_locked(&file));
+        st.add_elements(vec![text("eben getippt")]);
+
+        st.lock_section(&file);
+        assert!(st.doc.is_none() && st.shown_file().is_none() && st.is_locked(&file));
+        assert!(st.open_page(&file).is_err());
+        assert!(st.vault.unlock_section("S/NB/S", "pw").unwrap());
+        let page = st.vault.read_page(&file, true).unwrap().page;
+        assert!(serde_json::to_string(&page).unwrap().contains("eben getippt"));
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]

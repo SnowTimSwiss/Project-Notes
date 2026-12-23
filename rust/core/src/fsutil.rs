@@ -16,6 +16,12 @@ pub fn write_atomic(path: &Path, data: &str) -> std::io::Result<()> {
 }
 
 pub fn write_atomic_bytes(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    // In geschützten Abschnitten wird hier verschlüsselt.
+    write_atomic_raw(path, &crate::lock::seal_for(path, data)?)
+}
+
+/// Schreibt die Bytes so, wie sie sind.
+pub(crate) fn write_atomic_raw(path: &Path, data: &[u8]) -> std::io::Result<()> {
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let stamp = std::time::SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
     let tmp = path.with_file_name(format!("{name}.tmp-{}-{stamp}", std::process::id()));
@@ -56,7 +62,7 @@ pub fn sync_dir(of: &Path) {
 }
 
 pub fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
-    let raw = std::fs::read_to_string(path).ok()?;
+    let raw = crate::lock::read_to_string(path).ok()?;
     serde_json::from_str(&raw).ok()
 }
 

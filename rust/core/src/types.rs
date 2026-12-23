@@ -356,6 +356,9 @@ pub struct SectionNode {
     pub color: Option<String>,
     pub pages: Vec<PageRef>,
     pub sections: Vec<SectionNode>,
+    /// Passwortgeschützt (ob gerade entsperrt, weiss nur `lock`).
+    #[serde(default)]
+    pub protected: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
