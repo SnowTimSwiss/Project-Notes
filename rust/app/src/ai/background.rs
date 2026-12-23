@@ -183,7 +183,7 @@ fn scan(spaces: &[(String, PathBuf)], done: &HashMap<String, SystemTime>) -> Vec
     for (id, path) in spaces {
         walk(path, id, done, &mut out);
     }
-    out.sort_by(|a, b| b.ink_changed.cmp(&a.ink_changed));
+    out.sort_by_key(|c| std::cmp::Reverse(c.ink_changed));
     out.into()
 }
 

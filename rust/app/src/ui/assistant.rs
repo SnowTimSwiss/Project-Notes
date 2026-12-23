@@ -1027,7 +1027,7 @@ fn confirm_card(ui: &mut Ui, p: &Palette, pending: &Pending, actions: &mut Vec<A
             ui.label(egui::RichText::new(more).size(13.0).color(p.text));
         }
         if !pending.diffs.is_empty() {
-            let id = ui.id().with("ai-diff");
+            let id = ui.make_persistent_id("ai-diff");
             let mut open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
             let label = if open { "Vorher/Nachher ausblenden" } else { "Vorher/Nachher anzeigen" };
             ui.add_space(3.0);
