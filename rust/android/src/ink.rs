@@ -12,6 +12,7 @@ mod freehand;
 pub struct Shape {
     points: Vec<Pos2>,
     indices: Vec<u32>,
+    outline: Vec<Pos2>,
     color: Color32,
     bbox: egui::Rect,
 }
@@ -43,7 +44,8 @@ pub fn shape(s: &Stroke, finished: bool) -> Option<Shape> {
         .tessellate_path(&path.build(), &options, &mut BuffersBuilder::new(&mut out, |v: FillVertex| Pos2::new(v.position().x, v.position().y)))
         .ok()?;
     let bbox = egui::Rect::from_points(&out.vertices);
-    Some(Shape { points: out.vertices, indices: out.indices, color: color(&s.color, highlighter), bbox })
+    let edge = outline.iter().map(|v| Pos2::new(v[0] as f32, v[1] as f32)).collect();
+    Some(Shape { points: out.vertices, indices: out.indices, outline: edge, color: color(&s.color, highlighter), bbox })
 }
 
 impl Shape {
@@ -57,6 +59,12 @@ impl Shape {
         mesh.vertices.extend(self.points.iter().map(|&p| egui::epaint::Vertex { pos: place(p), uv: egui::epaint::WHITE_UV, color: self.color }));
         mesh.indices.extend_from_slice(&self.indices);
         painter.add(egui::Shape::mesh(mesh));
+        // egui glättet Linien; ein feiner Rand nimmt dem Dreiecksnetz die Treppen. Beim
+        // durchscheinenden Textmarker würde er als dunklere Kante auffallen.
+        if self.color.is_opaque() {
+            let edge = self.outline.iter().map(|&p| place(p)).collect();
+            painter.add(egui::Shape::closed_line(edge, egui::Stroke::new(0.6, self.color)));
+        }
     }
 }
 

@@ -462,8 +462,9 @@ impl eframe::App for App {
 }
 
 pub fn options() -> eframe::NativeOptions {
-    // Kantenglättung für die Striche; die Vorschau unter Xvfb kennt kein MSAA.
-    eframe::NativeOptions { multisampling: if cfg!(target_os = "android") { 4 } else { 0 }, ..Default::default() }
+    // Keine Mehrfachabtastung: Nicht jede Grafik bietet sie an, und dann startet die App nicht.
+    // Die Ränder der Striche glättet `ink` selbst.
+    eframe::NativeOptions::default()
 }
 
 #[cfg(test)]

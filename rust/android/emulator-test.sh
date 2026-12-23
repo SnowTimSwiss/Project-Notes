@@ -16,6 +16,12 @@ shot() {
 tap() { adb shell input tap $(( $1 * SCALE )) $(( ($2 + BAR) * SCALE )); sleep 2; }
 page() { adb shell "run-as $ID cat '$NOTES/Willkommen.page.json'"; }
 alive() { [ -n "$(adb shell pidof $ID)" ]; }
+# Der Prozess kann noch laufen, obwohl die Oberfläche abgestürzt ist: es zählt, was vorne ist.
+front() { adb shell dumpsys activity activities | grep -m1 -E "topResumedActivity|mResumedActivity" | grep -q $ID; }
+why() {
+    echo "--- Protokoll der App"
+    adb logcat -d | grep -E "projectnotes|RustStdoutStderr|pnandroid|AndroidRuntime|DEBUG +:|libEGL" | cut -c20-300 | head -40
+}
 crashes() { adb logcat -d | grep -E -A6 "FATAL|panicked|Fatal signal|AndroidRuntime: .*Exception" | head -20 | grep . && FAILED=1; }
 
 adb install -r "$APK" >/dev/null
@@ -25,10 +31,11 @@ BAR=24
 run() { # Name, Breite, Höhe (Pixel), Dichte, Faktor
     echo "== $1"; SCALE=$5
     adb shell wm size "$2x$3"; adb shell wm density "$4"
-    adb shell pm clear $ID >/dev/null; adb logcat -c
+    adb shell pm clear $ID >/dev/null; sleep 5; adb logcat -c
     adb shell am start -W -n $ID/ch.tim.projectnotes.MainActivity >/dev/null
     shot "$1-1-start" 8
-    check "$1: läuft nach dem Start" alive
+    check "$1: ist nach dem Start zu sehen" front
+    front || why
 }
 
 # Handy: 360 × 780 dp
@@ -42,23 +49,23 @@ W=1080; H=2340
 for x in 0.50 0.25 0.70; do adb shell input tap "$(awk "BEGIN{print int($W*$x)}")" $((H - 520)); sleep 1; done
 shot handy-5-getippt 4
 check "handy: Bildschirmtastatur ändert den Text" '[ "$(page)" != "$before" ]'
-check "handy: läuft nach dem Tippen" alive
+check "handy: ist nach dem Tippen zu sehen" front
 echo "Tastatur sichtbar: $(adb shell dumpsys input_method | grep -o -m1 'mInputShown=[a-z]*')"
 adb shell input keyevent KEYCODE_BACK; shot handy-5b-zurueck 3
 tap 33 128   # Fertig
 adb shell input stylus swipe 200 1400 900 1700 600; shot handy-6-stift
 check "handy: Stiftstrich gespeichert" 'adb shell "run-as $ID ls -R \"files/Notizen/Ausprobieren/Erste Schritte/.strokes\"" | grep -q json'
-check "handy: läuft am Ende" alive
+check "handy: läuft am Ende" front
 crashes
 
 # Tablet quer: 1280 × 800 dp
 run tablet 2560 1600 320 2
 tap 60 75; tap 300 40; shot tablet-2-seite
 adb shell input stylus swipe 1100 600 1900 900 600; shot tablet-3-stift
-check "tablet: läuft am Ende" alive
+check "tablet: läuft am Ende" front
 # Drehen darf die App weder beenden noch neu starten.
 pid=$(adb shell pidof $ID); adb shell wm size 1600x2560; shot tablet-4-hochkant 6
-check "tablet: übersteht das Drehen" '[ "$(adb shell pidof $ID)" = "$pid" ]'
+check "tablet: übersteht das Drehen" 'front && [ "$(adb shell pidof $ID)" = "$pid" ]'
 crashes
 adb shell wm size reset; adb shell wm density reset
 # Kleine Bilder ins Protokoll, falls man an die Artefakte nicht herankommt.
