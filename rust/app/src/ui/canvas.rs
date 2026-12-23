@@ -2610,7 +2610,8 @@ impl Canvas {
             if let Some(src) = src {
                 std::thread::spawn(move || {
                     if let Some(dest) = crate::dialogs::save_file(&crate::i18n::tr("Aufnahme speichern"), &name, Some(("Audio", if ext.eq_ignore_ascii_case("ogg") { "ogg" } else { "webm" }))) {
-                        if let Err(e) = std::fs::copy(&src, &dest) {
+                        // Aus geschützten Abschnitten entschlüsselt speichern.
+                        if let Err(e) = pn_core::lock::read(&src).and_then(|bytes| std::fs::write(&dest, bytes)) {
                             eprintln!("Aufnahme speichern: {e}");
                         }
                     }

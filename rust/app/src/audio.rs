@@ -38,7 +38,7 @@ impl Clip {
 }
 
 pub fn load_clip(path: &Path) -> Result<Clip, String> {
-    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    let bytes = pn_core::lock::read(path).map_err(|e| e.to_string())?;
     let (channels, pre_skip, raw) = if bytes.starts_with(b"OggS") {
         read_ogg(&bytes)?
     } else if bytes.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]) {

@@ -40,6 +40,12 @@ impl Default for TagsPanel {
 }
 
 impl TagsPanel {
+    pub fn forget(&mut self) {
+        self.entries = None;
+        self.loading = None;
+        self.was_open = false;
+    }
+
     pub fn show(&mut self, ui: &mut Ui, st: &mut State, env: &mut Env) {
         if !st.tags_open {
             self.was_open = false;

@@ -65,7 +65,7 @@ impl SplitView {
         let ext = name.rsplit_once('.').map(|(_, e)| e.to_lowercase()).unwrap_or_default();
         let content = if ext == "pdf" {
             let path = vault.asset_file(section, asset).map_err(|e| e.to_string())?;
-            let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+            let bytes = pn_core::lock::read(&path).map_err(|e| e.to_string())?;
             let sizes = pdf::page_sizes(bytes).filter(|s| !s.is_empty()).ok_or_else(|| format!("„{name}“ ist kein lesbares PDF."))?;
             Content::Pdf(sizes)
         } else {

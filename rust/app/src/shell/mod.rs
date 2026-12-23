@@ -503,15 +503,8 @@ impl<A: ShellApp> Shell<A> {
         let app = self.app.get();
         let t_build = Instant::now();
         let ctx = self.ctx.clone();
-        let full = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ctx.run_ui(raw, |ui| app.update(ui, &pen, &mut out)))) {
-            Ok(full) => full,
-            Err(_) => {
-                // Der Panic steht schon in crash.log (main::install_crash_log). Offene Änderungen
-                // sichern und beenden – ein halb aktualisierter Zustand soll nicht weiterlaufen.
-                eprintln!("Project Notes ist abgestürzt; offene Änderungen werden gesichert.");
-                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| app.on_crash()));
-                std::process::exit(101);
-            }
+        let Some(full) = guard_frame(app, |app| ctx.run_ui(raw, |ui| app.update(ui, &pen, &mut out)), |app| app.on_crash()) else {
+            std::process::exit(101);
         };
         let d_build = t_build.elapsed();
         self.frames += 1;
@@ -1351,6 +1344,21 @@ unsafe fn render_offscreen(
         gl.delete_framebuffer(fbo);
         gl.delete_texture(tex);
         image
+    }
+}
+
+/// Ein Bild bauen. Stürzt das ab, steht der Panic schon in crash.log (main::install_crash_log);
+/// hier werden offene Änderungen gesichert. Danach (`None`) soll sich die App beenden – ein halb
+/// aktualisierter Zustand soll nicht weiterlaufen.
+pub fn guard_frame<A: ?Sized, T>(app: &mut A, frame: impl FnOnce(&mut A) -> T, on_crash: impl FnOnce(&mut A)) -> Option<T> {
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+    match catch_unwind(AssertUnwindSafe(|| frame(app))) {
+        Ok(v) => Some(v),
+        Err(_) => {
+            eprintln!("Project Notes ist abgestürzt; offene Änderungen werden gesichert.");
+            let _ = catch_unwind(AssertUnwindSafe(|| on_crash(app)));
+            None
+        }
     }
 }
 

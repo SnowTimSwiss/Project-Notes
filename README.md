@@ -38,6 +38,8 @@ machine via [Ollama](https://ollama.com), or through any OpenAI-compatible API.
   (more below).
 - **Undo** for everything the app does, including whatever the assistant changed.
 - **Version history** per page: right-click a page to restore an earlier state or open it as a copy.
+- **Password protection** for single sections (right-click a section). See below what it does and
+  doesn't cover.
 - **Automatic backups**, daily or weekly, of each storage location (*File → Storage locations*,
   off by default).
 
@@ -84,6 +86,24 @@ Removing a storage location only takes it off the list. The files stay where the
 **Updates:** New versions download in the background. On Windows they're installed when you quit. With deb and rpm you'll see an "Install and restart" notice, and since
 that needs root, your system asks for your password. Flatpak updates come through your software
 manager and Nix installs through your flake, so the app doesn't check for them.
+
+**Password protection:** A protected section is encrypted on disk: pages, handwriting, images,
+attachments, recordings and version history (XChaCha20-Poly1305, with the key derived from your
+password using Argon2id). Backups, exports of whole notebooks and your sync service only ever see
+the encrypted files. The section stays unlocked until you lock it or quit the app. While it's
+locked, its pages can't be opened or searched. The assistant never sees protected sections, and
+background transcription only reads them with a model on your own computer.
+
+What it does **not** do:
+
+- Page titles, folder names, file sizes and dates stay readable.
+- If you forget the password, the content is gone. There is no recovery.
+- Older unencrypted copies stay where they already are: the app's trash, earlier backups, your
+  sync server's file versions. Empty or delete those yourself.
+- PDF exports are not encrypted. Opening an attachment in another program writes a decrypted copy
+  to a temporary folder, which is removed when you lock the section or quit. Audio is recorded to a
+  temporary file first.
+- It hasn't had an independent security review.
 
 **Export:** Right-click a notebook, section or page and choose *Export as PDF*. A notebook can
 also be exported as a single `.projectnotes` file for sharing or backup. Double-click such a file,

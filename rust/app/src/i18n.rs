@@ -344,6 +344,8 @@ mod coverage {
     const ALLOWED: &[&str] = &["Schriften", "Einzelinstanz", "Suchthread", "Baum gelesen", "Seite gelesen", "PDF-Thread", "März", "Mär", "„{}“"];
 
     fn literals(src: &str) -> Vec<String> {
+        // Git checkt unter Windows mit CRLF aus.
+        let src = src.replace("\r\n", "\n");
         let src = src.split("\n#[cfg(test)]\nmod ").next().unwrap_or("");
         let re = regex::Regex::new(r#""((?:[^"\\\n]|\\.)*)""#).unwrap();
         src.lines()

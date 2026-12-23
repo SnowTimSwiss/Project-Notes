@@ -57,6 +57,16 @@ impl Searcher {
         Searcher { tx, rx, seq: 0, results: Vec::new(), answered: String::new(), pending: None, asked: String::new() }
     }
 
+    /// Ergebnisse verwerfen; die Anfrage wird gleich neu gestellt.
+    pub fn forget(&mut self) {
+        self.results.clear();
+        self.answered.clear();
+        self.asked.clear();
+        self.pending = None;
+        // Was noch unterwegs ist, gehört zum alten Stand.
+        self.seq += 1;
+    }
+
     /// Jedes Bild aufrufen: wartet die Pause ab, schickt die Anfrage und holt Ergebnisse ab.
     pub fn update(&mut self, ui: &Ui, st: &State, query: &str) {
         let now = ui.input(|i| i.time);

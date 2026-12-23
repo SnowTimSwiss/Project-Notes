@@ -49,7 +49,7 @@ type Marks = HashMap<String, (i64, bool)>;
 
 fn read_marks(path: &Path, into: &mut Marks) {
     crate::placeholders::ensure_local(path, 10_000).ok();
-    let Ok(raw) = std::fs::read_to_string(path) else { return };
+    let Ok(raw) = crate::lock::read_to_string(path) else { return };
     for line in raw.lines() {
         let mut it = line.split(' ');
         let (Some(op @ ("-" | "+")), Some(id), Some(at)) = (it.next(), it.next(), it.next().and_then(|t| t.parse::<i64>().ok())) else { continue };
@@ -64,7 +64,7 @@ fn read_marks(path: &Path, into: &mut Marks) {
 fn add_marks(dir: &Path, device: &str, marks: &mut Marks, ids: &[String], deleted: bool) -> anyhow::Result<PathBuf> {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
     let path = dir.join(format!("{device}{DELETED_EXT}"));
-    let mut text = std::fs::read_to_string(&path).unwrap_or_default();
+    let mut text = crate::lock::read_to_string(&path).unwrap_or_default();
     for id in ids {
         let at = marks.get(id).map_or(now, |(t, _)| now.max(t + 1));
         marks.insert(id.clone(), (at, deleted));
@@ -120,7 +120,7 @@ struct StrictChunkFile {
 
 fn read_chunk(path: &Path) -> Option<Chunk> {
     crate::placeholders::ensure_local(path, 10_000).ok();
-    let raw = std::fs::read_to_string(path).ok()?;
+    let raw = crate::lock::read_to_string(path).ok()?;
     let strokes = match serde_json::from_str::<StrictChunkFile>(&raw) {
         Ok(data) => data.strokes,
         Err(_) => serde_json::from_str::<ChunkFile>(&raw).ok()?.strokes,
@@ -447,7 +447,13 @@ pub fn peek_page_id(page_abs: &Path) -> Option<String> {
     let mut f = std::fs::File::open(page_abs).ok()?;
     let mut buf = vec![0u8; 1024];
     let n = f.read(&mut buf).ok()?;
-    let s = String::from_utf8_lossy(&buf[..n]);
+    buf.truncate(n);
+    // Verschlüsselt steht die ID nicht lesbar am Anfang: ganz entschlüsseln.
+    if buf.starts_with(b"PNENC1") {
+        buf = crate::lock::read(page_abs).ok()?;
+        buf.truncate(1024);
+    }
+    let s = String::from_utf8_lossy(&buf);
     let re = regex::Regex::new(r#""id"\s*:\s*"([^"]+)""#).unwrap();
     re.captures(&s).map(|c| c[1].to_string())
 }

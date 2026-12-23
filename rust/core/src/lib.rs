@@ -3,6 +3,7 @@
 pub mod fsutil;
 pub mod history;
 pub mod inkstore;
+pub mod lock;
 pub mod localstorage;
 pub mod placeholders;
 pub mod ai;

@@ -87,7 +87,9 @@ fn write_archive(root: &Path, kind: &str, name: &str, dest: &Path) -> Result<()>
             }
             gz.write_all(&data)?;
         }
-        gz.finish()?.flush()?;
+        let mut out = gz.finish()?;
+        out.flush()?;
+        crate::fsutil::sync(out.get_ref())?;
         Ok(())
     })();
     match res {

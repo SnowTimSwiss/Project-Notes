@@ -85,6 +85,19 @@ impl PageList {
             }
         });
 
+        if st.is_locked(&section.path) {
+            super::rail::padlock(&lp, pos2(list.center().x, list.top() + 40.0), true, p.dim);
+            text(ui, &lp, pos2(list.center().x, list.top() + 66.0), Align2::CENTER_CENTER, "Dieser Abschnitt ist gesperrt.", theme::body(13.0), p.dim);
+            let g = galley(ui, "Entsperren …", theme::semibold(13.0), p.on_btn());
+            let button = Rect::from_center_size(pos2(list.center().x, list.top() + 100.0), egui::vec2(g.size().x + 28.0, 30.0));
+            let resp = hit(ui, button, "pages-unlock");
+            lp.rect_filled(button, theme::R_MD, p.btn_fill(resp.hovered()));
+            put(&lp, g, button.center(), Align2::CENTER_CENTER);
+            if resp.clicked() {
+                env.lock = Some(super::lockdialog::LockDialog::new(super::lockdialog::Mode::Unlock, &section.path));
+            }
+            return;
+        }
         if section.pages.is_empty() {
             text(ui, &lp, pos2(list.left() + 12.0, list.top() + 14.0), Align2::LEFT_TOP, "Noch keine Seite in diesem Abschnitt.", theme::body(13.0), p.dim);
         }

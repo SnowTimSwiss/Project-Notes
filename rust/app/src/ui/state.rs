@@ -132,11 +132,18 @@ fn load_tree_cache(entries: &[SpaceEntry]) -> VaultTree {
     tree
 }
 
+const SAVE_IDLE: Duration = Duration::from_millis(800);
+const SAVE_LATEST: Duration = Duration::from_secs(5);
+
 pub struct State {
     pub settings: Settings,
     pub vault: Vault,
     pub spaces: Vec<SpaceInfo>,
     pub tree: VaultTree,
+    /// Zählt jedes Sperren, Entsperren, Schützen: die Oberfläche verwirft dann Gemerktes.
+    pub locks_changed: u64,
+    /// Ein Abschnitt wurde geschützt: der Assistent soll vergessen, was er davon festhielt.
+    pub forget_assistant: bool,
 
     pub current_file: Option<String>,
     pub doc: Option<Doc>,
@@ -192,6 +199,8 @@ pub struct State {
     /// Zuletzt offene Seite, solange sie noch geladen wird.
     pending_page: Option<String>,
     save_due: Option<Instant>,
+    /// Seit wann die älteste noch nicht gespeicherte Änderung wartet.
+    save_since: Option<Instant>,
     /// Striche, wie sie zuletzt auf der Platte standen (für das Delta beim Speichern).
     saved_ink: Option<(String, Vec<Arc<Stroke>>)>,
     viewports: HashMap<String, Viewport>,
@@ -307,6 +316,7 @@ impl State {
             startup: None,
             pending_page: None,
             save_due: None,
+            save_since: None,
             saved_ink: None,
             viewports,
             viewport_save_due: None,
@@ -314,6 +324,8 @@ impl State {
             page_job: None,
             prefetch_job: None,
             prefetched: None,
+            locks_changed: 0,
+            forget_assistant: false,
             pending_since: Instant::now(),
             wake: Arc::new(|| {}),
             tree_job: None,
@@ -829,6 +841,73 @@ impl State {
         }
     }
 
+    /// Ob `path` (Datei oder Abschnitt) in einem gerade gesperrten Abschnitt liegt. Fragt die
+    /// Platte nur bei Ordnern, die laut Baum geschützt sind.
+    pub fn is_locked(&self, path: &str) -> bool {
+        self.lock_root(path).is_some_and(|root| self.vault.lock_state(&root) == pn_core::lock::State::Locked)
+    }
+
+    /// Der geschützte Abschnitt, in dem `path` liegt (oder der es ist).
+    pub fn lock_root(&self, path: &str) -> Option<String> {
+        let mut end = 0;
+        for part in path.split('/') {
+            end += part.len();
+            if self.tree.find_section(&path[..end]).is_some_and(|s| s.protected) {
+                return Some(path[..end].to_string());
+            }
+            end += 1;
+        }
+        None
+    }
+
+    /// Nichts aus dem Abschnitt mehr offen oder im Speicher halten.
+    pub fn leave_section(&mut self, section: &str) {
+        let inside = |f: &str| f.strip_prefix(section).is_some_and(|rest| rest.starts_with('/'));
+        if self.shown_file().is_some_and(inside) {
+            if self.dirty {
+                self.save();
+            }
+            self.pending_page = None;
+            self.page_job = None;
+            self.close_page();
+        }
+        self.page_cache.retain(|p| !inside(&p.file));
+        self.prefetch_job = None;
+        self.prefetched = None;
+    }
+
+    /// Sperrt den Abschnitt, in dem `path` liegt.
+    pub fn lock_section(&mut self, path: &str) {
+        let Some(root) = self.lock_root(path) else { return };
+        self.leave_section(&root);
+        self.vault.lock_section(&root);
+        self.locks_changed += 1;
+    }
+
+    /// Nach dem Passwortdialog.
+    pub fn lock_changed(&mut self, mode: super::lockdialog::Mode) {
+        self.locks_changed += 1;
+        // Frühere Änderungen des Assistenten halten Seiteninhalte im Klartext fest.
+        if mode == super::lockdialog::Mode::Protect {
+            self.forget_assistant = true;
+        }
+        // Vor dem Umschlüsseln Vorausgelesenes hat einen veralteten Stand.
+        self.prefetched = None;
+        self.prefetch_job = None;
+        self.refresh_tree();
+    }
+
+    /// Eine Seite frisch öffnen, deren Datei die App gerade selbst neu geschrieben hat: die
+    /// Meldung des Dateiwächters dazu ist keine fremde Änderung.
+    pub fn reopen_rewritten(&mut self, file: &str) {
+        if let Ok(abs) = self.vault.abs(file) {
+            self.own_writes.push((abs, Instant::now()));
+        }
+        if let Err(e) = self.open_page(file) {
+            self.set_notice(&format!("{e:#}"), None);
+        }
+    }
+
     pub fn section_path(&self) -> Option<String> {
         let f = self.current_file.as_ref()?;
         let mut parts: Vec<&str> = f.split('/').collect();
@@ -842,6 +921,7 @@ impl State {
             return;
         }
         self.save_due = None;
+        self.save_since = None;
         let rev = self.rev;
         let mut written = Vec::new();
         let res = match &self.saved_ink {
@@ -881,8 +961,11 @@ impl State {
         }
     }
 
+    /// Kurz nach der letzten Änderung speichern, bei pausenlosem Schreiben trotzdem regelmässig.
     fn schedule_save(&mut self) {
-        self.save_due = Some(Instant::now() + Duration::from_millis(800));
+        let now = Instant::now();
+        let since = *self.save_since.get_or_insert(now);
+        self.save_due = Some((now + SAVE_IDLE).min(since + SAVE_LATEST));
     }
 
     /// Regelmässig aufrufen: speichert, wenn die Wartezeit nach der letzten Änderung um ist.
@@ -1454,5 +1537,84 @@ mod open_tests {
         st.open_page_fast(&a);
         wait(&mut st, |s| s.current_file.is_none());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod crash_tests {
+    use super::*;
+
+    fn text(html: &str) -> PageElement {
+        serde_json::from_value(json!({"kind": "text", "id": "t", "x": 0, "y": 0, "w": 100, "z": 1, "html": html})).unwrap()
+    }
+
+    /// State mit einer offenen Seite in einem eigenen Ordner.
+    fn open_page(name: &str) -> (State, String, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("pn-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("vault/NB/S")).unwrap();
+        // Nie die echten Einstellungen anfassen.
+        std::env::set_var("PROJECT_NOTES_USER_DATA", dir.join("daten"));
+        let mut st = State::new();
+        st.vault.configure_spaces(&[pn_core::vault::SpaceEntry { id: "S".into(), name: "S".into(), path: dir.join("vault").to_string_lossy().to_string() }]);
+        let file = st.vault.create_page("S/NB/S", "A").unwrap();
+        st.open_page_fast(&file);
+        for _ in 0..400 {
+            st.poll_pages();
+            if st.current_file.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        (st, file, dir)
+    }
+
+    #[test]
+    fn locking_saves_what_was_typed_and_closes_the_page() {
+        let (mut st, file, dir) = open_page("lock");
+        st.vault.protect_section("S/NB/S", "pw").unwrap();
+        st.refresh_tree();
+        st.reopen_rewritten(&file);
+        assert_eq!(st.lock_root(&file).as_deref(), Some("S/NB/S"));
+        assert!(!st.is_locked(&file));
+        st.add_elements(vec![text("eben getippt")]);
+
+        st.lock_section(&file);
+        assert!(st.doc.is_none() && st.shown_file().is_none() && st.is_locked(&file));
+        assert!(st.open_page(&file).is_err());
+        assert!(st.vault.unlock_section("S/NB/S", "pw").unwrap());
+        let page = st.vault.read_page(&file, true).unwrap().page;
+        assert!(serde_json::to_string(&page).unwrap().contains("eben getippt"));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_crashing_frame_still_saves_what_was_typed() {
+        let (mut st, file, dir) = open_page("crash");
+        let ran = crate::shell::guard_frame(
+            &mut st,
+            |st| {
+                st.add_elements(vec![text("kurz vor dem Absturz")]);
+                panic!("Testabsturz");
+            },
+            |st| st.save(),
+        );
+        assert_eq!(ran, None::<()>);
+        let page = st.vault.read_page(&file, true).unwrap().page;
+        assert!(serde_json::to_string(&page).unwrap().contains("kurz vor dem Absturz"));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn steady_typing_cannot_postpone_saving_forever() {
+        let (mut st, _, dir) = open_page("steady");
+        st.add_elements(vec![text("a")]);
+        // Als würde seit zehn Sekunden ohne Pause geschrieben.
+        st.save_since = Some(Instant::now() - Duration::from_secs(10));
+        st.touch();
+        assert!(st.save_due.is_some_and(|t| t <= Instant::now()));
+        st.tick();
+        assert!(!st.dirty && st.save_since.is_none());
+        std::fs::remove_dir_all(dir).ok();
     }
 }

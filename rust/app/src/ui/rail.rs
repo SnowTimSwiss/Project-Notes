@@ -74,6 +74,29 @@ pub enum Action {
     ExportPdf(String),
     ExportArchive(String),
     ImportArchive(String),
+    Protect(String),
+    Unlock(String),
+    Lock(String),
+    Unprotect(String),
+}
+
+/// Kleines Schloss: gesperrt mit gefülltem, entsperrt mit hohlem Körper. Beide spiegelgleich,
+/// und die Mitte liegt auf einer Pixelgrenze, damit es auch gerastert symmetrisch bleibt.
+pub fn padlock(painter: &egui::Painter, c: egui::Pos2, locked: bool, color: egui::Color32) {
+    let ppp = painter.ctx().pixels_per_point();
+    let c = pos2((c.x * ppp).round() / ppp, (c.y * ppp).round() / ppp);
+    let bow = (0..=12).map(|i| {
+        let a = std::f32::consts::PI * (1.0 + i as f32 / 12.0);
+        pos2(c.x + 3.0 * a.cos(), c.y - 2.0 + 3.0 * a.sin())
+    });
+    let shackle = std::iter::once(pos2(c.x - 3.0, c.y - 1.0)).chain(bow).chain(std::iter::once(pos2(c.x + 3.0, c.y - 1.0))).collect();
+    painter.add(egui::Shape::line(shackle, egui::Stroke::new(1.5, color)));
+    let body = Rect::from_min_max(pos2(c.x - 5.0, c.y - 1.0), pos2(c.x + 5.0, c.y + 6.0));
+    if locked {
+        painter.rect_filled(body, 1.5, color);
+    } else {
+        painter.rect_stroke(body, 1.5, egui::Stroke::new(1.5, color), egui::StrokeKind::Inside);
+    }
 }
 
 /// Breite, die die Einträge des gerade offenen Kontextmenüs brauchen (wächst pro Bild, aus der
@@ -765,7 +788,11 @@ impl Rail {
                 }
             } else {
                 let font = if current { theme::semibold(13.0) } else { theme::body(13.0) };
-                let right = if has_children { 38.0 } else { 14.0 };
+                let mut right = if has_children { 38.0 } else { 14.0 };
+                if sec.protected {
+                    padlock(painter, pos2(x1 - right - 8.0, row.center().y), st.is_locked(&sec.path), p.dim);
+                    right += 18.0;
+                }
                 let g = galley_elided_raw(ui, &sec.name, font, p.text, x1 - right - nx);
                 put(painter, g, pos2(nx, row.center().y), Align2::LEFT_CENTER);
             }
@@ -818,6 +845,31 @@ impl Rail {
                 if let Some(c) = color_menu(ui, sec.color.as_deref(), &p) {
                     actions.push(Action::Color(sec.path.clone(), c));
                     ui.close();
+                }
+                menu_sep(ui, &p);
+                match st.lock_root(&sec.path) {
+                    None => {
+                        if menu_item(ui, "Mit Passwort schützen …", false, &p) {
+                            actions.push(Action::Protect(sec.path.clone()));
+                            ui.close();
+                        }
+                    }
+                    Some(root) => {
+                        if st.is_locked(&root) {
+                            if menu_item(ui, "Entsperren …", false, &p) {
+                                actions.push(Action::Unlock(root.clone()));
+                                ui.close();
+                            }
+                        } else if menu_item(ui, "Jetzt sperren", false, &p) {
+                            actions.push(Action::Lock(root.clone()));
+                            ui.close();
+                        }
+                        // Aufheben nur dort, wo der Schutz eingerichtet ist.
+                        if root == sec.path && menu_item(ui, "Passwortschutz aufheben …", false, &p) {
+                            actions.push(Action::Unprotect(root));
+                            ui.close();
+                        }
+                    }
                 }
                 menu_sep(ui, &p);
                 if menu_item(ui, "Als PDF exportieren …", false, &p) {
@@ -929,6 +981,10 @@ impl Rail {
                 });
             }
             Action::Color(path, c) => st.set_color(&path, c.as_deref()),
+            Action::Protect(path) => env.lock = Some(super::lockdialog::LockDialog::new(super::lockdialog::Mode::Protect, &path)),
+            Action::Unlock(path) => env.lock = Some(super::lockdialog::LockDialog::new(super::lockdialog::Mode::Unlock, &path)),
+            Action::Unprotect(path) => env.lock = Some(super::lockdialog::LockDialog::new(super::lockdialog::Mode::Unprotect, &path)),
+            Action::Lock(path) => st.lock_section(&path),
             Action::RemoveSpace(id, name, path) => {
                 env.confirm = Some(super::Confirm {
                     text: format!("„{name}“ aus der Liste entfernen?\n\nDie Notizen bleiben im Ordner {path} liegen."),
