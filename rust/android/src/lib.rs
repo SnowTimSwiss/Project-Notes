@@ -63,14 +63,12 @@ pub struct App {
     finger_draws: bool,
     color: usize,
     error: Option<String>,
-    /// Ränder für Statusleiste und Navigationsleiste in Punkten.
-    pub insets: (f32, f32),
 }
 
 impl App {
     pub fn new(mut vault: Vault, keyboard: Option<Box<dyn Keyboard>>) -> Self {
         let tree = vault.read_tree();
-        App { vault, tree, keyboard, section: None, open: None, editing: None, drawing: None, pen_seen: false, finger_draws: false, color: 0, error: None, insets: (0.0, 0.0) }
+        App { vault, tree, keyboard, section: None, open: None, editing: None, drawing: None, pen_seen: false, finger_draws: false, color: 0, error: None }
     }
 
     fn open_page(&mut self, file: &str) {
@@ -111,10 +109,8 @@ impl App {
         let ctx = ui.ctx().clone();
         // Papier ist weiss; die Leisten passen sich an.
         ctx.set_theme(egui::Theme::Light);
-        let mut full = ui.max_rect();
+        let full = ui.max_rect();
         ui.painter().rect_filled(full, 0.0, ui.visuals().panel_fill);
-        full.min.y += self.insets.0;
-        full.max.y -= self.insets.1;
         let layout = layout::for_width(full.width());
         let list_width = match layout {
             Layout::Phone => 0.0,

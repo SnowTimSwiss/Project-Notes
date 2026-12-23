@@ -26,13 +26,16 @@ crashes() { adb logcat -d | grep -E -A6 "FATAL|panicked|Fatal signal|AndroidRunt
 
 adb install -r "$APK" >/dev/null
 adb shell settings put secure show_ime_with_hard_keyboard 1
-BAR=24
 
 run() { # Name, Breite, Höhe (Pixel), Dichte, Faktor
     echo "== $1"; SCALE=$5
     adb shell wm size "$2x$3"; adb shell wm density "$4"
     adb shell pm clear $ID >/dev/null; sleep 5; adb logcat -c
     adb shell am start -W -n $ID/ch.tim.projectnotes.MainActivity >/dev/null
+    sleep 5
+    # Höhe der Statusleiste in dp: so weit unten beginnt die Oberfläche.
+    px=$(adb shell dumpsys window | grep -m1 -o 'type=statusBars[^]]*]\[[0-9]*,[0-9]*\]' | grep -o '[0-9]*\]$' | tr -d ']')
+    BAR=$(( ${px:-$((24 * SCALE))} / SCALE )); echo "Statusleiste: ${BAR} dp"
     shot "$1-1-start" 8
     check "$1: ist nach dem Start zu sehen" front
     front || why

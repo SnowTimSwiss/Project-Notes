@@ -1,4 +1,4 @@
-//! Alles, was nur unter Android geht: Start, Tastatur, Stifterkennung, Ränder.
+//! Alles, was nur unter Android geht: Start, Tastatur, Stifterkennung.
 
 use crate::{ime, App, Keyboard};
 use android_activity::input::{ImeOptions, InputType, TextInputAction, TextInputState, TextSpan};
@@ -33,25 +33,6 @@ impl Keyboard for GameTextInput {
     }
 }
 
-struct Shell {
-    app: App,
-    android: AndroidApp,
-}
-
-impl eframe::App for Shell {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        // Statusleiste und Navigationsleiste frei lassen.
-        let content = self.android.content_rect();
-        if let Some(window) = self.android.native_window() {
-            let ppp = ui.ctx().pixels_per_point();
-            let top = content.top.max(0) as f32 / ppp;
-            let bottom = (window.height() - content.bottom).max(0) as f32 / ppp;
-            self.app.insets = (top, bottom);
-        }
-        self.app.show(ui);
-    }
-}
-
 /// eguis Schriften haben keine chinesischen, japanischen und koreanischen Zeichen.
 fn add_cjk_font(ctx: &egui::Context) {
     use egui::epaint::text::{FontInsert, FontPriority, InsertFontFamily};
@@ -77,7 +58,7 @@ fn android_main(android: AndroidApp) {
     options.android_app = Some(android.clone());
     if let Err(e) = eframe::run_native("Project Notes", options, Box::new(|cc| {
         add_cjk_font(&cc.egui_ctx);
-        Ok(Box::new(Shell { app, android }))
+        Ok(Box::new(app))
     })) {
         panic!("{e}");
     }
