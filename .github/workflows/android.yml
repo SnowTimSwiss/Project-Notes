@@ -3,7 +3,7 @@ name: Android-Prototyp
 # Baut die APK und probiert sie im Emulator aus (GitHub-Rechner haben die nötige Virtualisierung).
 on:
   push:
-    paths: ["rust/android/**", "rust/core/**", ".github/workflows/android.yml"]
+    paths: ["rust/**", ".github/workflows/android.yml"]
   workflow_dispatch:
 
 permissions:
@@ -23,7 +23,7 @@ jobs:
           targets: aarch64-linux-android, x86_64-linux-android
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: rust/android
+          workspaces: rust
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

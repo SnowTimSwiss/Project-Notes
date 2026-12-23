@@ -11,6 +11,19 @@ pub fn open_url(url: &str) -> Result<(), String> {
     open_target(std::ffi::OsStr::new(url))
 }
 
+/// Unter Android öffnet die App selbst (Intent); hier hinterlegt sie, wie.
+#[cfg(target_os = "android")]
+pub static OPENER: std::sync::OnceLock<fn(&str) -> Result<(), String>> = std::sync::OnceLock::new();
+
+#[cfg(target_os = "android")]
+fn open_target(target: &std::ffi::OsStr) -> Result<(), String> {
+    match OPENER.get() {
+        Some(open) => open(&target.to_string_lossy()),
+        None => Err("Konnte nicht geöffnet werden".into()),
+    }
+}
+
+#[cfg(not(target_os = "android"))]
 fn open_target(target: &std::ffi::OsStr) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     let mut cmd = {

@@ -6,7 +6,6 @@ license.workspace = true
 
 [dependencies]
 anyhow = "1.0.105"
-arboard = { version = "3.7.0", features = ["image-data", "wayland-data-control"] }
 base64 = "0.23.1"
 chrono = "0.4.46"
 cpal = "0.18.2"
@@ -17,7 +16,6 @@ egui_glow = "0.38"
 glutin = "0.32"
 hayro = "0.10"
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
-keyring = "4.2"
 krilla = { version = "0.8", default-features = false, features = ["raster-images"] }
 lyon_tessellation = "1.0.23"
 notify = "8"
@@ -32,9 +30,17 @@ sha2 = "0.11"
 ttf-parser = "0.25"
 ulid = "3"
 ureq = { version = "3", features = ["platform-verifier"] }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+arboard = { version = "3.7.0", features = ["image-data", "wayland-data-control"] }
+keyring = "4.2"
 winit = "0.31.0-beta.5"
 
-[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+winit = { version = "0.31.0-beta.5", features = ["android-game-activity"] }
+
+[target.'cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))'.dependencies]
 x11rb = { version = "0.14", features = ["xinput"] }
 
 [target.'cfg(windows)'.build-dependencies]

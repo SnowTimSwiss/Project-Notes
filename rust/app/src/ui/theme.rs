@@ -236,7 +236,15 @@ fn system_fallbacks() -> Vec<&'static [u8]> {
             }
         }
     }
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(target_os = "android")]
+    {
+        for f in ["NotoSansSymbols-Regular-Subsetted.ttf", "NotoSansSymbols-Regular-Subsetted2.ttf", "NotoSansCJK-Regular.ttc", "DroidSansFallback.ttf"] {
+            if let Some(b) = load(std::path::Path::new(&format!("/system/fonts/{f}"))) {
+                out.push(b);
+            }
+        }
+    }
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
     {
         // Die Abfragen laufen gleichzeitig; jede startet fc-match einzeln. Ohne „family“ zählt jede
         // Antwort: Nicht jedes System hat Noto, aber meist irgendeine Schrift für die Sprache.

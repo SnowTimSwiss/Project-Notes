@@ -879,6 +879,11 @@ impl App {
             self.st.set_notice("Öffne zuerst eine Seite, dann kannst du eine Aufnahme starten.", None);
             return;
         };
+        #[cfg(target_os = "android")]
+        if !crate::android::request_microphone() {
+            self.st.set_notice("Bitte erlaube das Mikrofon und starte die Aufnahme danach noch einmal.", None);
+            return;
+        }
         let title = doc.page.title.clone();
         let tmp = std::env::temp_dir().join(format!("project-notes-aufnahme-{}-{}.ogg", std::process::id(), doc::new_id()));
         match crate::audio::Recorder::start(tmp) {
@@ -1155,6 +1160,9 @@ impl App {
                     Err(_) => {}
                 },
                 Job::Export(rx) => match rx.try_recv() {
+                    #[cfg(target_os = "android")]
+                    Ok(Ok(Some(path))) => crate::android::save_as(&path),
+                    #[cfg(not(target_os = "android"))]
                     Ok(Ok(Some(path))) => self.st.set_notice(&format!("Exportiert: {}", path.display()), None),
                     Ok(Ok(None)) => self.st.notice = None,
                     Ok(Err(e)) => self.st.set_notice(&format!("Export fehlgeschlagen: {e}"), None),
@@ -1162,6 +1170,9 @@ impl App {
                     Err(_) => {}
                 },
                 Job::Pdf(rx) => match rx.try_recv() {
+                    #[cfg(target_os = "android")]
+                    Ok(Ok(Some(path))) => crate::android::save_as(&path),
+                    #[cfg(not(target_os = "android"))]
                     Ok(Ok(Some(path))) => self.st.set_notice(&format!("PDF gespeichert: {}", path.display()), None),
                     Ok(Ok(None)) => self.st.notice = None,
                     Ok(Err(e)) => self.st.set_notice(&format!("PDF-Export fehlgeschlagen: {e}"), None),
@@ -1312,6 +1323,8 @@ impl ShellApp for App {
         if self.styled_dark != Some(self.st.dark) {
             self.env.pal = if self.st.dark { Palette::dark() } else { Palette::light() };
             theme::apply_style(ui.ctx(), &self.env.pal);
+            #[cfg(target_os = "android")]
+            crate::android::set_dark(self.st.dark);
             self.styled_dark = Some(self.st.dark);
         }
         self.tagspanel.show(ui, &mut self.st, &mut self.env);
@@ -1663,6 +1676,45 @@ impl ShellApp for App {
             self.st.save_tree_cache();
         }
         self.updates.on_quit();
+    }
+
+    fn on_pause(&mut self) {
+        self.commit_title();
+        self.st.save();
+        if !self.st.loading() {
+            self.st.save_tree_cache();
+        }
+    }
+
+    fn on_back(&mut self) -> bool {
+        // Von oben nach unten schliessen, was gerade offen ist.
+        if self.setup.is_some() {
+            return false;
+        }
+        if self.env.confirm.take().is_some()
+            || self.env.lock.take().is_some()
+            || self.history.take().is_some()
+            || self.import_prompt.take().is_some()
+            || self.st.link_picker.take().is_some()
+            || std::mem::take(&mut self.st.tags_open)
+            || self.st.backstage.take().is_some()
+        {
+        } else if self.st.editing_id.is_some() || self.ctx.egui_wants_keyboard_input() {
+            self.commit_title();
+            self.st.editing_id = None;
+            self.ctx.memory_mut(|m| m.stop_text_input());
+        } else if std::mem::take(&mut self.st.ai_open) {
+        } else if self.st.focus {
+            self.st.focus_toggle = true;
+        } else if self.split.is_open() {
+            self.split.close();
+        } else if self.st.tool != Tool::Select {
+            self.st.set_tool(Tool::Select);
+        } else {
+            return false;
+        }
+        self.ctx.request_repaint();
+        true
     }
 
     fn on_crash(&mut self) {

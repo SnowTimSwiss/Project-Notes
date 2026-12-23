@@ -47,7 +47,7 @@ fn osa(script: &str) -> Vec<PathBuf> {
 
 /// Eine oder mehrere Dateien öffnen.
 pub fn open_files(title: &str, filter: Option<Filter>, multiple: bool) -> Vec<PathBuf> {
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
     {
         let mut z = vec!["--file-selection".to_string(), format!("--title={title}")];
         if multiple {
@@ -91,7 +91,7 @@ pub fn open_files(title: &str, filter: Option<Filter>, multiple: bool) -> Vec<Pa
 /// Speicherort für eine neue Datei wählen.
 pub fn save_file(title: &str, default_name: &str, filter: Option<Filter>) -> Option<PathBuf> {
     let mut picked: Option<PathBuf> = {
-        #[cfg(all(unix, not(target_os = "macos")))]
+        #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
         {
             let home = dirs_home();
             let mut z = vec!["--file-selection".to_string(), "--save".into(), "--confirm-overwrite".into(), format!("--title={title}"), format!("--filename={}", home.join(default_name).display())];
@@ -138,7 +138,7 @@ pub fn save_file(title: &str, default_name: &str, filter: Option<Filter>) -> Opt
 
 /// Ordner wählen.
 pub fn pick_directory(title: &str) -> Option<PathBuf> {
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
     {
         if let Some(r) = run("zenity", &["--file-selection".into(), "--directory".into(), format!("--title={title}")]) {
             return r.into_iter().next();
@@ -155,7 +155,7 @@ pub fn pick_directory(title: &str) -> Option<PathBuf> {
     }
 }
 
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
 fn dirs_home() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
 }

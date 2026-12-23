@@ -7,9 +7,10 @@
 //! Die Stift-/Touch-/Maus-Ereignisse gehen zweimal raus: an egui (damit Knöpfe usw. funktionieren)
 //! und unverfälscht als [`PenEvent`] an die App, die damit zeichnet.
 
+#[cfg(target_os = "android")]
+mod android_input;
 mod keys;
-#[cfg(all(unix, not(target_os = "macos")))]
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
 mod pen_x11;
 
 /// Stiftgerät aus den Einstellungen (Namensteil); `None` = automatisch erkennen.
@@ -34,7 +35,7 @@ pub fn pen_device() -> Option<String> {
 
 /// Zeigegeräte zur Auswahl; `None`, wenn das System den Stift selbst liefert (Wayland, Windows).
 pub fn pen_devices() -> Option<Vec<String>> {
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
     if X11_PEN_ACTIVE.load(Ordering::SeqCst) {
         return Some(pen_x11::list_devices());
     }
@@ -141,6 +142,12 @@ pub trait ShellApp {
     /// OpenGL wurde neu aufgebaut: eigene Texturen und GL-Objekte sind weg und müssen beim
     /// nächsten Zeichnen neu entstehen.
     fn on_gpu_reset(&mut self) {}
+    /// Zurück-Taste (Android): `true`, wenn die App etwas geschlossen hat.
+    fn on_back(&mut self) -> bool {
+        false
+    }
+    /// Die App verschwindet vom Bildschirm (Android): sofort speichern.
+    fn on_pause(&mut self) {}
     /// Die App ist im Haupt-Thread abgestürzt (Panic): so viel wie möglich sichern.
     fn on_crash(&mut self) {}
 }
@@ -239,7 +246,7 @@ struct Shell<A: ShellApp> {
     focused: bool,
     ime_enabled: bool,
     pen_down: bool,
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
     x11_pen: Option<pen_x11::X11Pen>,
     /// Geplante Neuaufbauten von OpenGL (Zeitpunkt, Grund).
     restore_at: Vec<(Instant, &'static str)>,
@@ -254,6 +261,12 @@ struct Shell<A: ShellApp> {
     fling: Option<(egui::Vec2, Instant)>,
     /// Mausrad: Zeit der letzten Raste und aktueller Beschleunigungsfaktor.
     wheel_accel: (Instant, f32),
+    /// Welche Taste der aufgesetzte Stift (bzw. die Maus) meldet.
+    #[cfg(target_os = "android")]
+    pen_button: (egui::PointerButton, PenButton),
+    /// Nach dem nächsten Bild die Bildschirmtastatur neu anfangen lassen.
+    #[cfg(target_os = "android")]
+    reset_ime: bool,
 }
 
 /// Punkte je Mausradraste ohne Beschleunigung (egui rechnet mit 40 je Zeile).
@@ -283,8 +296,12 @@ fn fling_velocity(hist: &std::collections::VecDeque<(Instant, egui::Vec2)>, now:
 
 /// Die Zwischenablage wird erst beim ersten Kopieren oder Einfügen geöffnet: unter X11 kostet das
 /// eine eigene Verbindung samt Thread, die beim Start nur aufhalten würde.
+#[cfg(not(target_os = "android"))]
 struct LazyClipboard(Option<Option<arboard::Clipboard>>);
+#[cfg(target_os = "android")]
+struct LazyClipboard;
 
+#[cfg(not(target_os = "android"))]
 impl LazyClipboard {
     fn get(&mut self) -> Option<&mut arboard::Clipboard> {
         self.0.get_or_insert_with(|| arboard::Clipboard::new().ok()).as_mut()
@@ -292,9 +309,21 @@ impl LazyClipboard {
 }
 
 /// `make_app` läuft in einem eigenen Thread, parallel zum Anlegen von Fenster und OpenGL.
+#[cfg(not(target_os = "android"))]
 pub fn run<A: ShellApp + Send + 'static>(title: &str, make_app: impl FnOnce() -> A + Send + 'static, ctx: egui::Context) -> anyhow::Result<()> {
-    let app = AppSlot::Pending(Some(std::thread::Builder::new().name("start".into()).spawn(make_app)?));
     let event_loop = EventLoop::new()?;
+    run_loop(title, make_app, ctx, event_loop)
+}
+
+#[cfg(target_os = "android")]
+pub fn run_android<A: ShellApp + Send + 'static>(title: &str, make_app: impl FnOnce() -> A + Send + 'static, ctx: egui::Context, android: crate::android::AndroidApp) -> anyhow::Result<()> {
+    use winit::platform::android::EventLoopBuilderExtAndroid;
+    let event_loop = EventLoop::builder().with_android_app(android).build()?;
+    run_loop(title, make_app, ctx, event_loop)
+}
+
+fn run_loop<A: ShellApp + Send + 'static>(title: &str, make_app: impl FnOnce() -> A + Send + 'static, ctx: egui::Context, event_loop: EventLoop) -> anyhow::Result<()> {
+    let app = AppSlot::Pending(Some(std::thread::Builder::new().name("start".into()).spawn(make_app)?));
     let shell = Shell {
         frames: 0,
         repaint_at: Arc::new(Mutex::new(None)),
@@ -310,12 +339,19 @@ pub fn run<A: ShellApp + Send + 'static>(title: &str, make_app: impl FnOnce() ->
         primary_touch: None,
         touch_pos: std::collections::HashMap::new(),
         start: Instant::now(),
+        #[cfg(not(target_os = "android"))]
         clipboard: LazyClipboard(None),
+        #[cfg(target_os = "android")]
+        clipboard: LazyClipboard,
+        #[cfg(target_os = "android")]
+        pen_button: (egui::PointerButton::Primary, PenButton::Primary),
+        #[cfg(target_os = "android")]
+        reset_ime: false,
         next_repaint: None,
         focused: true,
         ime_enabled: false,
         pen_down: false,
-        #[cfg(all(unix, not(target_os = "macos")))]
+        #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
         x11_pen: None,
         restore_at: Vec::new(),
         resumed: Arc::new(AtomicBool::new(false)),
@@ -464,7 +500,7 @@ impl<A: ShellApp> Shell<A> {
             return;
         }
 
-        #[cfg(all(unix, not(target_os = "macos")))]
+        #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
         if let Some(x) = &mut self.x11_pen {
             let ppp = native_ppp * self.ctx.zoom_factor();
             let t = self.start.elapsed().as_secs_f64();
@@ -592,6 +628,8 @@ impl<A: ShellApp> Shell<A> {
         }
         if let (Some(on), Some(w)) = (out.fullscreen, &self.window) {
             w.set_fullscreen(on.then_some(winit::monitor::Fullscreen::Borderless(None)));
+            #[cfg(target_os = "android")]
+            crate::android::set_fullscreen(on);
         }
         if out.focus {
             if let Some(w) = &self.window {
@@ -664,6 +702,7 @@ impl<A: ShellApp> Shell<A> {
         self.request_redraw();
     }
 
+    #[cfg(not(target_os = "android"))]
     fn handle_platform_output(&mut self, out: egui::PlatformOutput) {
         for cmd in out.commands {
             match cmd {
@@ -725,6 +764,7 @@ impl<A: ShellApp> Shell<A> {
         std::process::exit(0);
     }
 
+    #[cfg(not(target_os = "android"))]
     fn paste(&mut self) {
         if let Some(c) = self.clipboard.get() {
             // Wie im Original: Dateien und Bilder aus der Zwischenablage landen auf der Seite.
@@ -748,6 +788,51 @@ impl<A: ShellApp> Shell<A> {
             }
         }
     }
+
+    #[cfg(target_os = "android")]
+    fn handle_platform_output(&mut self, out: egui::PlatformOutput) {
+        for cmd in out.commands {
+            match cmd {
+                egui::OutputCommand::CopyText(t) => crate::android::set_clipboard(&t),
+                egui::OutputCommand::OpenUrl(u) => {
+                    let _ = pn_core::platform::open_url(&u.url);
+                }
+                _ => {}
+            }
+        }
+        match out.ime {
+            Some(_) => {
+                if !self.ime_enabled {
+                    crate::android::reset_keyboard();
+                    crate::android::show_keyboard();
+                    self.ime_enabled = true;
+                    self.reset_ime = false;
+                } else if std::mem::take(&mut self.reset_ime) {
+                    crate::android::reset_keyboard();
+                    crate::android::show_keyboard();
+                }
+            }
+            None => {
+                self.reset_ime = false;
+                if std::mem::take(&mut self.ime_enabled) {
+                    crate::android::hide_keyboard();
+                }
+            }
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    fn paste(&mut self) {
+        if let Some(file) = crate::android::clipboard_image() {
+            if self.app.get().on_files_pasted(vec![file]) {
+                return;
+            }
+        }
+        let t = crate::android::clipboard_text();
+        if !t.is_empty() {
+            self.events.push(egui::Event::Paste(t.replace("\r\n", "\n")));
+        }
+    }
 }
 
 fn pen_kind(k: TabletToolKind) -> PenKind {
@@ -758,8 +843,22 @@ fn pen_kind(k: TabletToolKind) -> PenKind {
 }
 
 impl<A: ShellApp> ApplicationHandler for Shell<A> {
+    /// Android nimmt die Zeichenfläche weg, sobald die App im Hintergrund ist.
+    fn destroy_surfaces(&mut self, _event_loop: &dyn ActiveEventLoop) {
+        #[cfg(target_os = "android")]
+        if let Some(mut old) = self.gl.take() {
+            old.painter.destroy();
+            drop(old.surface);
+            drop(old.context);
+        }
+    }
+
     fn can_create_surfaces(&mut self, event_loop: &dyn ActiveEventLoop) {
         if self.window.is_some() {
+            #[cfg(target_os = "android")]
+            if self.gl.is_none() {
+                self.rebuild_gl("wieder sichtbar");
+            }
             return;
         }
         let icon = crate::assets::window_icon();
@@ -768,7 +867,7 @@ impl<A: ShellApp> ApplicationHandler for Shell<A> {
             .with_surface_size(winit::dpi::LogicalSize::new(1440.0, 920.0))
             .with_min_surface_size(winit::dpi::LogicalSize::new(900.0, 600.0))
             .with_window_icon(icon);
-        #[cfg(all(unix, not(target_os = "macos")))]
+        #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
         let attrs = {
             use winit::platform::wayland::WindowAttributesWayland;
             use winit::platform::x11::WindowAttributesX11;
@@ -813,13 +912,19 @@ impl<A: ShellApp> ApplicationHandler for Shell<A> {
                 proxy.wake_up();
             });
         }
-        #[cfg(all(unix, not(target_os = "macos")))]
+        #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
         {
             let proxy = event_loop.create_proxy();
             self.x11_pen = pen_x11::X11Pen::attach(window.as_ref(), self.start, Box::new(move || proxy.wake_up()));
             X11_PEN_ACTIVE.store(self.x11_pen.is_some(), Ordering::SeqCst);
             PEN_REATTACH.store(false, Ordering::SeqCst);
         }
+        #[cfg(target_os = "android")]
+        {
+            let proxy = event_loop.create_proxy();
+            crate::android::set_waker(move || proxy.wake_up());
+        }
+        #[cfg(not(target_os = "android"))]
         {
             let proxy = event_loop.create_proxy();
             let flag = self.resumed.clone();
@@ -833,6 +938,14 @@ impl<A: ShellApp> ApplicationHandler for Shell<A> {
     }
 
     fn window_event(&mut self, event_loop: &dyn ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        // Zeiger und Tasten kommen unter Android vollständiger über `android_input`.
+        #[cfg(target_os = "android")]
+        if matches!(
+            event,
+            WindowEvent::PointerMoved { .. } | WindowEvent::PointerButton { .. } | WindowEvent::PointerLeft { .. } | WindowEvent::PointerEntered { .. } | WindowEvent::KeyboardInput { .. }
+        ) {
+            return;
+        }
         match event {
             WindowEvent::CloseRequested => {
                 if self.app.get().on_close_requested() {
@@ -1187,6 +1300,8 @@ impl<A: ShellApp> ApplicationHandler for Shell<A> {
 
     /// Der X11-Stift-Thread weckt die Schleife, sobald Ereignisse da sind.
     fn proxy_wake_up(&mut self, _event_loop: &dyn ActiveEventLoop) {
+        #[cfg(target_os = "android")]
+        self.android_inputs();
         if self.resumed.swap(false, Ordering::SeqCst) {
             for ms in RESUME_RETRIES_MS {
                 self.schedule_restore(ms, "Standby beendet");
@@ -1199,7 +1314,7 @@ impl<A: ShellApp> ApplicationHandler for Shell<A> {
                 self.next_repaint = Some(t);
             }
         }
-        #[cfg(all(unix, not(target_os = "macos")))]
+        #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
         if self.x11_pen.as_ref().map(|x| x.has_pending()).unwrap_or(false) {
             self.request_redraw();
         }
@@ -1207,7 +1322,7 @@ impl<A: ShellApp> ApplicationHandler for Shell<A> {
 
     fn about_to_wait(&mut self, event_loop: &dyn ActiveEventLoop) {
         // Anderes Stiftgerät gewählt: neu verbinden (der alte Thread endet beim nächsten Ereignis).
-        #[cfg(all(unix, not(target_os = "macos")))]
+        #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
         if PEN_REATTACH.swap(false, Ordering::SeqCst) && self.x11_pen.is_some() {
             if let Some(window) = &self.window {
                 let proxy = event_loop.create_proxy();

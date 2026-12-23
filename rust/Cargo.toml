@@ -1,6 +1,8 @@
 [workspace]
 resolver = "2"
-members = ["core", "app"]
+members = ["core", "app", "android"]
+# Die Android-Bibliothek baut man gezielt mit cargo-ndk (android/build.sh).
+default-members = ["core", "app"]
 
 [workspace.package]
 version = "27.3.0"

@@ -1,37 +1,17 @@
-# Android-Prototyp. Eigener Workspace: eframe bringt winit 0.30 mit, die Desktop-App nutzt 0.31.
-[workspace]
-
 [package]
-name = "pn_android"
-version = "0.1.0"
-edition = "2021"
-license = "GPL-3.0-or-later"
+name = "pn-android"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
 publish = false
 
+# Nur die Hülle für die Android-App; alles Weitere steckt in `project-notes`.
 [lib]
 name = "pnandroid"
-crate-type = ["cdylib", "rlib"]
-
-[[bin]]
-name = "preview"
-path = "src/main.rs"
-
-[dependencies]
-egui = "0.38"
-pn_core = { path = "../core" }
-lyon_tessellation = "1"
-ulid = "3"
-anyhow = "1"
+crate-type = ["cdylib"]
+doc = false
+test = false
 
 [target.'cfg(target_os = "android")'.dependencies]
-eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "android-game-activity"] }
-android-activity = { version = "0.6", features = ["game-activity"] }
-memmap2 = "0.9"
-
-[target.'cfg(not(target_os = "android"))'.dependencies]
-eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "x11"] }
-
-[profile.release]
-opt-level = 3
-lto = "thin"
-strip = true
+project-notes = { version = "27.3.0", path = "../app" }
+winit = { version = "0.31.0-beta.5", features = ["android-game-activity"] }

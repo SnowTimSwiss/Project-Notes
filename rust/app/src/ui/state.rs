@@ -1433,11 +1433,15 @@ impl State {
 }
 
 fn system_prefers_dark() -> bool {
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
     {
         if let Ok(o) = std::process::Command::new("gsettings").args(["get", "org.gnome.desktop.interface", "color-scheme"]).output() {
             return String::from_utf8_lossy(&o.stdout).contains("dark");
         }
+    }
+    #[cfg(target_os = "android")]
+    if crate::android::system_dark() {
+        return true;
     }
     #[cfg(target_os = "windows")]
     {
