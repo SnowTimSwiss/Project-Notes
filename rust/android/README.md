@@ -12,6 +12,10 @@ Zum Ausprobieren, ob Tastatur, Stift und Layout taugen. Nicht für echte Notizen
 
     ./build.sh
 
+## Im Emulator testen
+
+    ./emulator-test.sh shots    # braucht ein laufendes Gerät; läuft auch in GitHub Actions
+
 ## Layout ohne Gerät ansehen
 
     cargo run --bin preview -- 390 844    # Handy
