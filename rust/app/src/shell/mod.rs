@@ -143,10 +143,12 @@ pub trait ShellApp {
     /// nächsten Zeichnen neu entstehen.
     fn on_gpu_reset(&mut self) {}
     /// Zurück-Taste (Android): `true`, wenn die App etwas geschlossen hat.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     fn on_back(&mut self) -> bool {
         false
     }
     /// Die App verschwindet vom Bildschirm (Android): sofort speichern.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     fn on_pause(&mut self) {}
     /// Die App ist im Haupt-Thread abgestürzt (Panic): so viel wie möglich sichern.
     fn on_crash(&mut self) {}
@@ -867,6 +869,12 @@ impl<A: ShellApp> ApplicationHandler for Shell<A> {
             .with_surface_size(winit::dpi::LogicalSize::new(1440.0, 920.0))
             .with_min_surface_size(winit::dpi::LogicalSize::new(900.0, 600.0))
             .with_window_icon(icon);
+        // Zum Ausprobieren der Handy-Ansicht am Desktop: PN_TOUCH=360x780.
+        let test_size = std::env::var("PN_TOUCH").ok().and_then(|v| v.split_once('x').and_then(|(w, h)| Some((w.parse::<f64>().ok()?, h.parse::<f64>().ok()?))));
+        let attrs = match test_size {
+            Some((w, h)) => attrs.with_surface_size(winit::dpi::LogicalSize::new(w, h)).with_min_surface_size(winit::dpi::LogicalSize::new(w, h)),
+            None => attrs,
+        };
         #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
         let attrs = {
             use winit::platform::wayland::WindowAttributesWayland;

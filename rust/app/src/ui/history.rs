@@ -102,13 +102,16 @@ impl HistoryDialog {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(&mut child, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 for v in &self.versions {
-                    let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::hover());
+                    // Schmal: die Knöpfe unter die Angaben.
+                    let narrow = ui.available_width() < 420.0;
+                    let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), if narrow { 92.0 } else { 52.0 }), Sense::hover());
                     if resp.hovered() || ui.rect_contains_pointer(row) {
                         ui.painter().rect_filled(row, theme::R_MD, p.hover);
                     }
-                    let restore_r = Rect::from_min_size(pos2(row.right() - 122.0, row.center().y - 14.0), vec2(112.0, 28.0));
-                    let copy_r = Rect::from_min_size(pos2(restore_r.left() - 118.0, restore_r.top()), vec2(112.0, 28.0));
-                    let max_w = copy_r.left() - row.left() - 24.0;
+                    let top = if narrow { row.bottom() - 40.0 } else { row.center().y - 14.0 };
+                    let restore_r = Rect::from_min_size(pos2(row.right() - 122.0, top), vec2(112.0, 28.0));
+                    let copy_r = Rect::from_min_size(pos2(restore_r.left() - 118.0, top), vec2(112.0, 28.0));
+                    let max_w = if narrow { row.width() } else { copy_r.left() - row.left() } - 24.0;
                     let g = galley_raw(ui, &when(v.at), theme::semibold(13.5), p.text);
                     put(ui.painter(), g, pos2(row.left() + 12.0, row.top() + 9.0), Align2::LEFT_TOP);
                     let g = galley_elided_raw(ui, &details(v), theme::body(12.0), p.dim, max_w);

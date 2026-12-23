@@ -56,10 +56,11 @@ impl Setup {
         let p = env.pal.clone();
         let full = ui.ctx().content_rect();
         // Horizontal begrenzen, damit die Zeilen auf breiten Fenstern lesbar bleiben.
-        let nav_w = (full.width() * 0.27).clamp(218.0, 292.0);
+        let narrow = full.width() < super::compact::BREAKPOINT;
+        let nav_w = if narrow { 0.0 } else { (full.width() * 0.27).clamp(218.0, 292.0) };
         let nav = Rect::from_min_size(full.min, vec2(nav_w, full.height()));
         let content = Rect::from_min_max(pos2(nav.right(), full.top()), full.max);
-        let pad_x = (content.width() * 0.085).clamp(26.0, 72.0);
+        let pad_x = if narrow { 20.0 } else { (content.width() * 0.085).clamp(26.0, 72.0) };
         let max_w = (content.width() - 2.0 * pad_x).min(620.0).max(240.0);
         let inner = Rect::from_min_size(pos2(content.left() + pad_x, content.top() + (full.height() * 0.085).clamp(24.0, 64.0)), vec2(max_w, (content.height() - 2.0 * (full.height() * 0.085).clamp(24.0, 64.0)).max(120.0)));
 
@@ -75,67 +76,71 @@ impl Setup {
                 let (rect, _) = ui.allocate_exact_size(full.size(), Sense::click());
                 let painter = ui.painter().clone();
                 painter.rect_filled(rect, 0.0, p.bg);
-                painter.rect_filled(nav, 0.0, theme::side_bg(&p));
-                vline(&painter, nav.right(), nav.top(), nav.bottom(), 1.0, p.divider_soft);
+                if !narrow {
+                    painter.rect_filled(nav, 0.0, theme::side_bg(&p));
+                    vline(&painter, nav.right(), nav.top(), nav.bottom(), 1.0, p.divider_soft);
 
-                // Navigation links: Name, Schritte, Version.
-                let nx = nav.left() + 22.0;
-                let icon_r = Rect::from_min_size(pos2(nx, nav.top() + 26.0), vec2(32.0, 32.0));
-                env.icons.paint(&painter, "Notebook", icon_r.center(), 24.0, p.accent);
-                text(ui, &painter, pos2(icon_r.right() + 10.0, nav.top() + 35.0), Align2::LEFT_CENTER, "Project Notes", theme::bold(16.0), p.text);
-                text(ui, &painter, pos2(icon_r.right() + 10.0, nav.top() + 53.0), Align2::LEFT_CENTER, &tr("Einrichtung"), theme::body(12.0), p.dim);
+                    // Navigation links: Name, Schritte, Version.
+                    let nx = nav.left() + 22.0;
+                    let icon_r = Rect::from_min_size(pos2(nx, nav.top() + 26.0), vec2(32.0, 32.0));
+                    env.icons.paint(&painter, "Notebook", icon_r.center(), 24.0, p.accent);
+                    text(ui, &painter, pos2(icon_r.right() + 10.0, nav.top() + 35.0), Align2::LEFT_CENTER, "Project Notes", theme::bold(16.0), p.text);
+                    text(ui, &painter, pos2(icon_r.right() + 10.0, nav.top() + 53.0), Align2::LEFT_CENTER, &tr("Einrichtung"), theme::body(12.0), p.dim);
 
-                let steps = [tr("Sprache"), tr("Speicherort"), tr("Fertig")];
-                let mut y = nav.top() + 104.0;
-                for (i, label) in steps.iter().enumerate() {
-                    let row = Rect::from_min_size(pos2(nav.left() + 12.0, y), vec2(nav.width() - 24.0, 46.0));
-                    let active = i == self.step;
-                    let done = i < self.step;
-                    let clickable = done;
-                    let resp = if clickable { Some(hit(ui, row, ("setup-step", i)).on_hover_cursor(egui::CursorIcon::PointingHand)) } else { None };
-                    if active {
-                        painter.rect_filled(row, 8.0, p.accent_tint);
-                    } else if resp.as_ref().is_some_and(|r| r.hovered()) {
-                        painter.rect_filled(row, 8.0, p.hover);
-                    }
-                    let (cx, cy) = (row.left() + 23.0, row.center().y);
-                    let circle_bg = if active { p.accent } else if done { p.accent_tint } else { p.surface2 };
-                    painter.circle_filled(pos2(cx, cy), 12.0, circle_bg);
-                    if done {
-                        // Häkchen
-                        let chk = Stroke::new(1.8, p.accent);
-                        painter.line_segment([pos2(cx - 5.0, cy), pos2(cx - 1.5, cy + 3.5)], chk);
-                        painter.line_segment([pos2(cx - 1.5, cy + 3.5), pos2(cx + 5.5, cy - 4.0)], chk);
-                    } else {
-                        let num = (i + 1).to_string();
-                        let nf = theme::semibold(12.0);
-                        let ncol = if active { p.on_btn() } else { p.dim };
-                        let g = galley(ui, &num, nf, ncol);
-                        put(&painter, g, pos2(cx, cy), Align2::CENTER_CENTER);
-                    }
-                    let font = if active { theme::semibold(14.0) } else { theme::body(14.0) };
-                    let fg = if active { p.accent } else if done { p.text } else { p.dim };
-                    text(ui, &painter, pos2(row.left() + 46.0, row.center().y), Align2::LEFT_CENTER, label, font, fg);
-                    if let Some(r) = resp {
-                        if r.clicked() {
-                            act = Some(Act::Step(i));
+                    let steps = [tr("Sprache"), tr("Speicherort"), tr("Fertig")];
+                    let mut y = nav.top() + 104.0;
+                    for (i, label) in steps.iter().enumerate() {
+                        let row = Rect::from_min_size(pos2(nav.left() + 12.0, y), vec2(nav.width() - 24.0, 46.0));
+                        let active = i == self.step;
+                        let done = i < self.step;
+                        let clickable = done;
+                        let resp = if clickable { Some(hit(ui, row, ("setup-step", i)).on_hover_cursor(egui::CursorIcon::PointingHand)) } else { None };
+                        if active {
+                            painter.rect_filled(row, 8.0, p.accent_tint);
+                        } else if resp.as_ref().is_some_and(|r| r.hovered()) {
+                            painter.rect_filled(row, 8.0, p.hover);
                         }
+                        let (cx, cy) = (row.left() + 23.0, row.center().y);
+                        let circle_bg = if active { p.accent } else if done { p.accent_tint } else { p.surface2 };
+                        painter.circle_filled(pos2(cx, cy), 12.0, circle_bg);
+                        if done {
+                            // Häkchen
+                            let chk = Stroke::new(1.8, p.accent);
+                            painter.line_segment([pos2(cx - 5.0, cy), pos2(cx - 1.5, cy + 3.5)], chk);
+                            painter.line_segment([pos2(cx - 1.5, cy + 3.5), pos2(cx + 5.5, cy - 4.0)], chk);
+                        } else {
+                            let num = (i + 1).to_string();
+                            let nf = theme::semibold(12.0);
+                            let ncol = if active { p.on_btn() } else { p.dim };
+                            let g = galley(ui, &num, nf, ncol);
+                            put(&painter, g, pos2(cx, cy), Align2::CENTER_CENTER);
+                        }
+                        let font = if active { theme::semibold(14.0) } else { theme::body(14.0) };
+                        let fg = if active { p.accent } else if done { p.text } else { p.dim };
+                        text(ui, &painter, pos2(row.left() + 46.0, row.center().y), Align2::LEFT_CENTER, label, font, fg);
+                        if let Some(r) = resp {
+                            if r.clicked() {
+                                act = Some(Act::Step(i));
+                            }
+                        }
+                        y = row.bottom() + 6.0;
                     }
-                    y = row.bottom() + 6.0;
-                }
-                let ver = format!("Project Notes v{}", env!("CARGO_PKG_VERSION"));
-                text(ui, &painter, pos2(nav.left() + 22.0, nav.bottom() - 22.0), Align2::LEFT_BOTTOM, &ver, theme::body(11.5), p.dim);
+                    let ver = format!("Project Notes v{}", env!("CARGO_PKG_VERSION"));
+                    text(ui, &painter, pos2(nav.left() + 22.0, nav.bottom() - 22.0), Align2::LEFT_BOTTOM, &ver, theme::body(11.5), p.dim);
 
-                // Inhalt rechts, bei kleinen Fenstern scrollbar.
+                    // Inhalt rechts, bei kleinen Fenstern scrollbar.
+                }
+
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::top_down(egui::Align::LEFT)));
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(&mut child, |ui| {
                     ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                     match self.step {
                         0 => {
                             header(ui, &p, 0, &tr("Willkommen bei Project Notes"), &tr("Wähle deine Sprache. Du kannst sie später unter Datei → Informationen ändern."));
-                            let card_w = ((ui.available_width() - 14.0) / 2.0).max(150.0);
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 14.0;
+                            let stacked = ui.available_width() < 360.0;
+                            let card_w = if stacked { ui.available_width() } else { ((ui.available_width() - 14.0) / 2.0).max(150.0) };
+                            ui.with_layout(if stacked { egui::Layout::top_down(egui::Align::LEFT) } else { egui::Layout::left_to_right(egui::Align::TOP) }, |ui| {
+                                ui.spacing_mut().item_spacing = vec2(14.0, 12.0);
                                 if lang_card(ui, &p, card_w, "Deutsch", &tr("Oberfläche und Menüs auf Deutsch."), i18n::lang() == Lang::De, "setup-lang-de").clicked() {
                                     act = Some(Act::Lang(Lang::De));
                                 }

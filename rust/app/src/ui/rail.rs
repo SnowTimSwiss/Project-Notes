@@ -8,8 +8,12 @@ use pn_core::types::{NotebookNode, SectionNode};
 use std::collections::HashSet;
 
 pub const INDENT_PER_LEVEL: f32 = 16.0;
-const NB_H: f32 = 36.0;
-const SEC_H: f32 = 30.0;
+fn nb_h() -> f32 {
+    if super::compact::touch() { 46.0 } else { 36.0 }
+}
+fn sec_h() -> f32 {
+    if super::compact::touch() { 42.0 } else { 30.0 }
+}
 /// Text eines Abschnitts der obersten Ebene (ab linkem Rand).
 const SEC_X: f32 = 60.0;
 const OPEN_TIME: f32 = 0.16;
@@ -375,14 +379,16 @@ impl Rail {
         // Kopf
         let head = Rect::from_min_size(rect.min, egui::vec2(rect.width(), HEADER_H));
         text_spaced(ui, &painter, pos2(head.left() + 18.0, head.center().y), Align2::LEFT_CENTER, "NOTIZBÜCHER", theme::body(11.5), p.dim, 0.08);
-        let cb = Rect::from_center_size(pos2(head.right() - 12.0 - 12.0, head.center().y), egui::vec2(24.0, 24.0));
-        let cresp = hit(ui, cb, "rail-collapse").tip("Notizbücher einklappen");
-        if cresp.hovered() {
-            painter.rect_filled(cb, 6.0, p.hover_strong);
-        }
-        double_chevron(&painter, cb.center(), true, if cresp.hovered() { p.text } else { p.dim });
-        if cresp.clicked() {
-            *collapse = true;
+        if !env.compact {
+            let cb = Rect::from_center_size(pos2(head.right() - 12.0 - 12.0, head.center().y), egui::vec2(24.0, 24.0));
+            let cresp = hit(ui, cb, "rail-collapse").tip("Notizbücher einklappen");
+            if cresp.hovered() {
+                painter.rect_filled(cb, 6.0, p.hover_strong);
+            }
+            double_chevron(&painter, cb.center(), true, if cresp.hovered() { p.text } else { p.dim });
+            if cresp.clicked() {
+                *collapse = true;
+            }
         }
 
         // Fusszeile
@@ -567,7 +573,7 @@ impl Rail {
         let open = self.expanded.contains(&nb.path);
         let active = st.active_notebook.as_deref() == Some(nb.path.as_str());
         let color = nb.color.as_deref().and_then(theme::parse_css_color).unwrap_or(Color32::from_rgb(0x94, 0xa3, 0xb8));
-        let row = Rect::from_min_max(pos2(x0, y), pos2(x1, y + NB_H));
+        let row = Rect::from_min_max(pos2(x0, y), pos2(x1, y + nb_h()));
         let vis = row.intersect(list);
         let resp = ui.interact(vis, ui.scope_id().with(("nb", &nb.path)), Sense::click_and_drag());
         let pill = Rect::from_min_max(pos2(x0 + 8.0, row.top() + 2.0), pos2(x1 - 8.0, row.bottom() - 2.0));
@@ -646,7 +652,7 @@ impl Rail {
                 ui.close();
             }
         });
-        y += NB_H;
+        y += nb_h();
 
         let t = ui.ctx().animate_bool_with_time(egui::Id::unique(("rail-open", &nb.path)), open, OPEN_TIME);
         if t > 0.0 {
@@ -684,7 +690,7 @@ impl Rail {
     fn sections_height(&self, ctx: &egui::Context, secs: &[SectionNode]) -> f32 {
         let mut h = 0.0;
         for s in secs {
-            h += SEC_H;
+            h += sec_h();
             if !s.sections.is_empty() {
                 let t = ctx.animate_bool_with_time(egui::Id::unique(("rail-open", &s.path)), self.expanded.contains(&s.path), OPEN_TIME);
                 if t > 0.0 {
@@ -734,7 +740,7 @@ impl Rail {
             let open = self.expanded.contains(&sec.path);
             let color = sec.color.as_deref().and_then(theme::parse_css_color).unwrap_or(inherited);
             let current = st.active_section.as_deref() == Some(sec.path.as_str());
-            let row = Rect::from_min_max(pos2(x0, y), pos2(x1, y + SEC_H));
+            let row = Rect::from_min_max(pos2(x0, y), pos2(x1, y + sec_h()));
             let vis = row.intersect(list);
             let resp = ui.interact(vis, ui.scope_id().with(("sec", &sec.path)), Sense::click_and_drag());
             let indent = depth as f32 * INDENT_PER_LEVEL;
@@ -882,7 +888,7 @@ impl Rail {
                     ui.close();
                 }
             });
-            y += SEC_H;
+            y += sec_h();
             if has_children {
                 let t = ui.ctx().animate_bool_with_time(egui::Id::unique(("rail-open", &sec.path)), open, OPEN_TIME);
                 if t > 0.0 {
@@ -921,6 +927,7 @@ impl Rail {
                 self.expanded.insert(p);
             }
             Action::SelectSection(nb, sec) => {
+                env.activated = Some(super::compact::Activated::Section);
                 if st.active_notebook.as_deref() != Some(nb.as_str()) {
                     st.set_active_notebook(Some(nb));
                 }
@@ -956,6 +963,7 @@ impl Rail {
                 }
             }
             Action::AddPage(sec) => {
+                env.activated = Some(super::compact::Activated::Page);
                 st.create_page(&sec);
             }
             Action::Rename(path) => {

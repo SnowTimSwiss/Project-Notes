@@ -9,6 +9,8 @@ use pn_core::types::{PageBackground, ShapeKind};
 
 pub const TABS_H: f32 = 45.0;
 pub const BAR_H: f32 = 46.0;
+pub const COMPACT_TOP_H: f32 = 52.0;
+pub const COMPACT_TABS_H: f32 = 44.0;
 
 pub const PEN_COLORS: [&str; 6] = ["#1b1d22", "#1d4ed8", "#dc2626", "#15803d", "#7c3aed", "#b45309"];
 pub const HIGHLIGHT_COLORS: [&str; 5] = ["#ffe066", "#a7f3d0", "#bfdbfe", "#fbcfe8", "#fed7aa"];
@@ -51,6 +53,9 @@ pub struct Ribbon {
     pub font_size: Option<u32>,
     pub searcher: Option<super::search::Searcher>,
     pub search_open: bool,
+    /// Handy: Suchfeld ersetzt den Titel.
+    pub(super) compact_search: bool,
+    pub(super) compact_scroll: f32,
 }
 
 /// Tag-Symbol (`.tag-chip`).
@@ -344,7 +349,11 @@ impl Ribbon {
         // Status
         let sr = Rect::from_min_size(pos2(qx - 138.0 + 2.0, cy - 10.0), vec2(138.0, 20.0));
         qx = sr.left() - 6.0;
-        let status = if st.doc.is_none() {
+        let tight = super::compact::touch() && rect.width() < 1000.0;
+        if tight {
+            qx = sr.right() - 10.0;
+        }
+        let status = if st.doc.is_none() || tight {
             None
         } else if st.dirty {
             Some("Speichert …".to_string())
@@ -434,6 +443,11 @@ impl Ribbon {
             return;
         }
         let bar_r = Rect::from_min_max(pos2(rect.left(), tabs.bottom() + 1.0), pos2(rect.right(), rect.bottom() - 2.0));
+        if super::compact::touch() {
+            self.swipe_bar(ui, st, env, bar_r);
+            hline(ui.painter(), rect.left(), rect.right(), rect.bottom() - 2.0, 1.0, p.divider_soft);
+            return;
+        }
         let mut bar = Bar { x: bar_r.left() + 12.0, cy: bar_r.center().y, group_x: 0.0, first: true, enabled: has_page, own_active: false };
         // Rückgängig / Wiederholen vorne in jeder Zeile
         bar.begin();
@@ -472,6 +486,186 @@ impl Ribbon {
         hline(ui.painter(), rect.left(), rect.right(), rect.bottom() - 2.0, 1.0, p.divider_soft);
     }
 
+    pub fn compact_close_search(&mut self) -> bool {
+        self.search.clear();
+        std::mem::take(&mut self.compact_search)
+    }
+
+    /// Kopfleiste am Handy. `true`, wenn "zurück" angetippt wurde.
+    pub fn compact_top(&mut self, ui: &mut Ui, st: &mut State, env: &mut Env, rect: Rect, title: &str, can_back: bool) -> bool {
+        let p = env.pal.clone();
+        let painter = ui.painter().clone();
+        painter.rect_filled(rect, 0.0, p.paper);
+        hline(&painter, rect.left(), rect.right(), rect.bottom() - 1.0, 1.0, p.divider_soft);
+        let cy = rect.center().y;
+        let button = |ui: &mut Ui, x: f32, id: &str| -> (Rect, Response) {
+            let r = Rect::from_center_size(pos2(x, cy), vec2(44.0, 44.0));
+            let resp = hit(ui, r, ("compact", id));
+            if resp.is_pointer_button_down_on() {
+                ui.painter().rect_filled(r, 10.0, p.hover_strong);
+            }
+            (r, resp)
+        };
+        let mut back = false;
+        let mut left = rect.left() + 16.0;
+        if self.compact_search {
+            let (r, resp) = button(ui, rect.left() + 26.0, "search-back");
+            env.icons.paint(ui.painter(), "ArrowLeft", r.center(), 20.0, p.text);
+            if resp.clicked() {
+                self.compact_close_search();
+            }
+            let field = Rect::from_min_max(pos2(rect.left() + 50.0, cy - 18.0), pos2(rect.right() - 10.0, cy + 18.0));
+            self.search_box(ui, st, env, field);
+            return false;
+        }
+        env.search_rect = None;
+        env.search_active = false;
+        if can_back {
+            let (r, resp) = button(ui, rect.left() + 26.0, "back");
+            env.icons.paint(ui.painter(), "ArrowLeft", r.center(), 20.0, p.text);
+            back = resp.clicked();
+            left = r.right() + 4.0;
+        }
+
+        // Rechts: Menü, Assistent, Suche
+        let mut x = rect.right() - 26.0;
+        let (r, menu) = button(ui, x, "more");
+        for dy in [-6.0, 0.0, 6.0] {
+            ui.painter().circle_filled(r.center() + vec2(0.0, dy), 1.9, p.text);
+        }
+        x -= 44.0;
+        let (r, ai) = button(ui, x, "ai");
+        env.icons.paint(ui.painter(), "Spark", r.center(), 20.0, p.accent);
+        if ai.clicked() {
+            st.ai_open = true;
+            st.save_layout();
+        }
+        x -= 44.0;
+        let (r, find) = button(ui, x, "search");
+        env.icons.paint(ui.painter(), "Search", r.center(), 19.0, p.text);
+        if find.clicked() {
+            self.compact_search = true;
+            self.search_focus = true;
+        }
+        let mut right = r.left() - 4.0;
+
+        if let Some(rec) = st.recording.clone() {
+            let secs = rec.started.elapsed().as_secs();
+            let label = format!("● {}:{:02}", secs / 60, secs % 60);
+            let red = Color32::from_rgb(0xdc, 0x26, 0x26);
+            let br = Rect::from_min_max(pos2(right - 62.0, cy - 16.0), pos2(right, cy + 16.0));
+            let resp = hit(ui, br, "compact-recording");
+            ui.painter().rect_filled(br, theme::R_SM, theme::mix_t(red, 0.12));
+            text(ui, ui.painter(), br.center(), Align2::CENTER_CENTER, &label, theme::semibold(12.0), red);
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
+            if resp.clicked() {
+                env.toggle_recording = true;
+            }
+            right = br.left() - 4.0;
+        }
+        let g = super::widgets::galley_elided_raw(ui, title, theme::semibold(16.0), p.text, (right - left).max(20.0));
+        put(&painter, g, pos2(left, cy), Align2::LEFT_CENTER);
+
+        egui::Popup::menu(&menu).show(|ui| {
+            let row = |ui: &mut Ui, label: &str| super::widgets::menu_row(ui, &p, label, 220.0, 44.0, 14.0);
+            if st.doc.is_some() {
+                if row(ui, "Vollbild zum Schreiben") {
+                    st.focus_toggle = true;
+                    ui.close();
+                }
+                if row(ui, "Versionsverlauf") {
+                    if let (Some(file), Some(d)) = (st.current_file.clone(), st.doc.as_ref()) {
+                        env.show_history = Some((file, d.page.title.clone()));
+                    }
+                    ui.close();
+                }
+            }
+            if row(ui, if st.dark { "Zum hellen Modus wechseln" } else { "Zum dunklen Modus wechseln" }) {
+                let d = !st.dark;
+                st.set_theme(d);
+                ui.close();
+            }
+            if row(ui, "Einstellungen") {
+                st.backstage = Some(Backstage::Info);
+                ui.close();
+            }
+        });
+        back
+    }
+
+    /// Werkzeuge am unteren Rand: die Leiste (seitlich wischbar), darunter die Register.
+    pub fn compact_tools(&mut self, ui: &mut Ui, st: &mut State, env: &mut Env, rect: Rect) {
+        let p = env.pal.clone();
+        let painter = ui.painter().clone();
+        painter.rect_filled(rect, 0.0, p.paper);
+        hline(&painter, rect.left(), rect.right(), rect.top(), 1.0, p.divider);
+        let tabs = Rect::from_min_max(pos2(rect.left(), rect.bottom() - COMPACT_TABS_H), rect.max);
+        if !st.ribbon_collapsed {
+            let bar_r = Rect::from_min_max(rect.min + vec2(0.0, 1.0), pos2(rect.right(), tabs.top()));
+            self.swipe_bar(ui, st, env, bar_r);
+        }
+        hline(&painter, rect.left(), rect.right(), tabs.top(), 1.0, p.divider_soft);
+        let items = [(RibbonTab::Start, "Start"), (RibbonTab::Draw, "Zeichnen"), (RibbonTab::Insert, "Einfügen"), (RibbonTab::View, "Ansicht")];
+        let w = tabs.width() / items.len() as f32;
+        for (i, (tab, label)) in items.into_iter().enumerate() {
+            let r = Rect::from_min_size(pos2(tabs.left() + i as f32 * w, tabs.top()), vec2(w, tabs.height()));
+            let resp = hit(ui, r, ("compact-tab", label));
+            let active = st.ribbon_tab == tab && !st.ribbon_collapsed;
+            if active {
+                painter.rect_filled(r.shrink2(vec2(8.0, 7.0)), 15.0, p.accent_tint);
+            }
+            let (font, color) = if active { (theme::semibold(13.0), p.accent) } else { (theme::body(13.0), p.dim) };
+            text(ui, &painter, r.center(), Align2::CENTER_CENTER, label, font, color);
+            if resp.clicked() {
+                if st.ribbon_tab == tab {
+                    st.ribbon_collapsed = !st.ribbon_collapsed;
+                } else {
+                    st.set_ribbon_tab(tab);
+                    st.ribbon_collapsed = false;
+                }
+                st.save_layout();
+            }
+        }
+    }
+
+    /// Die Werkzeugleiste für Finger: ziehen verschiebt, tippen wählt.
+    fn swipe_bar(&mut self, ui: &mut Ui, st: &mut State, env: &mut Env, bar_r: Rect) {
+        let p = env.pal.clone();
+        let mut child = ui.new_child(egui::UiBuilder::new().id_salt("swipe-bar").max_rect(bar_r));
+        child.set_clip_rect(bar_r);
+        // Zuerst die Wischfläche, die Knöpfe liegen darüber.
+        let drag = child.interact(bar_r, child.scope_id().with("swipe"), Sense::drag());
+        let id = egui::Id::unique("swipe-bar-tab");
+        if child.data(|d| d.get_temp::<RibbonTab>(id)) != Some(st.ribbon_tab) {
+            self.compact_scroll = 0.0;
+            child.data_mut(|d| d.insert_temp(id, st.ribbon_tab));
+        }
+        self.compact_scroll -= drag.drag_delta().x;
+        let has_page = st.doc.is_some();
+        let start = bar_r.left() + 8.0 - self.compact_scroll;
+        let mut bar = Bar { x: start, cy: bar_r.center().y, group_x: 0.0, first: true, enabled: has_page, own_active: false };
+        bar.begin();
+        if icon_btn(&mut child, env, &mut bar, "undo", "Undo", "").clicked() {
+            st.undo();
+        }
+        if icon_btn(&mut child, env, &mut bar, "redo", "Redo", "").clicked() {
+            st.redo();
+        }
+        bar.x -= 4.0;
+        bar.end(&child, &p, "Verlauf");
+        match st.ribbon_tab {
+            RibbonTab::Start => self.start_tab(&mut child, st, env, &mut bar),
+            RibbonTab::Draw => self.draw_tab(&mut child, st, env, &mut bar),
+            RibbonTab::Insert => self.insert_tab(&mut child, st, env, &mut bar),
+            RibbonTab::View => self.view_tab(&mut child, st, env, &mut bar),
+        }
+        let max = (bar.x + 8.0 - start - bar_r.width()).max(0.0);
+        self.compact_scroll = self.compact_scroll.clamp(0.0, max);
+        if !has_page {
+            child.painter().rect_filled(bar_r, 0.0, p.paper.gamma_multiply(0.45));
+        }
+    }
+
     fn search_box(&mut self, ui: &mut Ui, st: &mut State, env: &mut Env, r: Rect) {
         let p = env.pal.clone();
         let id = egui::Id::unique("notes-search-input");
@@ -483,7 +677,7 @@ impl Ribbon {
             painter.rect_stroke(r, 8.0, egui::Stroke::new(1.0, p.divider), egui::StrokeKind::Inside);
         }
         env.icons.paint(painter, "Search", pos2(r.left() + 12.0 + 7.0, r.center().y), 14.0, p.dim);
-        if self.search.is_empty() && !focused {
+        if self.search.is_empty() && !focused && !super::compact::touch() {
             let kr = Rect::from_min_size(pos2(r.right() - 8.0 - 46.0, r.center().y - 9.0), vec2(46.0, 18.0));
             painter.rect_filled(kr, 4.0, p.paper);
             text(ui, painter, kr.center(), Align2::CENTER_CENTER, "Strg+F", theme::body(11.5), p.dim);

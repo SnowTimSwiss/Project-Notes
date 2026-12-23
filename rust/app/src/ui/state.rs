@@ -189,6 +189,8 @@ pub struct State {
     pub selected_strokes: Vec<String>,
     pub editing_id: Option<String>,
     pub viewport: Viewport,
+    /// Handy: rechter Rand des Sichtbaren in Seiteneinheiten, damit neue Textblöcke hineinpassen.
+    pub visible_right: Option<f64>,
     /// Höhe des Seitenkopfs in Seiteneinheiten: der Titel liegt über y = 0 auf der Seite.
     pub head_h: f64,
 
@@ -310,6 +312,7 @@ impl State {
             selected_strokes: Vec::new(),
             editing_id: None,
             viewport: Viewport::default(),
+            visible_right: None,
             head_h: 0.0,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
@@ -1070,7 +1073,8 @@ impl State {
         let id = new_id();
         let Some(doc) = &self.doc else { return id };
         let z = doc.top_z();
-        let el = PageElement::Text(TextElement { id: id.clone(), x, y, w: 380.0, z, html: String::new(), extra: Default::default() });
+        let w = self.visible_right.map_or(380.0, |r| (r - x - 8.0).clamp(160.0, 380.0).round());
+        let el = PageElement::Text(TextElement { id: id.clone(), x, y, w, z, html: String::new(), extra: Default::default() });
         self.commit(vec![Op::AddEl(el)]);
         self.selection = vec![id.clone()];
         self.selected_strokes.clear();

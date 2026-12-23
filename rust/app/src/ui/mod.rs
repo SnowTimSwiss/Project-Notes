@@ -4,6 +4,7 @@ pub mod assistant;
 pub mod backstage;
 pub mod chatmd;
 pub mod canvas;
+mod compact;
 pub mod colorpick;
 pub mod doc;
 pub mod dnd;
@@ -127,6 +128,9 @@ pub enum ArchiveReq {
 
 /// Was die Teilansichten gemeinsam brauchen.
 pub struct Env {
+    /// Handy-Ansicht (eine Spalte) in diesem Bild.
+    pub compact: bool,
+    pub activated: Option<compact::Activated>,
     pub pal: Palette,
     pub icons: icons::Icons,
     pub confirm: Option<Confirm>,
@@ -155,6 +159,7 @@ pub struct Env {
 }
 
 pub struct App {
+    compact: compact::Compact,
     /// Puffer des Titelfelds auf der Seite.
     page_title: Option<TitleBuf>,
     /// Breite von Titel bzw. Datum im letzten Bild (Seiteneinheiten).
@@ -228,6 +233,8 @@ impl App {
         App {
             keys_migrated: false,
             env: Env {
+                compact: false,
+                activated: None,
                 pal,
                 icons: icons::Icons::default(),
                 confirm: None,
@@ -249,6 +256,7 @@ impl App {
                 popup_closed_this_frame: false,
             },
             st,
+            compact: Default::default(),
             linkpicker: Default::default(),
             history: None,
             import_prompt: None,
@@ -286,6 +294,266 @@ impl App {
             setup: if setup_done { None } else { Some(setup::Setup::new()) },
             styled_dark: None,
             title: String::new(),
+        }
+    }
+
+    fn wide_layout(&mut self, ui: &mut Ui, full: Rect, focus: bool, pen: &[PenEvent], out: &mut FrameOutput) {
+        let p = self.env.pal.clone();
+        // Menüband
+        let ribbon_h = if focus {
+            0.0
+        } else if self.st.ribbon_collapsed { ribbon::TABS_H + 1.0 } else { ribbon::TABS_H + ribbon::BAR_H + 2.0 };
+        let ribbon_r = Rect::from_min_size(full.min, vec2(full.width(), ribbon_h));
+        let body = Rect::from_min_max(pos2(full.left(), ribbon_r.bottom()), full.max);
+
+        // Spalten
+        let mut x = body.left();
+        let pane = |id: &str, collapsed: bool, width: f32| -> (f32, bool) {
+            let t = ui.ctx().animate_bool_with_time(egui::Id::unique(id), collapsed, 0.18);
+            let e = t * t * (3.0 - 2.0 * t);
+            (width + (26.0 - width) * e, t >= 1.0)
+        };
+        let (nb_anim, nb_strip) = pane("nb-anim", self.st.nb_collapsed, self.st.nb_width);
+        let (pg_anim, pg_strip) = pane("pg-anim", self.st.pages_collapsed, self.st.pages_width);
+        // Wird es eng, gibt zuerst der Assistent nach, dann die Spalten links: die Seite soll
+        // sichtbar bleiben. Die gemerkten Breiten ändern sich dabei nicht.
+        let (mut nb_w, mut pg_w) = if focus { (0.0, 0.0) } else { (nb_anim, pg_anim) };
+        // Tablet hochkant: schmalere Spalten, mehr Seite.
+        if compact::touch() && body.width() < 1000.0 {
+            nb_w = nb_w.min(190.0);
+            pg_w = pg_w.min(200.0);
+        }
+        let room = (body.width() - MIN_MAIN_W).max(0.0);
+        let ai_w = if self.st.ai_open { self.st.ai_width.min((room - nb_w - pg_w).max(AI_MIN_W)) } else { 0.0 };
+        if nb_w + pg_w + ai_w > room && nb_w + pg_w > 0.0 {
+            let f = ((room - ai_w) / (nb_w + pg_w)).clamp(0.0, 1.0);
+            if !nb_strip {
+                nb_w = (nb_w * f).max(MIN_PANE_W.min(nb_w));
+            }
+            if !pg_strip {
+                pg_w = (pg_w * f).max(MIN_PANE_W.min(pg_w));
+            }
+        }
+        let nb_r = Rect::from_min_max(pos2(x, body.top()), pos2(x + nb_w, body.bottom()));
+        x = nb_r.right() + if nb_strip || focus { 0.0 } else { 2.0 };
+        let pg_r = Rect::from_min_max(pos2(x, body.top()), pos2(x + pg_w, body.bottom()));
+        x = pg_r.right() + if pg_strip || focus { 0.0 } else { 2.0 };
+        let ai_r = Rect::from_min_max(pos2(body.right() - ai_w, body.top()), body.max);
+        let main_r = Rect::from_min_max(pos2(x, body.top()), pos2(ai_r.left() - if self.st.ai_open { 2.0 } else { 0.0 }, body.bottom()));
+
+        // Geteilte Ansicht: rechts neben der Seite eine Anlage (nur bei genug Platz).
+        let full_main_w = main_r.width();
+        let (main_r, split_r) = if self.split.is_open() && !focus && full_main_w > 640.0 {
+            let w = (full_main_w * self.split.frac).clamp(280.0, full_main_w - 320.0);
+            (
+                Rect::from_min_max(main_r.min, pos2(main_r.right() - w - 4.0, main_r.bottom())),
+                Some(Rect::from_min_max(pos2(main_r.right() - w, main_r.top()), main_r.max)),
+            )
+        } else {
+            (main_r, None)
+        };
+
+        self.env.popup_closed_this_frame = false;
+
+        self.page_area(ui, main_r, focus, pen);
+
+        if let Some(sr) = split_r {
+            let act = self.split.show(ui, &p, &self.st.vault, self.st.dark, sr);
+            if let Some(nw) = widgets::pane_handle(ui, &p, sr.left() - 2.0, sr.top(), sr.bottom(), sr.width(), 280.0, full_main_w - 320.0, true, "split-h") {
+                self.split.frac = nw / full_main_w;
+            }
+            match act {
+                splitview::Action::Close => self.split.close(),
+                splitview::Action::External => {
+                    if let Some((section, asset, name)) = self.split.current() {
+                        self.open_attachment_in(section, asset, name);
+                    }
+                }
+                splitview::Action::None => {}
+            }
+        }
+
+        // Notizbücher
+        if focus {
+            // ausgeblendet
+        } else if nb_strip {
+            if collapsed_strip(ui, &p, nb_r, "Notizbücher", false, "nb-strip").clicked() {
+                self.st.nb_collapsed = false;
+                self.st.save_layout();
+            }
+        } else {
+            let mut collapse = false;
+            self.rail.show(ui, &mut self.st, &mut self.env, nb_r, &mut collapse);
+            vline(ui.painter(), nb_r.right(), body.top(), body.bottom(), 1.0, p.divider_soft);
+            if let Some(w) = pane_handle(ui, &p, nb_r.right() + 1.0, body.top(), body.bottom(), self.st.nb_width, 170.0, 420.0, false, "nb-handle") {
+                self.st.nb_width = w;
+            }
+            if ui.input(|i| i.pointer.any_released()) {
+                self.st.save_layout();
+            }
+            if collapse {
+                self.st.nb_collapsed = true;
+                self.st.save_layout();
+            }
+        }
+        // Seiten
+        if focus {
+            // ausgeblendet
+        } else if pg_strip {
+            if collapsed_strip(ui, &p, pg_r, "Seiten", false, "pages-strip").clicked() {
+                self.st.pages_collapsed = false;
+                self.st.save_layout();
+            }
+        } else {
+            let mut collapse = false;
+            self.pages.show(ui, &mut self.st, &mut self.env, pg_r, &mut collapse);
+            vline(ui.painter(), pg_r.right(), body.top(), body.bottom(), 1.0, p.divider_soft);
+            if let Some(w) = pane_handle(ui, &p, pg_r.right() + 1.0, body.top(), body.bottom(), self.st.pages_width, 190.0, 420.0, false, "pg-handle") {
+                self.st.pages_width = w;
+            }
+            if collapse {
+                self.st.pages_collapsed = true;
+                self.st.save_layout();
+            }
+        }
+        if self.env.drag_page_release {
+            self.env.drag_page = None;
+            self.env.drag_page_release = false;
+        }
+        // Assistent
+        if let Some(t) = self.env.ai_compose.take() {
+            self.ai.compose(&mut self.st, &t);
+        }
+        if let Some(t) = self.env.ai_quick.take() {
+            self.ai.quick(&mut self.st, ui.ctx(), &t);
+        }
+        if self.st.ai_open {
+            vline(ui.painter(), ai_r.left() - 2.0, body.top(), body.bottom(), 1.0, p.divider_soft);
+            let mut collapse = false;
+            self.ai.show(ui, &mut self.st, &mut self.env, ai_r, &mut collapse);
+            if collapse {
+                self.st.ai_open = false;
+                self.st.save_layout();
+            }
+            if let Some(w) = pane_handle(ui, &p, ai_r.left() - 1.0, body.top(), body.bottom(), self.st.ai_width, 260.0, 620.0, true, "ai-handle") {
+                self.st.ai_width = w;
+            }
+        } else {
+            // Geöffnet wird der Assistent über den Knopf rechts in der Werkzeugzeile.
+            self.ai.hidden();
+        }
+
+        // Menüband zuletzt (Popups liegen darüber); im Tablet-Modus die schwebende Leiste
+        if focus {
+            if island::show(ui, &mut self.st, &mut self.env, main_r).exit {
+                self.st.focus = false;
+                out.fullscreen = Some(false);
+            }
+        } else {
+            self.ribbon.show(ui, &mut self.st, &mut self.env, ribbon_r);
+        }
+    }
+
+    /// Handy: oben Kopfleiste, unten auf der Seite die Werkzeuge, dazwischen eine Spalte.
+    fn compact_layout(&mut self, ui: &mut Ui, full: Rect, pen: &[PenEvent]) {
+        use compact::Pane;
+        if let Some(t) = self.env.ai_compose.take() {
+            self.ai.compose(&mut self.st, &t);
+        }
+        if let Some(t) = self.env.ai_quick.take() {
+            self.ai.quick(&mut self.st, ui.ctx(), &t);
+        }
+        if self.st.ai_open {
+            let mut collapse = false;
+            self.ai.show(ui, &mut self.st, &mut self.env, full, &mut collapse);
+            if collapse {
+                self.st.ai_open = false;
+                self.st.save_layout();
+            }
+            self.commit_title();
+            self.stage = Rect::NOTHING;
+            return;
+        }
+        self.ai.hidden();
+        if self.compact.pane == Pane::Page && self.st.doc.is_none() && self.st.shown_file().is_none() {
+            self.compact.pane = Pane::Pages;
+        }
+        let pane = self.compact.pane;
+        let tools_h = match pane {
+            Pane::Page if self.st.ribbon_collapsed => ribbon::COMPACT_TABS_H,
+            Pane::Page => ribbon::COMPACT_TABS_H + ribbon::BAR_H,
+            _ => 0.0,
+        };
+        let top_r = Rect::from_min_size(full.min, vec2(full.width(), ribbon::COMPACT_TOP_H));
+        let tools_r = Rect::from_min_max(pos2(full.left(), full.bottom() - tools_h), full.max);
+        let body = Rect::from_min_max(pos2(full.left(), top_r.bottom()), pos2(full.right(), tools_r.top()));
+        let mut collapse = false;
+        match pane {
+            Pane::Notebooks => {
+                self.commit_title();
+                self.stage = Rect::NOTHING;
+                self.rail.show(ui, &mut self.st, &mut self.env, body, &mut collapse);
+            }
+            Pane::Pages => {
+                self.commit_title();
+                self.stage = Rect::NOTHING;
+                self.pages.show(ui, &mut self.st, &mut self.env, body, &mut collapse);
+            }
+            Pane::Page => self.page_area(ui, body, false, pen),
+        }
+        if self.env.drag_page_release {
+            self.env.drag_page = None;
+            self.env.drag_page_release = false;
+        }
+        if pane == Pane::Page {
+            self.ribbon.compact_tools(ui, &mut self.st, &mut self.env, tools_r);
+        }
+        let section = self.st.active_section.as_ref().and_then(|s| s.rsplit('/').next()).map(String::from);
+        let title = match pane {
+            Pane::Notebooks => "Project Notes".to_string(),
+            Pane::Pages => crate::i18n::tr("Seiten").into_owned(),
+            Pane::Page => section.unwrap_or_default(),
+        };
+        if self.ribbon.compact_top(ui, &mut self.st, &mut self.env, top_r, &title, pane != Pane::Notebooks) {
+            self.commit_title();
+            self.st.editing_id = None;
+            self.compact.back();
+            ui.ctx().request_repaint();
+        }
+    }
+
+    /// Die Seite selbst (oder der Willkommenstext).
+    fn page_area(&mut self, ui: &mut Ui, main_r: Rect, focus: bool, pen: &[PenEvent]) {
+        let _ = &focus;
+        // Hauptbereich zuerst (unterste Ebene), damit die Spalten darüber liegen.
+        if self.st.doc.is_some() {
+            // Seitenkopf: belegt oben auf der Seite Platz und scrollt mit (Viewport darf bis head_h).
+            let want = if focus { 0.0 } else { PAGE_HEAD_H };
+            if want != self.st.head_h {
+                let d = (want - self.st.head_h) * self.st.viewport.zoom;
+                self.st.head_h = want;
+                let v = self.st.viewport;
+                self.st.set_viewport(Viewport { ty: v.ty + d, ..v });
+            }
+            let nh = self.notice(ui, main_r);
+            let stage = Rect::from_min_max(pos2(main_r.left(), main_r.top() + nh), main_r.max);
+            self.stage = stage;
+            // Nur Titel und Datum selbst sperren; daneben darf man im Kopf schreiben und zeichnen.
+            let v = self.st.viewport;
+            let z = v.zoom as f32;
+            self.canvas.blocked = (self.st.head_h > 0.0).then(|| {
+                let origin = stage.min + vec2(v.tx as f32, v.ty as f32 - self.st.head_h as f32 * z);
+                Rect::from_min_size(origin + vec2(20.0, 12.0) * z, vec2(self.title_w + 16.0, 66.0) * z)
+            });
+            let v = self.st.viewport;
+            self.st.visible_right = self.env.compact.then(|| (stage.width() as f64 - v.tx) / v.zoom);
+            self.canvas.show(ui, &mut self.st, &mut self.env, stage, pen);
+            self.page_head(ui, stage);
+            self.page_fade(ui, stage);
+        } else {
+            self.commit_title();
+            self.stage = Rect::NOTHING;
+            self.welcome(ui, main_r);
         }
     }
 
@@ -1373,184 +1641,18 @@ impl ShellApp for App {
         }
         let focus = self.st.focus && self.st.doc.is_some();
 
-        // Menüband
-        let ribbon_h = if focus {
-            0.0
-        } else if self.st.ribbon_collapsed { ribbon::TABS_H + 1.0 } else { ribbon::TABS_H + ribbon::BAR_H + 2.0 };
-        let ribbon_r = Rect::from_min_size(full.min, vec2(full.width(), ribbon_h));
-        let body = Rect::from_min_max(pos2(full.left(), ribbon_r.bottom()), full.max);
-
-        // Spalten
-        let mut x = body.left();
-        let pane = |id: &str, collapsed: bool, width: f32| -> (f32, bool) {
-            let t = ui.ctx().animate_bool_with_time(egui::Id::unique(id), collapsed, 0.18);
-            let e = t * t * (3.0 - 2.0 * t);
-            (width + (26.0 - width) * e, t >= 1.0)
-        };
-        let (nb_anim, nb_strip) = pane("nb-anim", self.st.nb_collapsed, self.st.nb_width);
-        let (pg_anim, pg_strip) = pane("pg-anim", self.st.pages_collapsed, self.st.pages_width);
-        // Wird es eng, gibt zuerst der Assistent nach, dann die Spalten links: die Seite soll
-        // sichtbar bleiben. Die gemerkten Breiten ändern sich dabei nicht.
-        let (mut nb_w, mut pg_w) = if focus { (0.0, 0.0) } else { (nb_anim, pg_anim) };
-        let room = (body.width() - MIN_MAIN_W).max(0.0);
-        let ai_w = if self.st.ai_open { self.st.ai_width.min((room - nb_w - pg_w).max(AI_MIN_W)) } else { 0.0 };
-        if nb_w + pg_w + ai_w > room && nb_w + pg_w > 0.0 {
-            let f = ((room - ai_w) / (nb_w + pg_w)).clamp(0.0, 1.0);
-            if !nb_strip {
-                nb_w = (nb_w * f).max(MIN_PANE_W.min(nb_w));
-            }
-            if !pg_strip {
-                pg_w = (pg_w * f).max(MIN_PANE_W.min(pg_w));
-            }
-        }
-        let nb_r = Rect::from_min_max(pos2(x, body.top()), pos2(x + nb_w, body.bottom()));
-        x = nb_r.right() + if nb_strip || focus { 0.0 } else { 2.0 };
-        let pg_r = Rect::from_min_max(pos2(x, body.top()), pos2(x + pg_w, body.bottom()));
-        x = pg_r.right() + if pg_strip || focus { 0.0 } else { 2.0 };
-        let ai_r = Rect::from_min_max(pos2(body.right() - ai_w, body.top()), body.max);
-        let main_r = Rect::from_min_max(pos2(x, body.top()), pos2(ai_r.left() - if self.st.ai_open { 2.0 } else { 0.0 }, body.bottom()));
-
-        // Geteilte Ansicht: rechts neben der Seite eine Anlage (nur bei genug Platz).
-        let full_main_w = main_r.width();
-        let (main_r, split_r) = if self.split.is_open() && !focus && full_main_w > 640.0 {
-            let w = (full_main_w * self.split.frac).clamp(280.0, full_main_w - 320.0);
-            (
-                Rect::from_min_max(main_r.min, pos2(main_r.right() - w - 4.0, main_r.bottom())),
-                Some(Rect::from_min_max(pos2(main_r.right() - w, main_r.top()), main_r.max)),
-            )
+        self.env.compact = compact::touch() && full.width() < compact::BREAKPOINT;
+        let activated = self.env.activated.take();
+        let loading = self.st.loading() || (self.st.shown_file().is_some() && self.st.doc.is_none());
+        self.compact.follow(self.st.active_section.as_deref(), self.st.current_file.as_deref(), activated, loading);
+        if self.env.compact && !focus {
+            self.compact_layout(ui, full, pen);
         } else {
-            (main_r, None)
-        };
-
-        self.env.popup_closed_this_frame = false;
-
-        // Hauptbereich zuerst (unterste Ebene), damit die Spalten darüber liegen.
-        if self.st.doc.is_some() {
-            // Seitenkopf: belegt oben auf der Seite Platz und scrollt mit (Viewport darf bis head_h).
-            let want = if focus { 0.0 } else { PAGE_HEAD_H };
-            if want != self.st.head_h {
-                let d = (want - self.st.head_h) * self.st.viewport.zoom;
-                self.st.head_h = want;
-                let v = self.st.viewport;
-                self.st.set_viewport(Viewport { ty: v.ty + d, ..v });
-            }
-            let nh = self.notice(ui, main_r);
-            let stage = Rect::from_min_max(pos2(main_r.left(), main_r.top() + nh), main_r.max);
-            self.stage = stage;
-            // Nur Titel und Datum selbst sperren; daneben darf man im Kopf schreiben und zeichnen.
-            let v = self.st.viewport;
-            let z = v.zoom as f32;
-            self.canvas.blocked = (self.st.head_h > 0.0).then(|| {
-                let origin = stage.min + vec2(v.tx as f32, v.ty as f32 - self.st.head_h as f32 * z);
-                Rect::from_min_size(origin + vec2(20.0, 12.0) * z, vec2(self.title_w + 16.0, 66.0) * z)
-            });
-            self.canvas.show(ui, &mut self.st, &mut self.env, stage, pen);
-            self.page_head(ui, stage);
-            self.page_fade(ui, stage);
-        } else {
-            self.commit_title();
-            self.stage = Rect::NOTHING;
-            self.welcome(ui, main_r);
-        }
-
-        if let Some(sr) = split_r {
-            let act = self.split.show(ui, &p, &self.st.vault, self.st.dark, sr);
-            if let Some(nw) = widgets::pane_handle(ui, &p, sr.left() - 2.0, sr.top(), sr.bottom(), sr.width(), 280.0, full_main_w - 320.0, true, "split-h") {
-                self.split.frac = nw / full_main_w;
-            }
-            match act {
-                splitview::Action::Close => self.split.close(),
-                splitview::Action::External => {
-                    if let Some((section, asset, name)) = self.split.current() {
-                        self.open_attachment_in(section, asset, name);
-                    }
-                }
-                splitview::Action::None => {}
-            }
-        }
-
-        // Notizbücher
-        if focus {
-            // ausgeblendet
-        } else if nb_strip {
-            if collapsed_strip(ui, &p, nb_r, "Notizbücher", false, "nb-strip").clicked() {
-                self.st.nb_collapsed = false;
-                self.st.save_layout();
-            }
-        } else {
-            let mut collapse = false;
-            self.rail.show(ui, &mut self.st, &mut self.env, nb_r, &mut collapse);
-            vline(ui.painter(), nb_r.right(), body.top(), body.bottom(), 1.0, p.divider_soft);
-            if let Some(w) = pane_handle(ui, &p, nb_r.right() + 1.0, body.top(), body.bottom(), self.st.nb_width, 170.0, 420.0, false, "nb-handle") {
-                self.st.nb_width = w;
-            }
-            if ui.input(|i| i.pointer.any_released()) {
-                self.st.save_layout();
-            }
-            if collapse {
-                self.st.nb_collapsed = true;
-                self.st.save_layout();
-            }
-        }
-        // Seiten
-        if focus {
-            // ausgeblendet
-        } else if pg_strip {
-            if collapsed_strip(ui, &p, pg_r, "Seiten", false, "pages-strip").clicked() {
-                self.st.pages_collapsed = false;
-                self.st.save_layout();
-            }
-        } else {
-            let mut collapse = false;
-            self.pages.show(ui, &mut self.st, &mut self.env, pg_r, &mut collapse);
-            vline(ui.painter(), pg_r.right(), body.top(), body.bottom(), 1.0, p.divider_soft);
-            if let Some(w) = pane_handle(ui, &p, pg_r.right() + 1.0, body.top(), body.bottom(), self.st.pages_width, 190.0, 420.0, false, "pg-handle") {
-                self.st.pages_width = w;
-            }
-            if collapse {
-                self.st.pages_collapsed = true;
-                self.st.save_layout();
-            }
-        }
-        if self.env.drag_page_release {
-            self.env.drag_page = None;
-            self.env.drag_page_release = false;
-        }
-        // Assistent
-        if let Some(t) = self.env.ai_compose.take() {
-            self.ai.compose(&mut self.st, &t);
-        }
-        if let Some(t) = self.env.ai_quick.take() {
-            self.ai.quick(&mut self.st, ui.ctx(), &t);
-        }
-        if self.st.ai_open {
-            vline(ui.painter(), ai_r.left() - 2.0, body.top(), body.bottom(), 1.0, p.divider_soft);
-            let mut collapse = false;
-            self.ai.show(ui, &mut self.st, &mut self.env, ai_r, &mut collapse);
-            if collapse {
-                self.st.ai_open = false;
-                self.st.save_layout();
-            }
-            if let Some(w) = pane_handle(ui, &p, ai_r.left() - 1.0, body.top(), body.bottom(), self.st.ai_width, 260.0, 620.0, true, "ai-handle") {
-                self.st.ai_width = w;
-            }
-        } else {
-            // Geöffnet wird der Assistent über den Knopf rechts in der Werkzeugzeile.
-            self.ai.hidden();
-        }
-
-        // Menüband zuletzt (Popups liegen darüber); im Tablet-Modus die schwebende Leiste
-        if focus {
-            if island::show(ui, &mut self.st, &mut self.env, main_r).exit {
-                self.st.focus = false;
-                out.fullscreen = Some(false);
-            }
-        } else {
-            self.ribbon.show(ui, &mut self.st, &mut self.env, ribbon_r);
+            self.wide_layout(ui, full, focus, pen, out);
         }
 
         if self.st.backstage.is_some() {
-            self.backstage.show(ui, &mut self.st, &mut self.env, body);
+            self.backstage.show(ui, &mut self.st, &mut self.env, full);
         }
         if let Some((file, title)) = self.env.show_history.take() {
             self.history = Some(history::HistoryDialog::open(&mut self.st, file, title));
@@ -1710,7 +1812,8 @@ impl ShellApp for App {
             self.split.close();
         } else if self.st.tool != Tool::Select {
             self.st.set_tool(Tool::Select);
-        } else {
+        } else if self.env.compact && self.ribbon.compact_close_search() {
+        } else if !(self.env.compact && self.compact.back()) {
             return false;
         }
         self.ctx.request_repaint();

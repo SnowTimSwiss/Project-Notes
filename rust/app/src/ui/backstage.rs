@@ -60,6 +60,14 @@ const PRESETS: [Preset; 4] = [
     },
 ];
 
+const PANELS: [(Backstage, &str, &str); 5] = [
+    (Backstage::Info, "Info", "Informationen"),
+    (Backstage::Spaces, "Folder", "Speicherorte"),
+    (Backstage::Assistant, "Spark", "Assistent"),
+    (Backstage::Pen, "Pen", "Stift"),
+    (Backstage::Shortcuts, "BulletList", "Tastenkürzel"),
+];
+
 #[derive(Default)]
 pub struct BackstageView {
     renaming: Option<(String, String)>,
@@ -162,7 +170,7 @@ fn card<R>(ui: &mut Ui, p: &theme::Palette, add: impl FnOnce(&mut Ui) -> R) -> R
         .stroke(egui::Stroke::new(1.0, p.divider_soft))
         .inner_margin(egui::Margin { left: 18, right: 18, top: 16, bottom: 16 })
         .show(ui, |ui| {
-            ui.set_width(640.0 - 36.0 - 2.0);
+            ui.set_width((ui.available_width() - 2.0).min(640.0 - 36.0 - 2.0).max(100.0));
             add(ui)
         })
         .inner
@@ -178,8 +186,9 @@ fn card_head(ui: &mut Ui, env: &mut Env, icon: &'static str, label: &str) {
 
 fn facts(ui: &mut Ui, p: &theme::Palette, rows: &[(String, String)], dt_bold: bool) {
     for (k, v) in rows {
-        ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = 12.0;
+        let stacked = ui.available_width() < 380.0;
+        ui.with_layout(if stacked { egui::Layout::top_down(egui::Align::LEFT) } else { egui::Layout::left_to_right(egui::Align::TOP) }, |ui| {
+            ui.spacing_mut().item_spacing = vec2(12.0, 2.0);
             let (r, _) = ui.allocate_exact_size(vec2(150.0, 18.0), egui::Sense::hover());
             let font = if dt_bold { theme::bold(13.0) } else { theme::body(13.0) };
             let c = if dt_bold { p.text } else { p.dim };
@@ -207,17 +216,44 @@ fn primary(ui: &mut Ui, p: &theme::Palette, label: &str) -> bool {
 }
 
 impl BackstageView {
-    pub fn show(&mut self, ui: &mut Ui, st: &mut State, env: &mut Env, _body: Rect) {
+    /// Schmal: Zurück oben, darunter die Bereiche als umbrechende Reihe.
+    fn compact_nav(&mut self, ui: &mut Ui, st: &mut State, env: &mut Env, painter: &egui::Painter, rect: Rect, panel: Backstage) -> Rect {
         let p = env.pal.clone();
-        let full = ui.ctx().content_rect();
-        let panel = st.backstage.unwrap_or(Backstage::Info);
-        egui::Area::new(egui::Id::unique("backstage")).order(egui::Order::Middle).fixed_pos(full.min).show(ui.ctx(), |ui| {
-            let (rect, _) = ui.allocate_exact_size(full.size(), egui::Sense::click());
-            let painter = ui.painter().clone();
-            painter.rect_filled(rect, 0.0, p.bg);
+        let back = Rect::from_min_size(rect.min + vec2(6.0, 6.0), vec2(44.0, 44.0));
+        let r = hit(ui, back, "bs-back");
+        env.icons.paint(painter, "ArrowLeft", back.center(), 20.0, p.text);
+        if r.clicked() {
+            st.backstage = None;
+        }
+        text(ui, painter, pos2(back.right() + 6.0, back.center().y), Align2::LEFT_CENTER, "Einstellungen", theme::semibold(16.0), p.text);
+        let (mut x, mut y) = (rect.left() + 12.0, back.bottom() + 6.0);
+        for (b, _, label) in PANELS {
+            let font = theme::semibold(13.0);
+            let w = super::widgets::text_width(ui, label, font.clone()) + 28.0;
+            if x + w > rect.right() - 12.0 {
+                x = rect.left() + 12.0;
+                y += 40.0;
+            }
+            let chip = Rect::from_min_size(pos2(x, y), vec2(w, 34.0));
+            let resp = hit(ui, chip, ("bs-nav", label));
+            let active = panel == b;
+            painter.rect_filled(chip, 17.0, if active { p.accent_tint } else { theme::side_bg(&p) });
+            text(ui, painter, chip.center(), Align2::CENTER_CENTER, label, font, if active { p.accent } else { p.text });
+            if resp.clicked() {
+                st.backstage = Some(b);
+            }
+            x = chip.right() + 8.0;
+        }
+        let y = y + 44.0;
+        super::widgets::hline(painter, rect.left(), rect.right(), y, 1.0, p.divider_soft);
+        Rect::from_min_max(pos2(rect.left(), y), rect.max)
+    }
+
+    fn wide_nav(&mut self, ui: &mut Ui, st: &mut State, env: &mut Env, painter: &egui::Painter, rect: Rect, panel: Backstage) -> Rect {
+        let p = env.pal.clone();
             let nav = Rect::from_min_size(rect.min, vec2(236.0, rect.height()));
             painter.rect_filled(nav, 0.0, theme::side_bg(&p));
-            super::widgets::vline(&painter, nav.right(), nav.top(), nav.bottom(), 1.0, p.divider_soft);
+            super::widgets::vline(painter, nav.right(), nav.top(), nav.bottom(), 1.0, p.divider_soft);
             // Zurück
             let back = Rect::from_min_size(pos2(nav.left() + 10.0, nav.top() + 14.0), vec2(nav.width() - 20.0, 34.0));
             let r = hit(ui, back, "bs-back").tip("Zurück (Esc)");
@@ -225,19 +261,13 @@ impl BackstageView {
                 painter.rect_filled(back, 7.0, p.hover);
             }
             let bc = if r.hovered() { p.text } else { p.dim };
-            env.icons.paint(&painter, "ArrowLeft", pos2(back.left() + 10.0 + 8.0, back.center().y), 16.0, bc);
-            text(ui, &painter, pos2(back.left() + 36.0, back.center().y), Align2::LEFT_CENTER, "Zurück zur Seite", theme::body(13.0), bc);
+            env.icons.paint(painter, "ArrowLeft", pos2(back.left() + 10.0 + 8.0, back.center().y), 16.0, bc);
+            text(ui, painter, pos2(back.left() + 36.0, back.center().y), Align2::LEFT_CENTER, "Zurück zur Seite", theme::body(13.0), bc);
             if r.clicked() {
                 st.backstage = None;
             }
             let mut y = back.bottom() + 14.0;
-            for (b, icon, label) in [
-                (Backstage::Info, "Info", "Informationen"),
-                (Backstage::Spaces, "Folder", "Speicherorte"),
-                (Backstage::Assistant, "Spark", "Assistent"),
-                (Backstage::Pen, "Pen", "Stift"),
-                (Backstage::Shortcuts, "BulletList", "Tastenkürzel"),
-            ] {
+            for (b, icon, label) in PANELS {
                 let row = Rect::from_min_size(pos2(nav.left() + 10.0, y), vec2(nav.width() - 20.0, 36.0));
                 let resp = hit(ui, row, ("bs-nav", label));
                 let active = panel == b;
@@ -247,9 +277,9 @@ impl BackstageView {
                 } else if resp.hovered() {
                     painter.rect_filled(row, 7.0, p.hover);
                 }
-                env.icons.paint(&painter, icon, pos2(row.left() + 10.0 + 8.0, row.center().y), 16.0, fg);
+                env.icons.paint(painter, icon, pos2(row.left() + 10.0 + 8.0, row.center().y), 16.0, fg);
                 let font = if active { theme::semibold(13.5) } else { theme::body(13.5) };
-                text(ui, &painter, pos2(row.left() + 36.0, row.center().y), Align2::LEFT_CENTER, label, font, fg);
+                text(ui, painter, pos2(row.left() + 36.0, row.center().y), Align2::LEFT_CENTER, label, font, fg);
                 if resp.clicked() {
                     st.backstage = Some(b);
                 }
@@ -262,15 +292,31 @@ impl BackstageView {
                 painter.rect_filled(save.shrink2(vec2(10.0, 0.0)), 7.0, p.hover);
             }
             let sc = if st.dirty { p.text } else { p.dim };
-            text(ui, &painter, pos2(save.left() + 20.0, save.center().y), Align2::LEFT_CENTER, if st.dirty { "Jetzt speichern" } else { "Gespeichert" }, theme::body(13.5), sc);
+            text(ui, painter, pos2(save.left() + 20.0, save.center().y), Align2::LEFT_CENTER, if st.dirty { "Jetzt speichern" } else { "Gespeichert" }, theme::body(13.5), sc);
             if sresp.clicked() && st.dirty {
                 st.save();
             }
-            text_spaced(ui, &painter, pos2(nav.left() + 20.0, save.top() - 12.0 - 8.0), Align2::LEFT_CENTER, concat!("Project Notes v", env!("CARGO_PKG_VERSION")), theme::body(11.5), p.dim, 0.02);
+            text_spaced(ui, painter, pos2(nav.left() + 20.0, save.top() - 12.0 - 8.0), Align2::LEFT_CENTER, concat!("Project Notes v", env!("CARGO_PKG_VERSION")), theme::body(11.5), p.dim, 0.02);
+        Rect::from_min_max(pos2(nav.right(), rect.top()), rect.max)
+    }
+
+    pub fn show(&mut self, ui: &mut Ui, st: &mut State, env: &mut Env, _body: Rect) {
+        let p = env.pal.clone();
+        let full = ui.ctx().content_rect();
+        let panel = st.backstage.unwrap_or(Backstage::Info);
+        egui::Area::new(egui::Id::unique("backstage")).order(egui::Order::Middle).fixed_pos(full.min).show(ui.ctx(), |ui| {
+            let (rect, _) = ui.allocate_exact_size(full.size(), egui::Sense::click());
+            let painter = ui.painter().clone();
+            painter.rect_filled(rect, 0.0, p.bg);
+            let narrow = rect.width() < super::compact::BREAKPOINT;
+            let body = if narrow {
+                self.compact_nav(ui, st, env, &painter, rect, panel)
+            } else {
+                self.wide_nav(ui, st, env, &painter, rect, panel)
+            };
 
             // Inhalt
-            let body = Rect::from_min_max(pos2(nav.right(), rect.top()), rect.max);
-            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body.shrink2(vec2(42.0, 34.0))));
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body.shrink2(if narrow { vec2(14.0, 16.0) } else { vec2(42.0, 34.0) })));
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(&mut child, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 let title = match panel {

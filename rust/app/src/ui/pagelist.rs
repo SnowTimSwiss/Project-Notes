@@ -7,7 +7,9 @@ use super::{theme, Env};
 use egui::{pos2, Align2, Rect, Sense, Ui};
 
 pub const HEADER_H: f32 = 58.0;
-const ROW_H: f32 = 36.0;
+fn row_h() -> f32 {
+    if super::compact::touch() { 48.0 } else { 36.0 }
+}
 
 #[derive(Default)]
 pub struct PageList {
@@ -56,15 +58,17 @@ impl PageList {
         let g = galley_elided_raw(ui, &title, theme::semibold(15.0), p.text, head.right() - 16.0 - cw - 10.0 - tx);
         put(&painter, g, pos2(tx, line), Align2::LEFT_CENTER);
         text(ui, &painter, pos2(head.right() - 14.0, line), Align2::RIGHT_CENTER, &count_s, theme::body(12.0), p.dim);
-        let chevron_y = if trail.is_empty() { head.center().y - 14.0 } else { head.top() + 17.0 };
-        let cb = Rect::from_center_size(pos2(head.right() - 22.0, chevron_y), egui::vec2(24.0, 22.0));
-        let cresp = hit(ui, cb, "pages-collapse").tip("Seiten einklappen");
-        if cresp.hovered() {
-            painter.rect_filled(cb, 6.0, p.hover_strong);
-        }
-        double_chevron(&painter, cb.center(), true, if cresp.hovered() { p.text } else { p.dim });
-        if cresp.clicked() {
-            *collapse = true;
+        if !env.compact {
+            let chevron_y = if trail.is_empty() { head.center().y - 14.0 } else { head.top() + 17.0 };
+            let cb = Rect::from_center_size(pos2(head.right() - 22.0, chevron_y), egui::vec2(24.0, 22.0));
+            let cresp = hit(ui, cb, "pages-collapse").tip("Seiten einklappen");
+            if cresp.hovered() {
+                painter.rect_filled(cb, 6.0, p.hover_strong);
+            }
+            double_chevron(&painter, cb.center(), true, if cresp.hovered() { p.text } else { p.dim });
+            if cresp.clicked() {
+                *collapse = true;
+            }
         }
         hline(&painter, rect.left(), rect.right(), head.bottom() - 1.0, 1.0, p.divider_soft);
 
@@ -101,7 +105,7 @@ impl PageList {
         if section.pages.is_empty() {
             text(ui, &lp, pos2(list.left() + 12.0, list.top() + 14.0), Align2::LEFT_TOP, "Noch keine Seite in diesem Abschnitt.", theme::body(13.0), p.dim);
         }
-        let content_h = section.pages.len() as f32 * ROW_H + 12.0;
+        let content_h = section.pages.len() as f32 * row_h() + 12.0;
         let max_scroll = (content_h - list.height()).max(0.0);
         if ui.rect_contains_pointer(list) {
             let d = ui.input(|i| i.smooth_scroll_delta.y);
@@ -126,9 +130,9 @@ impl PageList {
         let slot = lp.add(egui::Shape::Noop);
         let mut selected = None;
         for pg in &section.pages {
-            let row = Rect::from_min_max(pos2(list.left() + 8.0, y + 1.0), pos2(list.right() - 8.0, y + ROW_H - 1.0));
-            self.dnd.record(&section.path, &pg.file, y, ROW_H);
-            y += ROW_H;
+            let row = Rect::from_min_max(pos2(list.left() + 8.0, y + 1.0), pos2(list.right() - 8.0, y + row_h() - 1.0));
+            self.dnd.record(&section.path, &pg.file, y, row_h());
+            y += row_h();
             // Beim Ziehen rücken die anderen Seiten zur Seite; die gezogene hinterlässt eine Lücke.
             let shift = if ui.rect_contains_pointer(list) || self.dnd.drag.is_none() { self.dnd.shift(ui.ctx(), &section.path, &pg.file, pointer) } else { self.dnd.shift(ui.ctx(), &section.path, &pg.file, None) };
             let row = row.translate(egui::vec2(0.0, shift));
@@ -225,8 +229,12 @@ impl PageList {
 
         for a in actions {
             match a {
-                Action::Open(f) => st.open_page_fast(&f),
+                Action::Open(f) => {
+                    env.activated = Some(super::compact::Activated::Page);
+                    st.open_page_fast(&f)
+                }
                 Action::Add => {
+                    env.activated = Some(super::compact::Activated::Page);
                     let order: Vec<String> = section.pages.iter().map(|p| p.file.clone()).collect();
                     let at = st.current_file.as_ref().and_then(|c| order.iter().position(|f| f == c));
                     if let Some(file) = st.vault.create_page(&section.path, "Neue Seite").ok() {
