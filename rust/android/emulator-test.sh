@@ -13,6 +13,7 @@ shot() { sleep "${2:-3}"; adb exec-out screencap -p > "$OUT/$1.png"; }
 tap() { adb shell input tap $(( $1 * SCALE )) $(( ($2 + BAR) * SCALE )); sleep 2; }
 page() { adb shell "run-as $ID cat '$NOTES/Willkommen.page.json'"; }
 alive() { [ -n "$(adb shell pidof $ID)" ]; }
+crashes() { adb logcat -d | grep -E -A6 "FATAL|panicked|Fatal signal|AndroidRuntime: .*Exception" | head -40 | grep . && FAILED=1; }
 
 adb install -r "$APK" >/dev/null
 adb shell settings put secure show_ime_with_hard_keyboard 1
@@ -39,12 +40,13 @@ for x in 0.50 0.25 0.70; do adb shell input tap "$(awk "BEGIN{print int($W*$x)}"
 shot handy-5-getippt 4
 check "handy: Bildschirmtastatur ändert den Text" '[ "$(page)" != "$before" ]'
 check "handy: läuft nach dem Tippen" alive
-adb shell input keyevent KEYCODE_BACK; sleep 2
+echo "Tastatur sichtbar: $(adb shell dumpsys input_method | grep -o -m1 'mInputShown=[a-z]*')"
+adb shell input keyevent KEYCODE_BACK; shot handy-5b-zurueck 3
 tap 33 128   # Fertig
 adb shell input stylus swipe 200 1400 900 1700 600; shot handy-6-stift
 check "handy: Stiftstrich gespeichert" 'adb shell "run-as $ID ls -R \"files/Notizen/Ausprobieren/Erste Schritte/.strokes\"" | grep -q json'
 check "handy: läuft am Ende" alive
-adb logcat -d | grep -E "FATAL|panicked|Fatal signal|AndroidRuntime: .*Exception" && FAILED=1
+crashes
 
 # Tablet quer: 1280 × 800 dp
 run tablet 2560 1600 320 2
@@ -54,6 +56,12 @@ check "tablet: läuft am Ende" alive
 # Drehen darf die App weder beenden noch neu starten.
 pid=$(adb shell pidof $ID); adb shell wm size 1600x2560; shot tablet-4-hochkant 6
 check "tablet: übersteht das Drehen" '[ "$(adb shell pidof $ID)" = "$pid" ]'
-adb logcat -d | grep -E "FATAL|panicked|Fatal signal|AndroidRuntime: .*Exception" && FAILED=1
+crashes
 adb shell wm size reset; adb shell wm density reset
+# Kleine Bilder ins Protokoll, falls man an die Artefakte nicht herankommt.
+if [ -n "${LOG_IMAGES:-}" ]; then
+    for f in "$OUT"/*.png; do
+        echo "IMG $(basename "$f" .png) $(convert "$f" -resize 400x400 -quality 55 jpg:- | base64 -w0)"
+    done
+fi
 exit $FAILED
