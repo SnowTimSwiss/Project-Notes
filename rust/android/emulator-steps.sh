@@ -4,6 +4,8 @@ data() { adb shell run-as $ID find . -name "$1" 2>/dev/null; }
 on_disk() { adb shell run-as $ID grep -rl "$1" . 2>/dev/null | grep -q .; }
 
 adb shell pm clear $ID >/dev/null
+# Androids einmaligen Vollbild-Hinweis unterdrücken: er würde alle weiteren Taps schlucken.
+adb shell settings put secure immersive_mode_confirmations confirmed
 screen 1080 2340 480
 check "handy: App ist zu sehen" front
 shot handy-01-einrichtung
@@ -30,7 +32,7 @@ tapb 135 22       # Zeichnen
 tapb 130 57       # Stift
 adb shell input stylus swipe $((60 * SCALE)) $((TOP + 420 * SCALE)) $((300 * SCALE)) $((TOP + 470 * SCALE)) 600
 shot handy-08-stift 3
-tapb 130 57       # zurück zum Zeiger
+key 4             # zurück zum Zeiger
 tapb 45 22        # Register Start
 tap 60 520        # weit unten schreiben: die Tastatur darf die Marke nicht verdecken
 type_text Unten

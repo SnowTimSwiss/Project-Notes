@@ -531,16 +531,21 @@ impl App {
     /// Bildschirmtastatur: beim Tippen (und wenn sie die Seite verkleinert) die Schreibmarke
     /// sichtbar halten. Wer nur verschiebt, wird nicht zurückgezogen.
     fn follow_caret(&mut self, ui: &Ui, stage: Rect) {
-        if !compact::touch() || self.st.editing_id.is_none() {
+        let Some(id) = self.st.editing_id.as_deref().filter(|_| compact::touch()) else {
             self.caret_seen = None;
             return;
-        }
-        let Some(caret) = ui.ctx().output(|o| o.ime.map(|i| i.cursor_rect)) else { return };
+        };
+        // Ohne Marke (Block ausserhalb des Sichtbaren wird nicht gezeichnet) zählt die Oberkante.
+        let fallback = self.st.doc.as_ref().and_then(|d| match d.element(id) {
+            Some(pn_core::types::PageElement::Text(t)) => Some(stage.top() + (self.st.viewport.ty + t.y * self.st.viewport.zoom) as f32 + 44.0),
+            _ => None,
+        });
+        let Some(bottom) = ui.ctx().output(|o| o.ime.map(|i| i.cursor_rect.bottom())).or(fallback) else { return };
         let now = (self.st.rev, stage.height());
         if self.caret_seen.replace(now) == Some(now) {
             return;
         }
-        let over = caret.bottom() + 12.0 - stage.bottom();
+        let over = bottom + 12.0 - stage.bottom();
         if over > 0.0 {
             let v = self.st.viewport;
             self.st.set_viewport(Viewport { ty: v.ty - over as f64, ..v });
