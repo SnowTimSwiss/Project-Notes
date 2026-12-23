@@ -461,6 +461,10 @@ impl BackstageView {
             }
             hint(ui, &p, "Beide Optionen findest du auch im Reiter „Zeichnen“. Die Formerkennung greift nur bei Strichen, die eindeutig einer Form entsprechen. Mit Strg+Z lässt sie sich rückgängig machen.");
         });
+        // Android liefert Stift und Radiererende selbst.
+        if cfg!(target_os = "android") {
+            return;
+        }
         ui.add_space(18.0);
         if self.pen_devices.is_none() {
             self.pen_devices = Some(crate::shell::pen_devices());

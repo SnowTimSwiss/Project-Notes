@@ -31,14 +31,14 @@ adb shell input stylus swipe $((60 * SCALE)) $((TOP + 420 * SCALE)) $((300 * SCA
 shot handy-07-stift 3
 tap 289 26        # Assistent
 shot handy-08-assistent
-key 4
+key 4; key 4      # Tastatur zu, Assistent zu
 tap 334 26        # Menü
 shot handy-09-menue
-tap 90 115        # dunkler Modus (dritte Zeile)
-shot handy-10-nach-menue
+key 4             # Menü zu
 check "handy: Text ist gespeichert" "on_disk Pythagoras"
-key 4; shot handy-11-zurueck-seiten
-key 4; shot handy-12-zurueck-notizbuecher
+key 4; shot handy-10-zurueck-1
+key 4; shot handy-11-zurueck-2
+key 4; shot handy-12-zurueck-3
 check "handy: App läuft noch" front
 
 screen 2560 1600 320

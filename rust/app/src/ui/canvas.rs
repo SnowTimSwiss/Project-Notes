@@ -209,6 +209,8 @@ pub struct Canvas {
     /// Touch: Beginn des laufenden Fingers und das letzte kurze Tippen (für Doppeltippen).
     touch_start: (f64, Pos2),
     last_tap: (f64, Pos2),
+    /// Ein Fingertipp, der als Klick weiterverarbeitet wird (nur Fingerbedienung).
+    tap_click: Option<PenEvent>,
     /// Angeklickter Link (öffnet die App).
     pub follow_link: Option<String>,
     /// Knöpfe unter Tabellen (Bildschirm, Tabellen-ID, Aktion 0–3), vom letzten Bild.
@@ -1533,7 +1535,9 @@ impl Canvas {
 
     fn handle_input(&mut self, ui: &mut Ui, st: &mut State, env: &mut Env, rect: Rect, pen: &[PenEvent]) {
         let layer = ui.layer_id();
-        for e in pen {
+        let mut queue: std::collections::VecDeque<PenEvent> = pen.iter().copied().collect();
+        while let Some(e) = queue.pop_front() {
+            let e = &e;
             let local = e.pos - rect.min;
             let (px, py) = st.viewport.to_page(local.x as f64, local.y as f64);
             match e.phase {
@@ -1596,6 +1600,11 @@ impl Canvas {
                             self.cancel(st);
                         } else {
                             self.finish(st, rect, e, px, py);
+                        }
+                        if let Some(tap) = self.tap_click.take() {
+                            let click = PenEvent { kind: PenKind::Mouse, button: PenButton::Primary, ..tap };
+                            queue.push_front(PenEvent { phase: PenPhase::Up, ..click });
+                            queue.push_front(PenEvent { phase: PenPhase::Down, ..click });
                         }
                     }
                 }
@@ -2469,6 +2478,18 @@ impl Canvas {
                         }
                     } else {
                         self.last_tap = (e.time, e.pos);
+                        // Am Handy und Tablet tippt man wie mit der Maus: in Text schreiben,
+                        // auf eine leere Stelle einen neuen Block. Ein Tipp daneben beendet
+                        // zuerst nur das Schreiben.
+                        if super::compact::touch() && st.tool == Tool::Select {
+                            let hit = st.doc.as_ref().and_then(|d| self.hit_element(d, px, py)).is_some();
+                            if !hit && st.editing_id.is_some() {
+                                st.editing_id = None;
+                                st.selection.clear();
+                            } else {
+                                self.tap_click = Some(*e);
+                            }
+                        }
                     }
                 }
             }
