@@ -55,9 +55,7 @@ adb shell am start -W -n $ID/.MainActivity >/dev/null; sleep 4
 check "handy: App läuft noch" front
 shot handy-15-wieder-da
 
-# "Teilen" aus einer anderen App: ein Bild kommt auf die offene Seite.
-tap 100 178       # Abschnitt
-tap 100 80        # erste Seite
+# "Teilen" aus einer anderen App (hier aus der Seitenliste): ein Bild kommt auf die offene Seite.
 adb shell screencap -p /sdcard/Pictures/geteilt.png
 adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Pictures/geteilt.png >/dev/null; sleep 5
 MEDIA=$(adb shell content query --uri content://media/external/images/media --projection _id:_display_name | grep geteilt.png | grep -oE "_id=[0-9]+" | cut -d= -f2 | head -1)

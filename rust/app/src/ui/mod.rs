@@ -1823,6 +1823,12 @@ impl ShellApp for App {
         self.pending_external.extend(archives);
         if !files.is_empty() {
             self.shared.extend(files);
+            // Am Handy zur offenen Seite wechseln, damit man sieht, wohin es geht.
+            if self.st.doc.is_some() {
+                self.compact.pane = compact::Pane::Page;
+                self.st.backstage = None;
+                self.st.ai_open = false;
+            }
             if self.st.shown_file().is_none() && !self.st.loading() {
                 self.st.set_notice("Öffne eine Seite, dann werden die geteilten Dateien dort eingefügt.", None);
             }
