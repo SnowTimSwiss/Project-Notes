@@ -279,6 +279,106 @@ fn kind_name(el: &PageElement) -> &'static str {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DiffKind {
+    Same,
+    Removed,
+    Added,
+}
+
+/// Vorher/Nachher eines Elements, Wort für Wort.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextDiff {
+    pub handle: String,
+    pub parts: Vec<(DiffKind, String)>,
+}
+
+/// Wörter samt folgendem Leerraum, damit Zeilenumbrüche erhalten bleiben.
+fn words(text: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    let mut space = false;
+    for (i, c) in text.char_indices() {
+        if space && !c.is_whitespace() {
+            out.push(&text[start..i]);
+            start = i;
+        }
+        space = c.is_whitespace();
+    }
+    if start < text.len() {
+        out.push(&text[start..]);
+    }
+    out
+}
+
+/// Längste gemeinsame Wortfolge; der Rest ist gestrichen oder neu.
+pub fn word_diff(before: &str, after: &str) -> Vec<(DiffKind, String)> {
+    let (a, b) = (words(before.trim()), words(after.trim()));
+    let mut out: Vec<(DiffKind, String)> = Vec::new();
+    let mut push = |kind: DiffKind, word: &str| match out.last_mut() {
+        Some((k, s)) if *k == kind => s.push_str(word),
+        _ => out.push((kind, word.to_string())),
+    };
+    let head = a.iter().zip(&b).take_while(|(x, y)| x.trim_end() == y.trim_end()).count();
+    let tail = a[head..].iter().rev().zip(b[head..].iter().rev()).take_while(|(x, y)| x.trim_end() == y.trim_end()).count();
+    let (am, bm) = (&a[head..a.len() - tail], &b[head..b.len() - tail]);
+    for w in &b[..head] {
+        push(DiffKind::Same, w);
+    }
+    // Sehr grosse Umbauten: alles alt, alles neu (die Tabelle würde sonst riesig).
+    if am.len() * bm.len() > 4_000_000 {
+        am.iter().for_each(|w| push(DiffKind::Removed, w));
+        bm.iter().for_each(|w| push(DiffKind::Added, w));
+    } else {
+        let n = bm.len() + 1;
+        let mut lcs = vec![0u32; (am.len() + 1) * n];
+        for i in (0..am.len()).rev() {
+            for j in (0..bm.len()).rev() {
+                lcs[i * n + j] = if am[i].trim_end() == bm[j].trim_end() { lcs[(i + 1) * n + j + 1] + 1 } else { lcs[(i + 1) * n + j].max(lcs[i * n + j + 1]) };
+            }
+        }
+        let (mut i, mut j) = (0, 0);
+        while i < am.len() || j < bm.len() {
+            if i < am.len() && j < bm.len() && am[i].trim_end() == bm[j].trim_end() {
+                push(DiffKind::Same, bm[j]);
+                (i, j) = (i + 1, j + 1);
+            } else if i < am.len() && (j == bm.len() || lcs[(i + 1) * n + j] >= lcs[i * n + j + 1]) {
+                push(DiffKind::Removed, am[i]);
+                i += 1;
+            } else {
+                push(DiffKind::Added, bm[j]);
+                j += 1;
+            }
+        }
+    }
+    for w in &b[b.len() - tail..] {
+        push(DiffKind::Same, w);
+    }
+    out
+}
+
+/// Was sich an Texten ändert oder wegfällt, in voller Länge.
+pub fn text_diffs(page: &Page, ops: &[Op]) -> Vec<TextDiff> {
+    let h = page_handles(page);
+    ops.iter()
+        .filter_map(|op| {
+            let (id, before, after) = match op {
+                Op::UpdEl { before, after } => {
+                    let current = page.elements.iter().find(|e| e.id() == after.id()).unwrap_or(before);
+                    (after.id(), element_text(current), element_text(after))
+                }
+                Op::DelEl(el) => (el.id(), element_text(el), String::new()),
+                _ => return None,
+            };
+            if before == after {
+                return None;
+            }
+            let handle = h.handle_of.get(id).cloned().unwrap_or_else(|| id.to_string());
+            Some(TextDiff { handle, parts: word_diff(&before, &after) })
+        })
+        .collect()
+}
+
 /// Die Änderungen in Worten, für die Bestätigung im Panel.
 pub fn describe_ops(page: &Page, ops: &[Op]) -> Vec<String> {
     let h = page_handles(page);
@@ -355,6 +455,15 @@ pub fn apply_ops(page: &Page, ops: &[Op]) -> Page {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn diff_marks_only_what_changed() {
+        use DiffKind::{Added, Removed, Same};
+        let d = word_diff("der alte Hund\nschläft", "der junge Hund\nschläft tief");
+        let d: Vec<_> = d.iter().map(|(k, s)| (*k, s.trim())).collect();
+        assert_eq!(d, [(Same, "der"), (Removed, "alte"), (Added, "junge"), (Same, "Hund\nschläft"), (Added, "tief")]);
+        assert_eq!(word_diff("a b", ""), [(Removed, "a b".to_string())]);
+    }
 
     fn page() -> Page {
         serde_json::from_value(json!({

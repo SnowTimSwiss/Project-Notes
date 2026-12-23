@@ -2,6 +2,7 @@
 //! Seite ändern, nachfragen, eine Seite öffnen. Der Agent läuft in einem eigenen Thread und
 //! wartet auf die Antwort; die App beantwortet die Anfragen in ihrem Bild-Takt.
 
+use super::ops::TextDiff;
 use crate::ui::doc::Op;
 use std::sync::mpsc::{channel, Sender};
 use std::sync::Arc;
@@ -30,7 +31,7 @@ pub enum BridgeReq {
     Context(Sender<EditorContext>),
     Raster { file: String, region: Option<Bbox>, ink_only: bool, max_edge: Option<f64>, reply: Sender<Result<String, String>> },
     RasterTiles { file: String, reply: Sender<Result<Vec<(Bbox, String)>, String>> },
-    Confirm { file: String, title: String, items: Vec<String>, ids: Vec<String>, reply: Sender<bool> },
+    Confirm { file: String, title: String, items: Vec<String>, diffs: Vec<TextDiff>, ids: Vec<String>, reply: Sender<bool> },
     EditOpenPage { file: String, ops: Vec<Op>, undo: bool, reply: Sender<bool> },
     OpenPage { file: String, reply: Sender<bool> },
     CurrentFile(Sender<Option<String>>),
@@ -61,8 +62,8 @@ impl Bridge {
     pub fn raster_tiles(&self, file: &str) -> Result<Vec<(Bbox, String)>, String> {
         self.ask(|reply| BridgeReq::RasterTiles { file: file.into(), reply })?
     }
-    pub fn confirm(&self, file: &str, title: &str, items: Vec<String>, ids: Vec<String>) -> Result<bool, String> {
-        self.ask(|reply| BridgeReq::Confirm { file: file.into(), title: title.into(), items, ids, reply })
+    pub fn confirm(&self, file: &str, title: &str, items: Vec<String>, diffs: Vec<TextDiff>, ids: Vec<String>) -> Result<bool, String> {
+        self.ask(|reply| BridgeReq::Confirm { file: file.into(), title: title.into(), items, diffs, ids, reply })
     }
     pub fn edit_open_page(&self, file: &str, ops: Vec<Op>, undo: bool) -> Result<bool, String> {
         self.ask(|reply| BridgeReq::EditOpenPage { file: file.into(), ops, undo, reply })

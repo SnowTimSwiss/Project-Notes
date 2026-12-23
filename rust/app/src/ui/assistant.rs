@@ -1,6 +1,7 @@
 //! Der Assistent als rechte Spalte (components/AiPanel.tsx + aiStore.ts) und die Fensterseite der
 //! Bridge (util/aiBridge.ts): rastern, die offene Seite ändern, nachfragen, Seiten öffnen.
 
+use crate::ai::ops::{DiffKind, TextDiff};
 use super::canvas::Canvas;
 use super::chatmd::{blocks_of, inline, Block, Style};
 use super::doc::{element_box, Doc};
@@ -76,6 +77,7 @@ struct Msg {
 struct Pending {
     title: String,
     items: Vec<String>,
+    diffs: Vec<TextDiff>,
     reply: Sender<bool>,
 }
 
@@ -389,7 +391,7 @@ impl Assistant {
                     );
                     let _ = reply.send(true);
                 }
-                BridgeReq::Confirm { file, title, items, ids, reply } => {
+                BridgeReq::Confirm { file, title, items, diffs, ids, reply } => {
                     if !st.settings.ui("aiConfirmEdits").and_then(|v| v.as_bool()).unwrap_or(true) {
                         let _ = reply.send(true);
                         continue;
@@ -401,7 +403,7 @@ impl Assistant {
                     }
                     self.resolve_confirm(false);
                     st.ai_open = true;
-                    self.pending = Some(Pending { title, items, reply });
+                    self.pending = Some(Pending { title, items, diffs, reply });
                 }
                 BridgeReq::Raster { file, region, ink_only, max_edge, reply } => {
                     self.rasters.push_back(RasterJob::new(file, region, ink_only, max_edge.unwrap_or(MAX_EDGE), false, RasterReply::One(reply)));
@@ -1024,6 +1026,25 @@ fn confirm_card(ui: &mut Ui, p: &Palette, pending: &Pending, actions: &mut Vec<A
             let more = crate::i18n::tr_fmt("… und {} weitere", &[&(pending.items.len() - 12).to_string()]);
             ui.label(egui::RichText::new(more).size(13.0).color(p.text));
         }
+        if !pending.diffs.is_empty() {
+            let id = ui.id().with("ai-diff");
+            let mut open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+            let label = if open { "Vorher/Nachher ausblenden" } else { "Vorher/Nachher anzeigen" };
+            ui.add_space(3.0);
+            if small_btn(ui, p, label, false, true) {
+                open = !open;
+                ui.data_mut(|d| d.insert_temp(id, open));
+            }
+            if open {
+                egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
+                    for diff in &pending.diffs {
+                        ui.add_space(4.0);
+                        ui.label(egui::RichText::new(&diff.handle).size(11.0).color(p.dim));
+                        ui.add(egui::Label::new(diff_job(p, &diff.parts)).wrap());
+                    }
+                });
+            }
+        }
         ui.add_space(5.0);
         ui.allocate_ui_with_layout(vec2(ui.available_width(), 26.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
@@ -1035,6 +1056,32 @@ fn confirm_card(ui: &mut Ui, p: &Palette, pending: &Pending, actions: &mut Vec<A
             }
         });
     });
+}
+
+/// Gestrichenes rot und durchgestrichen, Neues grün hinterlegt.
+fn diff_job(p: &Palette, parts: &[(DiffKind, String)]) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    let font = theme::body(13.0);
+    for (kind, text) in parts {
+        let mut format = egui::TextFormat { font_id: font.clone(), color: p.text, ..Default::default() };
+        match kind {
+            DiffKind::Same => {}
+            DiffKind::Removed => {
+                format.color = Color32::from_rgb(0xb4, 0x23, 0x18);
+                format.strikethrough = egui::Stroke::new(1.0, format.color);
+            }
+            DiffKind::Added => {
+                format.color = Color32::from_rgb(0x15, 0x80, 0x3d);
+                format.background = Color32::from_rgba_unmultiplied(0x15, 0x80, 0x3d, 36);
+            }
+        }
+        job.append(text, 0.0, format);
+        // Ohne Leerraum am Ende würden altes und neues Wort zusammenkleben.
+        if !text.ends_with(char::is_whitespace) {
+            job.append(" ", 0.0, egui::TextFormat { font_id: font.clone(), color: p.text, ..Default::default() });
+        }
+    }
+    job
 }
 
 /* ---------- Was der Benutzer vor sich hat (util/editorContext.ts) ---------- */

@@ -514,6 +514,8 @@ pub(super) static EN: &[(&str, &str)] = &[
     ("Damit findet die Suche auch Handgeschriebenes. Gearbeitet wird nur, wenn du eine halbe Minute nichts tust, Seite für Seite. „Automatisch“ nimmt ein Modell auf diesem Rechner, das Bilder lesen kann, und schickt nichts ins Netz.", "Search then finds handwriting too. It only works after half a minute without input, one page at a time. “Automatic” uses a model on this computer that can read images and sends nothing over the network."),
     ("Dieses Modell läuft in der Cloud. Wähle dafür das Profil ausdrücklich aus.", "This model runs in the cloud. Select the profile explicitly to use it."),
     ("Kein installiertes Modell kann Bilder lesen. Installiere eines, zum Beispiel mit `ollama pull gemma4`.", "No installed model can read images. Install one, for example with `ollama pull gemma4`."),
+    ("Vorher/Nachher anzeigen", "Show before/after"),
+    ("Vorher/Nachher ausblenden", "Hide before/after"),
 ];
 
 pub(super) static EN_TPL: &[(&str, &str)] = &[

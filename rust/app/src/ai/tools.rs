@@ -2,7 +2,7 @@
 
 use super::bridge::{Bbox, Bridge};
 use super::journal::{Change, Journal};
-use super::ops::{apply_ops, build_ops, describe_ops, is_destructive, num};
+use super::ops::{apply_ops, build_ops, describe_ops, text_diffs, is_destructive, num};
 use super::provider::{Cancel, ChatImage, ChatMessage, Provider, Role, ToolSpec};
 use crate::ui::doc::{element_box, Op};
 use base64::Engine;
@@ -218,7 +218,7 @@ fn apply_to_page(ctx: &Ctx, file: &str, loaded: &LoadedPage, ops: Vec<Op>, label
                 _ => None,
             })
             .collect();
-        let ok = ctx.bridge.confirm(file, &loaded.page.title, describe_ops(&loaded.page, &ops), ids)?;
+        let ok = ctx.bridge.confirm(file, &loaded.page.title, describe_ops(&loaded.page, &ops), text_diffs(&loaded.page, &ops), ids)?;
         if ctx.aborted() {
             return Err("Abgebrochen.".into());
         }
