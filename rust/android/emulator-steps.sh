@@ -63,7 +63,7 @@ adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:
 MEDIA=$(adb shell content query --uri content://media/external/images/media --projection _id:_display_name | grep geteilt.png | grep -oE "_id=[0-9]+" | cut -d= -f2 | head -1)
 adb shell am start -W -a android.intent.action.SEND -t image/png --grant-read-uri-permission --eu android.intent.extra.STREAM content://media/external/images/media/${MEDIA:-1} -n $ID/.MainActivity >/dev/null
 shot handy-16-geteilt 5
-check "handy: geteiltes Bild ist gespeichert" "[ -n \"\$(data '*.png')\" ]"
+check "handy: geteiltes Bild ist gespeichert" "adb shell run-as $ID find files -name '*.png' | grep -q png"
 
 screen 2560 1600 320
 check "tablet: App ist zu sehen" front
