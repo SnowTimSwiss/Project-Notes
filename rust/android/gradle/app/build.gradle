@@ -1,0 +1,23 @@
+plugins { id "com.android.application" }
+
+android {
+    namespace "ch.tim.projectnotes"
+    compileSdk 35
+    defaultConfig {
+        applicationId "ch.tim.projectnotes.prototype"
+        minSdk 29
+        targetSdk 35
+        versionCode 1
+        versionName "0.1"
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation "androidx.appcompat:appcompat:1.7.0"
+    // Muss zur Version passen, die android-activity erwartet.
+    implementation "androidx.games:games-activity:4.4.0"
+}

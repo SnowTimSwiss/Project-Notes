@@ -1,0 +1,5 @@
+/target
+/gradle/.gradle
+/gradle/build
+/gradle/app/build
+/gradle/app/src/main/jniLibs
