@@ -1080,6 +1080,11 @@ impl App {
         }
         self.tagspanel.forget();
         self.canvas.audio = None;
+        // Die Seitenansicht und der Verlauf zeigen Inhalt auch ohne offene Seite.
+        if self.split.current().is_some_and(|(section, _, _)| self.st.is_locked(&section)) {
+            self.split.close();
+        }
+        self.history = None;
         // Ein Textfeld der eben geschlossenen Seite darf nicht weiterleben.
         if self.st.editing_id.is_none() {
             self.canvas.editor = None;
