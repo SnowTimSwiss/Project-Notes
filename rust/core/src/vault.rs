@@ -1118,6 +1118,23 @@ mod tests {
     }
 
     #[test]
+    fn search_finds_chinese_japanese_and_korean() {
+        let root = tmp();
+        let mut v = Vault::new("dev");
+        v.configure_spaces(&[SpaceEntry { id: "S".into(), name: "x".into(), path: root.to_string_lossy().into() }]);
+        let nb = v.create_notebook("N", "S").unwrap();
+        let sec = v.create_section(&nb, "A").unwrap();
+        v.create_page(&sec, "中文标题 日本語の勉強 한글 공부").unwrap();
+        let tree = v.read_tree();
+        let mut cache = crate::search::SearchCache::default();
+        // Ohne Leerzeichen zwischen den Wörtern: auch ein Teil aus der Mitte muss treffen.
+        for query in ["标题", "の勉", "공부"] {
+            assert_eq!(cache.search(&v, &tree, query, None, None).len(), 1, "{query}");
+        }
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
     fn conflict_copy_on_foreign_change() {
         let root = tmp();
         let mut v = Vault::new("dev");

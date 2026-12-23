@@ -86,15 +86,22 @@ fn allowed_edits(token: &str) -> usize {
     }
 }
 
+/// Chinesische, japanische und koreanische Zeichen (Koreanisch nach `fold` als einzelne Jamo).
+fn is_cjk(c: char) -> bool {
+    matches!(c, '\u{1100}'..='\u{11ff}' | '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}' | '\u{f900}'..='\u{faff}' | '\u{20000}'..='\u{3ffff}')
+}
+
 fn match_token(token: &str, list: &[Word]) -> Option<(f64, usize)> {
     let mut best: Option<(f64, usize)> = None;
     let tlen = token.chars().count();
+    // Ohne Leerzeichen zwischen den Wörtern zählt auch ein kurzer Teil aus der Mitte.
+    let unspaced = token.chars().any(is_cjk);
     for w in list {
         let score = if w.folded == token {
             3.0
         } else if w.folded.starts_with(token) {
             2.0
-        } else if tlen >= 3 && w.folded.contains(token) {
+        } else if (tlen >= 3 || unspaced) && w.folded.contains(token) {
             1.0
         } else {
             continue;
