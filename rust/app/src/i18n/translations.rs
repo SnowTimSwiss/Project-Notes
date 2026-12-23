@@ -495,6 +495,9 @@ pub(super) static EN: &[(&str, &str)] = &[
     ("Das Notizbuch enthält noch nicht heruntergeladene Nextcloud-Dateien. Bitte warten, bis alles synchronisiert ist, und es dann erneut versuchen.", "The notebook contains Nextcloud files that are not downloaded yet. Please wait until everything has synced and try again."),
     ("Zurück (Esc)", "Back (Esc)"),
     ("Es läuft noch eine Aufnahme.\n\nBeim Schliessen geht sie verloren.", "A recording is still running.\n\nIt will be lost if you close."),
+    ("Standardschrift", "Default font"),
+    ("Serif", "Serif"),
+    ("Monospace", "Monospace"),
 ];
 
 pub(super) static EN_TPL: &[(&str, &str)] = &[

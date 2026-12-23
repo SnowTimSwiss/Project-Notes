@@ -38,10 +38,17 @@ use theme::Palette;
 use widgets::*;
 
 /// Befehl an den Texteditor (aus dem Menüband oder per Tastenkürzel).
+/// Kleinste Breiten, wenn das Fenster schmal ist: Seite, Assistent, linke Spalten.
+const MIN_MAIN_W: f32 = 280.0;
+const AI_MIN_W: f32 = 260.0;
+const MIN_PANE_W: f32 = 140.0;
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum FormatCmd {
     Block(&'static str),
     FontSize(u32),
+    /// Mitgelieferte Schrift; None = Standard.
+    Font(Option<&'static str>),
     StepSize(i32),
     Bold,
     Italic,
@@ -1198,13 +1205,24 @@ impl ShellApp for App {
         };
         let (nb_anim, nb_strip) = pane("nb-anim", self.st.nb_collapsed, self.st.nb_width);
         let (pg_anim, pg_strip) = pane("pg-anim", self.st.pages_collapsed, self.st.pages_width);
-        let nb_w = if focus { 0.0 } else { nb_anim };
+        // Wird es eng, gibt zuerst der Assistent nach, dann die Spalten links: die Seite soll
+        // sichtbar bleiben. Die gemerkten Breiten ändern sich dabei nicht.
+        let (mut nb_w, mut pg_w) = if focus { (0.0, 0.0) } else { (nb_anim, pg_anim) };
+        let room = (body.width() - MIN_MAIN_W).max(0.0);
+        let ai_w = if self.st.ai_open { self.st.ai_width.min((room - nb_w - pg_w).max(AI_MIN_W)) } else { 0.0 };
+        if nb_w + pg_w + ai_w > room && nb_w + pg_w > 0.0 {
+            let f = ((room - ai_w) / (nb_w + pg_w)).clamp(0.0, 1.0);
+            if !nb_strip {
+                nb_w = (nb_w * f).max(MIN_PANE_W.min(nb_w));
+            }
+            if !pg_strip {
+                pg_w = (pg_w * f).max(MIN_PANE_W.min(pg_w));
+            }
+        }
         let nb_r = Rect::from_min_max(pos2(x, body.top()), pos2(x + nb_w, body.bottom()));
         x = nb_r.right() + if nb_strip || focus { 0.0 } else { 2.0 };
-        let pg_w = if focus { 0.0 } else { pg_anim };
         let pg_r = Rect::from_min_max(pos2(x, body.top()), pos2(x + pg_w, body.bottom()));
         x = pg_r.right() + if pg_strip || focus { 0.0 } else { 2.0 };
-        let ai_w = if self.st.ai_open { self.st.ai_width } else { 0.0 };
         let ai_r = Rect::from_min_max(pos2(body.right() - ai_w, body.top()), body.max);
         let main_r = Rect::from_min_max(pos2(x, body.top()), pos2(ai_r.left() - if self.st.ai_open { 2.0 } else { 0.0 }, body.bottom()));
 

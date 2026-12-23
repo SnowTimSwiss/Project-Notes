@@ -550,6 +550,13 @@ impl Ribbon {
                     ui.close();
                 }
             }
+            super::rail::menu_sep(ui, &p);
+            for (label, font) in [("Standardschrift", None), ("Serif", Some("serif")), ("Monospace", Some("mono")), ("Handschrift", Some("hand"))] {
+                if menu_row(ui, &p, label, 130.0, 26.0, 13.0) {
+                    env.format = Some(FormatCmd::Font(font));
+                    ui.close();
+                }
+            }
         });
         let size_label = self.font_size.map(|s| s.to_string()).unwrap_or_else(|| "Grösse".into());
         let r = select_box(ui, &p, bar, "size", 86.0, &size_label, "Schriftgrösse");

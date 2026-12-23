@@ -1074,6 +1074,10 @@ impl Editor {
                 let none = c == "transparent" || c.is_empty();
                 self.set_inline(move |s| s.bg = if none { None } else { Some(c.clone()) });
             }
+            F::Font(f) => {
+                let f = *f;
+                self.set_inline(move |s| s.font = f);
+            }
             F::FontSize(px) => {
                 let px = *px as f32;
                 self.set_inline(move |s| s.size = Some(px));
