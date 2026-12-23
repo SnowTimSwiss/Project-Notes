@@ -80,6 +80,7 @@ pub struct BackstageView {
     /// Sekunden neu gelesen.
     trash: Option<(std::time::Instant, std::collections::HashMap<String, (usize, u64, bool)>)>,
     /// Beides wird im Hintergrund gelesen: auf Netzlaufwerken dauert es.
+    backup_pick: Option<std::sync::mpsc::Receiver<Option<std::path::PathBuf>>>,
     trash_job: Option<std::sync::mpsc::Receiver<std::collections::HashMap<String, (usize, u64, bool)>>>,
     activity_job: Option<std::sync::mpsc::Receiver<std::collections::HashMap<chrono::NaiveDate, u32>>>,
     /// Aktivität je Tag (Änderungen), alle paar Minuten neu gezählt.
@@ -530,6 +531,38 @@ impl BackstageView {
         if let Some(a) = action {
             a(st, env);
         }
+        ui.add_space(18.0);
+        self.backups(ui, st, env);
+    }
+
+    fn backups(&mut self, ui: &mut Ui, st: &mut State, env: &mut Env) {
+        let p = env.pal.clone();
+        if let Some(dir) = self.backup_pick.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            if let Some(dir) = dir {
+                st.settings.set_ui("backupDir", serde_json::json!(dir.to_string_lossy()));
+            }
+            self.backup_pick = None;
+        }
+        card(ui, &p, |ui| {
+            card_head(ui, env, "Folder", "Automatische Sicherungen");
+            let days = st.settings.ui("backupDays").and_then(|v| v.as_u64()).unwrap_or(0);
+            ui.horizontal(|ui| {
+                for (value, label) in [(0u64, "Aus"), (1, "Täglich"), (7, "Wöchentlich")] {
+                    if ui.radio(days == value, RichText::new(crate::i18n::tr(label).into_owned()).size(13.0).color(p.text)).clicked() {
+                        st.settings.set_ui("backupDays", serde_json::json!(value));
+                    }
+                }
+            });
+            ui.add_space(8.0);
+            let dir = super::backup_dir(&st.settings);
+            ui.add(egui::Label::new(RichText::new(dir.display().to_string()).size(12.0).color(p.text)).wrap());
+            ui.add_space(6.0);
+            if ghost(ui, &p, "Ordner wählen …") && self.backup_pick.is_none() {
+                let title = crate::i18n::tr("Ordner für Sicherungen wählen").into_owned();
+                self.backup_pick = Some(in_background(ui.ctx(), move || crate::dialogs::pick_directory(&title)));
+            }
+            hint(ui, &p, "Gesichert wird jeder erreichbare Speicherort als .projectnotes-Datei, während die App läuft. Die fünf neusten Sicherungen je Speicherort bleiben erhalten. Wiederherstellen kannst du sie oben mit „Importieren“.");
+        });
     }
 
     fn assistant(&mut self, ui: &mut Ui, st: &mut State, env: &mut Env) {

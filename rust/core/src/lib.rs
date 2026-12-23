@@ -7,6 +7,7 @@ pub mod localstorage;
 pub mod placeholders;
 pub mod ai;
 pub mod archive;
+pub mod backup;
 pub mod office;
 pub mod search;
 pub mod platform;

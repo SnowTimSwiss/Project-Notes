@@ -39,6 +39,19 @@ use widgets::*;
 
 /// Befehl an den Texteditor (aus dem Menüband oder per Tastenkürzel).
 /// Kleinste Breiten, wenn das Fenster schmal ist: Seite, Assistent, linke Spalten.
+const BACKUP_CHECK: std::time::Duration = std::time::Duration::from_secs(3600);
+
+/// Zielordner der automatischen Sicherungen. Ohne Wahl im Datenordner, also ausserhalb
+/// synchronisierter Ordner.
+pub fn backup_dir(settings: &pn_core::settings::Settings) -> std::path::PathBuf {
+    settings
+        .ui("backupDir")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(Into::into)
+        .unwrap_or_else(|| pn_core::platform::user_data_dir().join("backups"))
+}
+
 const MIN_MAIN_W: f32 = 280.0;
 const AI_MIN_W: f32 = 260.0;
 const MIN_PANE_W: f32 = 140.0;
@@ -131,6 +144,9 @@ pub struct App {
     import_prompt: Option<import::ImportPrompt>,
     /// Laufender Dateidialog („Datei einfügen“).
     jobs: Vec<Job>,
+    /// Laufende automatische Sicherung und wann zuletzt nachgesehen wurde.
+    backup: Option<std::sync::mpsc::Receiver<Result<usize, String>>>,
+    backup_checked: std::time::Instant,
     instance: Option<crate::instance::Instance>,
     pending_external: Vec<PathBuf>,
     /// Laufender PDF-Export.
@@ -205,6 +221,9 @@ impl App {
             history: None,
             import_prompt: None,
             jobs: Vec::new(),
+            backup: None,
+            // Erst eine Minute nach dem Start: der soll nicht warten müssen.
+            backup_checked: std::time::Instant::now() - BACKUP_CHECK + std::time::Duration::from_secs(60),
             instance: None,
             pending_external: Vec::new(),
             export: None,
@@ -959,6 +978,35 @@ impl App {
     }
 
     /// Ergebnisse von Dialogen und Hintergrundarbeit übernehmen.
+    /// Stündlich nachsehen, ob eine automatische Sicherung fällig ist.
+    fn poll_backup(&mut self) {
+        if let Some(rx) = &self.backup {
+            match rx.try_recv() {
+                Ok(Err(e)) => self.st.set_notice(&format!("Automatische Sicherung fehlgeschlagen: {e}"), None),
+                Err(std::sync::mpsc::TryRecvError::Empty) => return,
+                _ => {}
+            }
+            self.backup = None;
+        }
+        let days = self.st.settings.ui("backupDays").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+        if days == 0 || self.backup_checked.elapsed() < BACKUP_CHECK {
+            return;
+        }
+        self.backup_checked = std::time::Instant::now();
+        let dir = backup_dir(&self.st.settings);
+        let keep = self.st.settings.ui("backupKeep").and_then(|v| v.as_u64()).unwrap_or(5) as usize;
+        let vault = self.st.vault.reader();
+        let spaces = self.st.tree.spaces.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ctx = self.ctx.clone();
+        std::thread::spawn(move || {
+            let now = chrono::Local::now().naive_local();
+            let _ = tx.send(pn_core::backup::run_due(&vault, &spaces, &dir, days, keep, now).map_err(|e| e.to_string()));
+            ctx.request_repaint();
+        });
+        self.backup = Some(rx);
+    }
+
     fn poll_jobs(&mut self) {
         let jobs = std::mem::take(&mut self.jobs);
         for job in jobs {
@@ -1171,6 +1219,7 @@ impl ShellApp for App {
             }
         }
         self.poll_jobs();
+        self.poll_backup();
         self.run_export(ui, out);
         self.ai.poll(ui, &mut self.st, &mut self.env, out, self.stage);
         self.shortcuts(ui);

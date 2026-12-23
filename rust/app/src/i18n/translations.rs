@@ -498,6 +498,12 @@ pub(super) static EN: &[(&str, &str)] = &[
     ("Standardschrift", "Default font"),
     ("Serif", "Serif"),
     ("Monospace", "Monospace"),
+    ("Automatische Sicherungen", "Automatic backups"),
+    ("Aus", "Off"),
+    ("Täglich", "Daily"),
+    ("Wöchentlich", "Weekly"),
+    ("Ordner für Sicherungen wählen", "Choose a folder for backups"),
+    ("Gesichert wird jeder erreichbare Speicherort als .projectnotes-Datei, während die App läuft. Die fünf neusten Sicherungen je Speicherort bleiben erhalten. Wiederherstellen kannst du sie oben mit „Importieren“.", "Every reachable storage location is saved as a .projectnotes file while the app is running. The five newest backups per location are kept. Restore one with “Import” above."),
 ];
 
 pub(super) static EN_TPL: &[(&str, &str)] = &[
@@ -630,4 +636,5 @@ pub(super) static EN_TPL: &[(&str, &str)] = &[
     ("Ungültiger Pfad im Archiv: {}", "Invalid path in the archive: {}"),
     ("Eine Datei hat sich während des Exports geändert: {}", "A file changed during export: {}"),
     ("Nextcloud lädt die Datei noch herunter: {}", "Nextcloud is still downloading the file: {}"),
+    ("Automatische Sicherung fehlgeschlagen: {e}", "Automatic backup failed: {e}"),
 ];
