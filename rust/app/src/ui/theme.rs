@@ -228,7 +228,9 @@ fn system_fallbacks() -> Vec<&'static [u8]> {
     let mut out = Vec::new();
     #[cfg(target_os = "windows")]
     {
-        for f in ["seguisym.ttf", "segoeui.ttf", "msyh.ttc", "seguiemj.ttf"] {
+        // msyh hat Han und Kana, aber kein Hangul (malgun); meiryo springt für Kana ein, wenn die
+        // chinesischen Schriften fehlen.
+        for f in ["seguisym.ttf", "segoeui.ttf", "msyh.ttc", "malgun.ttf", "meiryo.ttc", "seguiemj.ttf"] {
             if let Some(b) = load(std::path::Path::new(&format!("C:\\Windows\\Fonts\\{f}"))) {
                 out.push(b);
             }
@@ -236,22 +238,33 @@ fn system_fallbacks() -> Vec<&'static [u8]> {
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        // Die drei Abfragen laufen gleichzeitig; jede startet fc-match einzeln.
+        // Die Abfragen laufen gleichzeitig; jede startet fc-match einzeln. Ohne „family“ zählt jede
+        // Antwort: Nicht jedes System hat Noto, aber meist irgendeine Schrift für die Sprache.
+        let queries: [(&str, Option<&str>); 5] = [
+            ("DejaVu Sans", Some("dejavu")),
+            ("Noto Sans Symbols2", Some("noto")),
+            ("Noto Sans CJK SC", Some("noto")),
+            (":lang=ja", None),
+            (":lang=ko", None),
+        ];
         let found: Vec<Option<String>> = std::thread::scope(|s| {
-            let hs: Vec<_> = ["DejaVu Sans", "Noto Sans Symbols2", "Noto Sans CJK SC"]
+            let hs: Vec<_> = queries
                 .into_iter()
-                .map(|pattern| {
+                .map(|(pattern, family)| {
                     s.spawn(move || {
                         let o = std::process::Command::new("fc-match").arg("-f").arg("%{file}").arg(pattern).output().ok()?;
                         let path = String::from_utf8_lossy(&o.stdout).to_string();
                         let lower = path.to_lowercase();
-                        let wanted = pattern.split(' ').next().unwrap_or("").to_lowercase();
-                        (lower.contains(&wanted) && (lower.ends_with(".ttf") || lower.ends_with(".otf") || lower.ends_with(".ttc"))).then_some(path)
+                        let wanted = family.is_none_or(|f| lower.contains(f));
+                        (wanted && (lower.ends_with(".ttf") || lower.ends_with(".otf") || lower.ends_with(".ttc"))).then_some(path)
                     })
                 })
                 .collect();
             hs.into_iter().map(|h| h.join().ok().flatten()).collect()
         });
+        let mut found = found;
+        let mut seen = std::collections::HashSet::new();
+        found.retain(|p| p.as_ref().is_some_and(|p| seen.insert(p.clone())));
         for path in found.into_iter().flatten() {
             if let Some(b) = load(std::path::Path::new(&path)) {
                 out.push(b);
@@ -267,11 +280,53 @@ const INTER_SEMIBOLD: &[u8] = include_bytes!("../../assets/fonts/Inter-SemiBold.
 const INTER_ITALIC: &[u8] = include_bytes!("../../assets/fonts/Inter-Italic.ttf");
 const INTER_BOLDITALIC: &[u8] = include_bytes!("../../assets/fonts/Inter-BoldItalic.ttf");
 
+/// Mitgelieferte Schriften, die man pro Textstelle wählen kann. Fest eingebaut, damit Text auf
+/// jedem Gerät gleich umbricht. Je Zeile: normal, fett, kursiv, fett-kursiv.
+const FACES: [(&str, [&str; 4], [&[u8]; 4]); 3] = [
+    (
+        "serif",
+        ["serif", "serif-b", "serif-i", "serif-bi"],
+        [
+            include_bytes!("../../assets/fonts/PTSerif-Regular.ttf"),
+            include_bytes!("../../assets/fonts/PTSerif-Bold.ttf"),
+            include_bytes!("../../assets/fonts/PTSerif-Italic.ttf"),
+            include_bytes!("../../assets/fonts/PTSerif-BoldItalic.ttf"),
+        ],
+    ),
+    (
+        "mono",
+        ["mono", "mono-b", "mono-i", "mono-bi"],
+        [
+            include_bytes!("../../assets/fonts/JetBrainsMono-Regular.ttf"),
+            include_bytes!("../../assets/fonts/JetBrainsMono-Bold.ttf"),
+            include_bytes!("../../assets/fonts/JetBrainsMono-Italic.ttf"),
+            include_bytes!("../../assets/fonts/JetBrainsMono-BoldItalic.ttf"),
+        ],
+    ),
+    // Die Handschrift gibt es nur in einem Schnitt.
+    ("hand", ["hand", "hand", "hand", "hand"], [include_bytes!("../../assets/fonts/PatrickHand-Regular.ttf"); 4]),
+];
+
+/// Familie für eine gewählte Schrift (`None` = Inter).
+pub fn face(font: Option<&str>, bold: bool, italic: bool) -> FontFamily {
+    let i = usize::from(bold) + 2 * usize::from(italic);
+    match FACES.iter().find(|f| Some(f.0) == font) {
+        Some(f) if f.0 == "mono" && i == 0 => FontFamily::Monospace,
+        Some(f) => FontFamily::Name(f.1[i].into()),
+        None => family(bold, italic),
+    }
+}
+
 /// Die eingebaute Schrift einer Familie (für den PDF-Export); `None` für unbekannte Familien.
 pub fn font_bytes(family: &FontFamily) -> Option<&'static [u8]> {
     Some(match family {
-        FontFamily::Proportional | FontFamily::Monospace => INTER_REGULAR,
+        FontFamily::Proportional => INTER_REGULAR,
+        FontFamily::Monospace => FACES[1].2[0],
         FontFamily::Name(n) => match n.as_ref() {
+            name if FACES.iter().any(|f| f.1.contains(&name)) => {
+                let f = FACES.iter().find(|f| f.1.contains(&name))?;
+                f.2[f.1.iter().position(|n| *n == name)?]
+            }
             BOLD => INTER_BOLD,
             SEMIBOLD => INTER_SEMIBOLD,
             ITALIC => INTER_ITALIC,
@@ -323,7 +378,18 @@ fn font_definitions(fallbacks: &[&'static [u8]]) -> FontDefinitions {
         v
     };
     fonts.families.insert(FontFamily::Proportional, chain("inter"));
-    fonts.families.insert(FontFamily::Monospace, chain("inter"));
+    for (_, names, bytes) in &FACES {
+        for (name, b) in names.iter().zip(bytes) {
+            add(&mut fonts, name, b);
+            // Zeichen, die der Schrift fehlen, kommen aus Inter und den Systemschriften.
+            let mut v = chain(name);
+            v.insert(1, "inter".into());
+            fonts.families.insert(FontFamily::Name((*name).into()), v);
+        }
+    }
+    let mut mono = chain("mono");
+    mono.insert(1, "inter".into());
+    fonts.families.insert(FontFamily::Monospace, mono);
     fonts.families.insert(FontFamily::Name(BOLD.into()), chain("inter-bold"));
     fonts.families.insert(FontFamily::Name(SEMIBOLD.into()), chain("inter-semibold"));
     fonts.families.insert(FontFamily::Name(ITALIC.into()), chain("inter-italic"));

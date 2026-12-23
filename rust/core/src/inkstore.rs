@@ -3,11 +3,20 @@
 //! ```text
 //! Abschnitt/Seite.page.json                              Text, Bilder, Formen … (klein)
 //! Abschnitt/.strokes/<Seiten-ID>/<ULID>-<Gerät>.json     je bis zu CHUNK_LIMIT Striche
+//! Abschnitt/.strokes/<Seiten-ID>/<Gerät>.deleted         Lösch-Markierungen dieses Geräts
 //! ```
 //!
 //! Jedes Gerät schreibt neue Striche nur in eigene Häppchen. Radieren/Verschieben ändert auch
 //! fremde Häppchen; hat sich eines seit dem Laden auf der Platte geändert, wird es neu gelesen und
 //! nur die eigenen Änderungen darauf angewendet.
+//!
+//! Legt der Sync-Dienst eine Konfliktkopie eines Häppchens an, steht derselbe Strich in zwei
+//! Dateien. Er wird nur einmal gezeigt, und Radieren/Verschieben trifft beide.
+//!
+//! Radiertes wird zusätzlich vermerkt, damit es nicht wiederkommt, wenn der Sync-Dienst später
+//! einen alten Stand des Häppchens bringt (offline auf zwei Geräten radiert). Jedes Gerät hängt nur
+//! an seine eigene Datei an: `- <Strich-ID> <Millisekunden>`, beim Wiederherstellen `+`. Je Strich
+//! gilt der neuste Eintrag. Ältere Fassungen der App kennen die Dateien nicht und ignorieren sie.
 
 use crate::fsutil::{mtime_ms, write_atomic};
 use crate::types::Stroke;
@@ -18,6 +27,7 @@ use std::sync::Mutex;
 
 pub const STROKES_DIR: &str = ".strokes";
 const CHUNK_LIMIT: usize = 250;
+const DELETED_EXT: &str = ".deleted";
 const CHUNK_VERSION: u32 = 1;
 const MAX_STATES: usize = 24;
 
@@ -34,8 +44,39 @@ struct Chunk {
     mtime_ms: Option<f64>,
 }
 
+/// Strich-ID → (Zeitpunkt, gelöscht?) des neusten Eintrags.
+type Marks = HashMap<String, (i64, bool)>;
+
+fn read_marks(path: &Path, into: &mut Marks) {
+    crate::placeholders::ensure_local(path, 10_000).ok();
+    let Ok(raw) = std::fs::read_to_string(path) else { return };
+    for line in raw.lines() {
+        let mut it = line.split(' ');
+        let (Some(op @ ("-" | "+")), Some(id), Some(at)) = (it.next(), it.next(), it.next().and_then(|t| t.parse::<i64>().ok())) else { continue };
+        let mark = (at, op == "-");
+        let entry = into.entry(id.to_string()).or_insert(mark);
+        *entry = (*entry).max(mark);
+    }
+}
+
+/// Hängt Einträge an die eigene Datei an. Sie sind neuer als alles bisher Bekannte, auch wenn die
+/// Uhr eines anderen Geräts vorgeht.
+fn add_marks(dir: &Path, device: &str, marks: &mut Marks, ids: &[String], deleted: bool) -> anyhow::Result<PathBuf> {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+    let path = dir.join(format!("{device}{DELETED_EXT}"));
+    let mut text = std::fs::read_to_string(&path).unwrap_or_default();
+    for id in ids {
+        let at = marks.get(id).map_or(now, |(t, _)| now.max(t + 1));
+        marks.insert(id.clone(), (at, deleted));
+        text.push_str(&format!("{} {id} {at}\n", if deleted { '-' } else { '+' }));
+    }
+    write_atomic(&path, &text)?;
+    Ok(path)
+}
+
 struct InkState {
     page: PathBuf,
+    marks: Marks,
     /// Nach Name sortiert — die Namen (ULIDs) bestimmen die Reihenfolge der Striche.
     chunks: BTreeMap<String, Chunk>,
     owner: HashMap<String, String>,
@@ -146,10 +187,14 @@ impl InkStore {
 
     fn load(&self, inner: &mut Inner, dir: &Path, page: &Path, inline: Vec<Stroke>) {
         let mut wanted: Vec<String> = Vec::new();
+        let mut marks = Marks::new();
         if let Ok(rd) = std::fs::read_dir(dir) {
             for e in rd.flatten() {
                 let n = e.file_name().to_string_lossy().to_string();
-                if is_chunk_name(&n) {
+                let plain = n.strip_suffix(".nextcloud").unwrap_or(&n);
+                if plain.ends_with(DELETED_EXT) {
+                    read_marks(&dir.join(plain), &mut marks);
+                } else if is_chunk_name(&n) {
                     wanted.push(n);
                 } else if let Some(stem) = n.strip_suffix(".nextcloud") {
                     if stem.ends_with(".json") {
@@ -162,6 +207,7 @@ impl InkStore {
         wanted.dedup();
         let mut state = InkState {
             page: page.to_path_buf(),
+            marks,
             chunks: BTreeMap::new(),
             owner: HashMap::new(),
             open: None,
@@ -198,9 +244,11 @@ impl InkStore {
 
     fn all(state: &InkState) -> Vec<Stroke> {
         let mut out = state.legacy.clone();
+        let mut seen = HashSet::new();
         for c in state.chunks.values() {
-            out.extend(c.strokes.iter().cloned());
+            out.extend(c.strokes.iter().filter(|s| seen.insert(s.id.as_str())).cloned());
         }
+        out.retain(|s| !state.marks.get(&s.id).is_some_and(|m| m.1));
         out
     }
 
@@ -292,25 +340,52 @@ impl InkStore {
             };
             append(state, &mut ops, s);
         }
+        // Alle Häppchen, die den Strich enthalten — mit Konfliktkopien sind es mehrere.
+        let holders = |state: &InkState, id: &str| -> Vec<String> {
+            state.chunks.iter().filter(|(_, c)| c.strokes.iter().any(|s| s.id == id)).map(|(n, _)| n.clone()).collect()
+        };
         for id in &removed {
-            if let Some(name) = state.owner.get(id).cloned() {
+            for name in holders(state, id) {
                 ops.entry(name).or_default().remove.insert(id.clone());
             }
+            state.owner.remove(id);
         }
         for s in upserted {
             if removed.contains(&s.id) {
                 continue;
             }
-            match state.owner.get(&s.id).cloned() {
-                Some(name) => ops.entry(name).or_default().replace.push(s),
-                None => append(state, &mut ops, s),
+            if state.owner.contains_key(&s.id) {
+                let mut names = holders(state, &s.id);
+                if names.is_empty() {
+                    // Eben erst angehängt (alte Striche aus der Seitendatei).
+                    names.extend(state.owner.get(&s.id).cloned());
+                }
+                for name in names {
+                    ops.entry(name).or_default().replace.push(s.clone());
+                }
+            } else {
+                append(state, &mut ops, s);
             }
         }
-        if ops.is_empty() {
+        // Was wieder auftaucht (Rückgängig, alte Fassung), verliert seine Markierung.
+        let restored: Vec<String> = ops
+            .values()
+            .flat_map(|o| o.append.iter().chain(&o.replace))
+            .filter(|s| state.marks.get(&s.id).is_some_and(|m| m.1))
+            .map(|s| s.id.clone())
+            .collect();
+        let mut erased: Vec<String> = removed.iter().filter(|id| !state.marks.get(*id).is_some_and(|m| m.1)).cloned().collect();
+        erased.sort();
+        if ops.is_empty() && erased.is_empty() {
             return Ok(Vec::new());
         }
         std::fs::create_dir_all(&dir)?;
         let mut written = Vec::new();
+        for (ids, deleted) in [(erased, true), (restored, false)] {
+            if !ids.is_empty() {
+                written.push(add_marks(&dir, &self.device, &mut state.marks, &ids, deleted)?);
+            }
+        }
         for (name, o) in ops {
             let path = dir.join(&name);
             let chunk = state.chunks.get(&name).cloned().unwrap_or(Chunk { strokes: vec![], mtime_ms: None });
@@ -327,11 +402,6 @@ impl InkStore {
             let strokes = serde_json::from_str::<ChunkFile>(&json)?.strokes;
             for s in &strokes {
                 state.owner.insert(s.id.clone(), name.clone());
-            }
-            for id in &o.remove {
-                if state.owner.get(id) == Some(&name) {
-                    state.owner.remove(id);
-                }
             }
             state.chunks.insert(name, Chunk { strokes, mtime_ms: mtime_ms(&path) });
             written.push(path);
@@ -385,6 +455,57 @@ pub fn peek_page_id(page_abs: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn conflict_copy_of_a_chunk_neither_doubles_nor_revives_strokes() {
+        let root = std::env::temp_dir().join(format!("pn-conflict-{}", ulid::Ulid::generate()));
+        std::fs::create_dir_all(&root).unwrap();
+        let page = root.join("P.page.json");
+        let stroke = |id: &str, x: f64| Stroke {
+            id: id.into(),
+            tool: crate::types::InkTool::Pen,
+            color: "#000".into(),
+            size: 2.0,
+            points: vec![x, 0.0, 0.5],
+            bbox: [x, 0.0, x, 0.0],
+            extra: Default::default(),
+        };
+        let store = InkStore::new("devA");
+        let written = store.write_strokes(&page, "p", vec![stroke("a", 1.0), stroke("b", 2.0)], vec![], Vec::new).unwrap();
+        let copy = written[0].to_string_lossy().replace(".json", " (conflicted copy).json");
+        std::fs::copy(&written[0], copy).unwrap();
+
+        let ids = |s: &InkStore| s.read_strokes(&page, "p", vec![]).iter().map(|s| s.id.clone()).collect::<Vec<_>>();
+        let other = InkStore::new("devB");
+        assert_eq!(ids(&other), ["a", "b"]);
+        other.write_strokes(&page, "p", vec![stroke("b", 9.0)], vec!["a".into()], Vec::new).unwrap();
+        let again = InkStore::new("devC");
+        let strokes = again.read_strokes(&page, "p", vec![]);
+        assert_eq!(strokes.len(), 1);
+        assert_eq!(strokes[0].points[0], 9.0);
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn erased_stays_erased_when_an_old_chunk_returns_but_undo_brings_it_back() {
+        let root = std::env::temp_dir().join(format!("pn-marks-{}", ulid::Ulid::generate()));
+        std::fs::create_dir_all(&root).unwrap();
+        let page = root.join("P.page.json");
+        let stroke: Stroke = serde_json::from_value(serde_json::json!({"id":"a","tool":"pen","color":"#000","size":2,"points":[1,2,0.5],"bbox":[1,2,1,2]})).unwrap();
+        let count = |dev: &str| InkStore::new(dev).read_strokes(&page, "p", vec![]).len();
+
+        let store = InkStore::new("devA");
+        let chunk = store.write_strokes(&page, "p", vec![stroke.clone()], vec![], Vec::new).unwrap().remove(0);
+        let old = std::fs::read(&chunk).unwrap();
+        store.write_strokes(&page, "p", vec![], vec!["a".into()], Vec::new).unwrap();
+        // Ein anderes Gerät bringt den Stand von vor dem Radieren zurück.
+        std::fs::write(&chunk, old).unwrap();
+        assert_eq!(count("devB"), 0);
+
+        store.write_strokes(&page, "p", vec![stroke], vec![], Vec::new).unwrap();
+        assert_eq!(count("devC"), 1);
+        std::fs::remove_dir_all(root).ok();
+    }
 
     #[test]
     fn read_chunk_fast_and_tolerant() {

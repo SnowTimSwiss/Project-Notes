@@ -495,7 +495,7 @@ impl Ribbon {
                 .id(id)
                 .frame(egui::Frame::NONE)
                 .font(theme::body(13.0))
-                .hint_text(egui::RichText::new("Suchen …").color(p.dim))
+                .hint_text(egui::RichText::new(crate::i18n::tr("Suchen …").into_owned()).color(p.dim))
                 .margin(egui::Margin::ZERO)
                 .align(egui::Align2::LEFT_CENTER),
         );
@@ -547,6 +547,13 @@ impl Ribbon {
             for (label, tag) in [("Fliesstext", "P"), ("Titel", "H1"), ("Überschrift 1", "H2"), ("Überschrift 2", "H3")] {
                 if menu_row(ui, &p, label, 130.0, 26.0, 13.0) {
                     env.format = Some(FormatCmd::Block(tag));
+                    ui.close();
+                }
+            }
+            super::rail::menu_sep(ui, &p);
+            for (label, font) in [("Standardschrift", None), ("Serif", Some("serif")), ("Monospace", Some("mono")), ("Handschrift", Some("hand"))] {
+                if menu_row(ui, &p, label, 130.0, 26.0, 13.0) {
+                    env.format = Some(FormatCmd::Font(font));
                     ui.close();
                 }
             }

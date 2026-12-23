@@ -21,9 +21,9 @@ pub fn when(ms: i64) -> String {
     let today = chrono::Local::now().date_naive();
     let de = crate::i18n::lang() == crate::i18n::Lang::De;
     let day = if d.date_naive() == today {
-        "Heute".to_string()
+        crate::i18n::tr("Heute").into_owned()
     } else if Some(d.date_naive()) == today.pred_opt() {
-        "Gestern".to_string()
+        crate::i18n::tr("Gestern").into_owned()
     } else {
         d.format(if de { "%-d.%-m.%Y" } else { "%m/%d/%Y" }).to_string()
     };

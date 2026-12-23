@@ -3,7 +3,7 @@
 
 use super::theme;
 use egui::text::{LayoutJob, TextFormat};
-use egui::{Color32, FontFamily, FontId, Galley};
+use egui::{Color32, FontId, Galley};
 use std::sync::Arc;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -20,6 +20,8 @@ pub struct Style {
     /// Schriftgrösse in px (None = Grösse des Blocks).
     pub size: Option<f32>,
     pub link: Option<String>,
+    /// Mitgelieferte Schrift („serif“, „mono“, „hand“); None = Inter.
+    pub font: Option<&'static str>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -165,6 +167,13 @@ fn px(v: &str) -> Option<f32> {
         return n.trim().parse::<f32>().ok().map(|e| e * 4.0 / 3.0);
     }
     v.parse().ok()
+}
+
+/// Gespeichert wird die allgemeine CSS-Familie, damit die Seite auch anderswo lesbar bleibt.
+const FONT_CSS: [(&str, &str); 3] = [("serif", "serif"), ("mono", "monospace"), ("hand", "cursive")];
+
+fn font_of_css(v: &str) -> Option<&'static str> {
+    FONT_CSS.iter().find(|(_, css)| v.eq_ignore_ascii_case(css)).map(|(f, _)| *f)
 }
 
 /// `<font size>` 1–7 wie im Browser.
@@ -360,6 +369,9 @@ fn open_tag(p: &mut Parser, name: &str, attrs: &str) {
     if let Some(c) = style_prop(&style_attr, "background-color").or_else(|| style_prop(&style_attr, "background")) {
         st.bg = Some(c);
     }
+    if let Some(f) = style_prop(&style_attr, "font-family") {
+        st.font = font_of_css(&f);
+    }
     if let Some(s) = style_prop(&style_attr, "font-size").and_then(|v| px(&v)) {
         st.size = Some(s);
     }
@@ -494,6 +506,9 @@ fn runs_html(runs: &[Run], out: &mut String) {
         }
         if let Some(c) = &s.bg {
             css.push_str(&format!("background-color: {c}; "));
+        }
+        if let Some((_, family)) = FONT_CSS.iter().find(|(f, _)| Some(*f) == s.font) {
+            css.push_str(&format!("font-family: {family}; "));
         }
         if let Some(z) = s.size {
             css.push_str(&format!("font-size: {}px; ", z));
@@ -660,7 +675,8 @@ pub struct Laid {
 
 pub fn font_for(style: &Style, block_bold: bool, size: f32) -> FontId {
     let bold = style.bold || block_bold;
-    let family = if style.code { FontFamily::Monospace } else { theme::family(bold, style.italic) };
+    let font = if style.code { Some("mono") } else { style.font };
+    let family = theme::face(font, bold, style.italic);
     FontId::new(size, family)
 }
 
@@ -789,6 +805,15 @@ mod tests {
         let back = to_html(&d);
         assert_eq!(parse_html(&back), d);
         assert_eq!(back, html);
+    }
+
+    #[test]
+    fn chosen_font_survives_saving() {
+        let html = r#"<div><span style="font-family: serif;">a</span><span style="font-family: cursive;">b</span>c</div>"#;
+        let doc = parse_html(html);
+        let fonts: Vec<_> = doc.blocks[0].runs.iter().map(|r| r.style.font).collect();
+        assert_eq!(fonts, [Some("serif"), Some("hand"), None]);
+        assert_eq!(parse_html(&to_html(&doc)), doc);
     }
 
     #[test]

@@ -25,15 +25,21 @@ machine via [Ollama](https://ollama.com), or through any OpenAI-compatible API.
 - **Pen** with pressure sensitivity, plus highlighter, eraser and lasso.
 - **Blocks** for text (bold, italic, headings, lists, indentation, colours), tables, shapes,
   images, PDF pages, file attachments and audio recordings.
+- **Fonts** per selection: sans, serif, monospace and handwriting. They ship with the app, so text
+  wraps the same way on every device.
 - **Tags and tasks:** mark a line as a task with a clickable checkbox, or as important, question,
   idea or definition (from the ribbon or with Ctrl+1…5). The *Overview* button collects every open
   task and tag across all notebooks.
 - **Links** between pages: type `@` and pick a page, just like mentioning someone in a chat.
-- **Full-text search** across the whole vault, including transcribed handwriting.
+- **Full-text search** across the whole vault, including transcribed handwriting. Optionally, the
+  app transcribes handwriting in the background while you're idle (off by default). You choose the
+  model; *Automatic* only uses one on your own computer.
 - **Assistant** in the right-hand column. Ask it questions, let it search or let it make changes
   (more below).
 - **Undo** for everything the app does, including whatever the assistant changed.
 - **Version history** per page: right-click a page to restore an earlier state or open it as a copy.
+- **Automatic backups**, daily or weekly, of each storage location (*File → Storage locations*,
+  off by default).
 
 ## How notes are stored
 
@@ -45,7 +51,7 @@ Vault/
     Calculus/                ← section       (.section.json)
       Derivatives.page.json  ← page
       Derivatives.ink.json   ← recognised handwriting (derived, safe to delete)
-      .strokes/<page-id>/    ← the page's strokes, in chunks of 250 strokes
+      .strokes/<page-id>/    ← the page's strokes, in chunks of 250 strokes, plus deletion markers
       assets/                ← images, PDFs, attachments, content-addressed
       .history/<page-id>/    ← earlier versions of a page (safe to delete)
   .trash/                    ← deleted items, by timestamp
@@ -54,7 +60,8 @@ Vault/
 Since version 2 of the file format, strokes are no longer stored in the page file itself but in
 small chunk files under `.strokes/`. When you pause writing, your sync client only has to upload a
 few KB instead of the whole page. Every device writes new strokes into its own chunks, so two
-devices don't get in each other's way. Pages in the old format still open normally and are
+devices don't get in each other's way. Erased strokes are also noted in a small per-device
+`.deleted` file, so a late sync can't bring them back. Pages in the old format still open normally and are
 converted the next time they're saved.
 
 Pages **must** be inside a section. A file placed directly in a notebook folder won't show up in
@@ -175,6 +182,9 @@ A large part of this codebase was written with AI coding assistants. I direct th
 the changes and test them. More in [AI_DISCLOSURE.md](AI_DISCLOSURE.md).
 
 ## License
+
+The bundled fonts Inter, PT Serif, JetBrains Mono and Patrick Hand are under the SIL Open Font
+License; see the license files in [`rust/app/assets/fonts`](rust/app/assets/fonts).
 
 Project Notes is free and open-source software. You can redistribute it and/or modify it under
 the terms of the GNU General Public License as published by the Free Software Foundation, either

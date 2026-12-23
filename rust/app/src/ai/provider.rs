@@ -103,10 +103,17 @@ fn describe_error(err: &ureq::Error, kind: &str, base: &str) -> String {
     msg
 }
 
+/// Läuft der Dienst auf diesem Rechner? Nur dann verlassen keine Notizen das Gerät.
+pub fn is_local(base: &str) -> bool {
+    let host = base.split("://").nth(1).unwrap_or(base).split('/').next().unwrap_or("");
+    let host = host.rsplit_once(':').filter(|(_, p)| p.parse::<u16>().is_ok()).map_or(host, |(h, _)| h);
+    ["localhost", "127.0.0.1", "[::1]", "0.0.0.0"].contains(&host)
+}
+
 /// Hinweis bei fehlender Verbindung, passend zum Anbieter: Nur ein lokales Ollama muss man
 /// selbst starten; bei Cloud-Diensten liegt es meist an Netz oder Adresse.
 fn refused_hint(kind: &str, base: &str) -> String {
-    let local = ["localhost", "127.0.0.1", "[::1]", "0.0.0.0"].iter().any(|h| base.contains(h));
+    let local = is_local(base);
     if kind == "ollama" && local {
         format!("Keine Verbindung zu {base}. Prüfe, ob Ollama läuft (ollama serve) und die Adresse in den Einstellungen stimmt.")
     } else if local {
@@ -156,6 +163,26 @@ impl Provider {
         let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
         let (list, key) = if self.openai() { (v.get("data"), "id") } else { (v.get("models"), "name") };
         list.and_then(|l| l.as_array()).map(|a| a.iter().filter_map(|m| m.get(key).and_then(|n| n.as_str()).map(String::from)).collect()).unwrap_or_default()
+    }
+
+    /// Installierte Ollama-Modelle mit ihrer Grösse in Bytes, kleinste zuerst.
+    pub fn ollama_installed(&self) -> Result<Vec<(String, u64)>, String> {
+        let res = agent(Some(Duration::from_secs(15))).get(&format!("{}/api/tags", self.base)).call().map_err(|e| describe_error(&e, &self.kind, &self.base))?;
+        let text = res.into_body().read_to_string().map_err(|e| e.to_string())?;
+        let v: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+        let mut out: Vec<(String, u64)> = v["models"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|m| Some((m["name"].as_str()?.to_string(), m["size"].as_u64().unwrap_or(u64::MAX)))).collect())
+            .unwrap_or_default();
+        out.sort_by_key(|m| m.1);
+        Ok(out)
+    }
+
+    /// Kann das Ollama-Modell Bilder lesen? `None`, wenn Ollama es nicht sagt (ältere Versionen).
+    pub fn ollama_vision(&self, model: &str) -> Option<bool> {
+        let res = self.post("/api/show", &json!({"model": model})).ok()?;
+        let v: Value = serde_json::from_str(&res.into_body().read_to_string().ok()?).ok()?;
+        Some(v["capabilities"].as_array()?.iter().any(|c| c == "vision"))
     }
 
     pub fn chat(&self, model: &str, messages: &[ChatMessage], tools: &[ToolSpec], cancel: &Cancel, on_delta: &mut dyn FnMut(&str)) -> Result<ChatResult, String> {

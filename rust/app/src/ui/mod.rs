@@ -38,10 +38,30 @@ use theme::Palette;
 use widgets::*;
 
 /// Befehl an den Texteditor (aus dem Menüband oder per Tastenkürzel).
+/// Kleinste Breiten, wenn das Fenster schmal ist: Seite, Assistent, linke Spalten.
+const BACKUP_CHECK: std::time::Duration = std::time::Duration::from_secs(3600);
+
+/// Zielordner der automatischen Sicherungen. Ohne Wahl im Datenordner, also ausserhalb
+/// synchronisierter Ordner.
+pub fn backup_dir(settings: &pn_core::settings::Settings) -> std::path::PathBuf {
+    settings
+        .ui("backupDir")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(Into::into)
+        .unwrap_or_else(|| pn_core::platform::user_data_dir().join("backups"))
+}
+
+const MIN_MAIN_W: f32 = 280.0;
+const AI_MIN_W: f32 = 260.0;
+const MIN_PANE_W: f32 = 140.0;
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum FormatCmd {
     Block(&'static str),
     FontSize(u32),
+    /// Mitgelieferte Schrift; None = Standard.
+    Font(Option<&'static str>),
     StepSize(i32),
     Bold,
     Italic,
@@ -90,6 +110,8 @@ pub struct Env {
     pub drag_page: Option<String>,
     pub drag_page_release: bool,
     pub pick_space: bool,
+    /// Stand der Abschrift im Hintergrund (für die Einstellungen).
+    pub ink_status: crate::ai::background::Status,
     pub pick_insert: bool,
     /// Aufnahme starten oder stoppen (Menüband, Abzeichen).
     pub toggle_recording: bool,
@@ -124,6 +146,11 @@ pub struct App {
     import_prompt: Option<import::ImportPrompt>,
     /// Laufender Dateidialog („Datei einfügen“).
     jobs: Vec<Job>,
+    /// Laufende automatische Sicherung und wann zuletzt nachgesehen wurde.
+    backup: Option<std::sync::mpsc::Receiver<Result<usize, String>>>,
+    backup_checked: std::time::Instant,
+    background: crate::ai::background::Background,
+    background_checked: Option<std::time::Instant>,
     instance: Option<crate::instance::Instance>,
     pending_external: Vec<PathBuf>,
     /// Laufender PDF-Export.
@@ -184,6 +211,7 @@ impl App {
                 pick_insert: false,
                 toggle_recording: false,
                 archive: None,
+                ink_status: Default::default(),
                 export_pdf: None,
                 show_history: None,
                 ai_compose: None,
@@ -198,6 +226,11 @@ impl App {
             history: None,
             import_prompt: None,
             jobs: Vec::new(),
+            backup: None,
+            background: crate::ai::background::Background::new(),
+            background_checked: None,
+            // Erst eine Minute nach dem Start: der soll nicht warten müssen.
+            backup_checked: std::time::Instant::now() - BACKUP_CHECK + std::time::Duration::from_secs(60),
             instance: None,
             pending_external: Vec::new(),
             export: None,
@@ -952,6 +985,79 @@ impl App {
     }
 
     /// Ergebnisse von Dialogen und Hintergrundarbeit übernehmen.
+    /// Gibt der Abschrift im Hintergrund die aktuellen Einstellungen und meldet, ob jemand
+    /// gerade arbeitet.
+    fn poll_background(&mut self, ctx: &egui::Context) {
+        if ctx.input(|i| !i.events.is_empty()) {
+            self.background.activity();
+        }
+        self.background.set_assistant_busy(self.ai.busy());
+        if self.background_checked.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(2)) {
+            return;
+        }
+        self.background_checked = Some(std::time::Instant::now());
+        let config = self.background_config();
+        let bridge = self.ai.bridge(ctx);
+        self.background.configure(config, || bridge);
+        self.env.ink_status = self.background.status();
+        // Ohne Eingaben zeichnet egui nicht neu; Speicherorte und Profile sollen trotzdem ankommen.
+        if self.st.settings.ui("inkBackground").and_then(|v| v.as_bool()).unwrap_or(false) {
+            ctx.request_repaint_after(std::time::Duration::from_secs(10));
+        }
+    }
+
+    fn background_config(&self) -> Option<crate::ai::background::Config> {
+        let setting = |key| self.st.settings.ui(key).and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+        if !self.st.settings.ui("inkBackground").and_then(|v| v.as_bool()).unwrap_or(false) {
+            return None;
+        }
+        let chosen = setting("inkProfile");
+        let ai = crate::secrets::load_ai(&self.st.settings);
+        let profile = crate::ai::background::pick_profile(&ai, &chosen)?.clone();
+        Some(crate::ai::background::Config {
+            vault: std::sync::Arc::new(self.st.vault.reader()),
+            profile,
+            model: setting("inkModel"),
+            local_only: chosen.is_empty(),
+            spaces: self.st.tree.spaces.iter().filter(|s| s.available).map(|s| (s.id.clone(), s.path.clone().into())).collect(),
+        })
+    }
+
+    /// Stündlich nachsehen, ob eine automatische Sicherung fällig ist.
+    fn poll_backup(&mut self) {
+        if let Some(rx) = &self.backup {
+            match rx.try_recv() {
+                Ok(Err(e)) => self.st.set_notice(&format!("Automatische Sicherung fehlgeschlagen: {e}"), None),
+                Err(std::sync::mpsc::TryRecvError::Empty) => return,
+                _ => {}
+            }
+            self.backup = None;
+        }
+        let days = self.st.settings.ui("backupDays").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+        if days == 0 {
+            return;
+        }
+        // Auch ohne Eingaben rechtzeitig wieder nachsehen.
+        let wait = BACKUP_CHECK.saturating_sub(self.backup_checked.elapsed());
+        if !wait.is_zero() {
+            self.ctx.request_repaint_after(wait);
+            return;
+        }
+        self.backup_checked = std::time::Instant::now();
+        let dir = backup_dir(&self.st.settings);
+        let keep = self.st.settings.ui("backupKeep").and_then(|v| v.as_u64()).unwrap_or(5) as usize;
+        let vault = self.st.vault.reader();
+        let spaces = self.st.tree.spaces.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ctx = self.ctx.clone();
+        std::thread::spawn(move || {
+            let now = chrono::Local::now().naive_local();
+            let _ = tx.send(pn_core::backup::run_due(&vault, &spaces, &dir, days, keep, now).map_err(|e| e.to_string()));
+            ctx.request_repaint();
+        });
+        self.backup = Some(rx);
+    }
+
     fn poll_jobs(&mut self) {
         let jobs = std::mem::take(&mut self.jobs);
         for job in jobs {
@@ -1164,6 +1270,8 @@ impl ShellApp for App {
             }
         }
         self.poll_jobs();
+        self.poll_backup();
+        self.poll_background(ui.ctx());
         self.run_export(ui, out);
         self.ai.poll(ui, &mut self.st, &mut self.env, out, self.stage);
         self.shortcuts(ui);
@@ -1198,13 +1306,24 @@ impl ShellApp for App {
         };
         let (nb_anim, nb_strip) = pane("nb-anim", self.st.nb_collapsed, self.st.nb_width);
         let (pg_anim, pg_strip) = pane("pg-anim", self.st.pages_collapsed, self.st.pages_width);
-        let nb_w = if focus { 0.0 } else { nb_anim };
+        // Wird es eng, gibt zuerst der Assistent nach, dann die Spalten links: die Seite soll
+        // sichtbar bleiben. Die gemerkten Breiten ändern sich dabei nicht.
+        let (mut nb_w, mut pg_w) = if focus { (0.0, 0.0) } else { (nb_anim, pg_anim) };
+        let room = (body.width() - MIN_MAIN_W).max(0.0);
+        let ai_w = if self.st.ai_open { self.st.ai_width.min((room - nb_w - pg_w).max(AI_MIN_W)) } else { 0.0 };
+        if nb_w + pg_w + ai_w > room && nb_w + pg_w > 0.0 {
+            let f = ((room - ai_w) / (nb_w + pg_w)).clamp(0.0, 1.0);
+            if !nb_strip {
+                nb_w = (nb_w * f).max(MIN_PANE_W.min(nb_w));
+            }
+            if !pg_strip {
+                pg_w = (pg_w * f).max(MIN_PANE_W.min(pg_w));
+            }
+        }
         let nb_r = Rect::from_min_max(pos2(x, body.top()), pos2(x + nb_w, body.bottom()));
         x = nb_r.right() + if nb_strip || focus { 0.0 } else { 2.0 };
-        let pg_w = if focus { 0.0 } else { pg_anim };
         let pg_r = Rect::from_min_max(pos2(x, body.top()), pos2(x + pg_w, body.bottom()));
         x = pg_r.right() + if pg_strip || focus { 0.0 } else { 2.0 };
-        let ai_w = if self.st.ai_open { self.st.ai_width } else { 0.0 };
         let ai_r = Rect::from_min_max(pos2(body.right() - ai_w, body.top()), body.max);
         let main_r = Rect::from_min_max(pos2(x, body.top()), pos2(ai_r.left() - if self.st.ai_open { 2.0 } else { 0.0 }, body.bottom()));
 

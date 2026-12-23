@@ -2,7 +2,7 @@
 
 use super::bridge::{Bbox, Bridge};
 use super::journal::{Change, Journal};
-use super::ops::{apply_ops, build_ops, describe_ops, is_destructive, num};
+use super::ops::{apply_ops, build_ops, describe_ops, text_diffs, is_destructive, num};
 use super::provider::{Cancel, ChatImage, ChatMessage, Provider, Role, ToolSpec};
 use crate::ui::doc::{element_box, Op};
 use base64::Engine;
@@ -150,42 +150,59 @@ pub fn parse_transcript(raw: &str) -> (String, String) {
 }
 
 fn ensure_transcripts(ctx: &Ctx, file: &str, page: &Page, only: Option<&[String]>) -> Result<(Vec<InkTranscript>, Vec<String>), String> {
-    let blocks = group_ink(&page.strokes);
-    let cache = ctx.vault.read_ink(file);
-    let wanted: Vec<_> = blocks.iter().filter(|b| only.map(|o| o.is_empty() || o.contains(&b.handle)).unwrap_or(true)).collect();
-    let mut result = Vec::new();
-    let mut fresh: Vec<InkTranscript> = Vec::new();
-    let mut deferred = Vec::new();
     let model = ctx.profile.vision_model.clone().filter(|m| !m.is_empty()).unwrap_or_else(|| ctx.profile.model.clone());
-    for b in wanted {
-        if let Some(hit) = cache.blocks.iter().find(|t| t.hash == b.hash) {
-            let mut t = hit.clone();
-            t.handle = b.handle.clone();
-            t.bbox = b.bbox;
-            result.push(t);
-            continue;
+    let job = Transcriber { vault: ctx.vault, bridge: ctx.bridge, cancel: ctx.cancel, provider: Provider::for_profile(ctx.profile), model };
+    job.run(file, page, only, MAX_NEW_PER_CALL)
+}
+
+/// Schreibt Tintenblöcke ab — für den Assistenten wie für die Abschrift im Hintergrund.
+pub struct Transcriber<'a> {
+    pub vault: &'a Vault,
+    pub bridge: &'a Bridge,
+    pub cancel: &'a Cancel,
+    pub provider: Provider,
+    pub model: String,
+}
+
+impl Transcriber<'_> {
+    /// Höchstens `max_new` neue Blöcke; was schon abgeschrieben ist, kommt aus dem Sidecar.
+    /// Der zweite Wert sind die Kürzel, die noch ausstehen.
+    pub fn run(&self, file: &str, page: &Page, only: Option<&[String]>, max_new: usize) -> Result<(Vec<InkTranscript>, Vec<String>), String> {
+        let blocks = group_ink(&page.strokes);
+        let cache = self.vault.read_ink(file);
+        let wanted: Vec<_> = blocks.iter().filter(|b| only.map(|o| o.is_empty() || o.contains(&b.handle)).unwrap_or(true)).collect();
+        let mut result = Vec::new();
+        let mut fresh: Vec<InkTranscript> = Vec::new();
+        let mut deferred = Vec::new();
+        for b in wanted {
+            if let Some(hit) = cache.blocks.iter().find(|t| t.hash == b.hash) {
+                let mut t = hit.clone();
+                t.handle = b.handle.clone();
+                t.bbox = b.bbox;
+                result.push(t);
+                continue;
+            }
+            if self.cancel.load(Ordering::Relaxed) || fresh.len() >= max_new {
+                deferred.push(b.handle.clone());
+                continue;
+            }
+            let image = self.bridge.raster(file, Some(b.bbox), true, Some(900.0))?;
+            let mut msg = ChatMessage::new(Role::User, PROMPT_TEXT);
+            msg.images.push(ChatImage { data: image, mime: "image/png".into() });
+            let answer = self.provider.chat(&self.model, &[msg], &[], self.cancel, &mut |_| {})?;
+            let (kind, text) = parse_transcript(&answer.content);
+            let entry = InkTranscript { handle: b.handle.clone(), hash: b.hash.clone(), bbox: b.bbox, kind, text, model: self.model.clone(), at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true) };
+            result.push(entry.clone());
+            fresh.push(entry);
         }
-        if ctx.aborted() || fresh.len() >= MAX_NEW_PER_CALL {
-            deferred.push(b.handle.clone());
-            continue;
+        if !fresh.is_empty() {
+            let live: Vec<&String> = blocks.iter().map(|b| &b.hash).collect();
+            let mut kept: Vec<InkTranscript> = cache.blocks.into_iter().filter(|b| live.contains(&&b.hash) && !fresh.iter().any(|f| f.hash == b.hash)).collect();
+            kept.extend(fresh);
+            self.vault.write_ink(file, &InkCache { v: 1, blocks: kept }).map_err(e)?;
         }
-        let image = ctx.bridge.raster(file, Some(b.bbox), true, Some(900.0))?;
-        let provider = Provider::for_profile(ctx.profile);
-        let mut msg = ChatMessage::new(Role::User, PROMPT_TEXT);
-        msg.images.push(ChatImage { data: image, mime: "image/png".into() });
-        let answer = provider.chat(&model, &[msg], &[], ctx.cancel, &mut |_| {})?;
-        let (kind, text) = parse_transcript(&answer.content);
-        let entry = InkTranscript { handle: b.handle.clone(), hash: b.hash.clone(), bbox: b.bbox, kind, text, model: model.clone(), at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true) };
-        result.push(entry.clone());
-        fresh.push(entry);
+        Ok((result, deferred))
     }
-    if !fresh.is_empty() {
-        let live: Vec<&String> = blocks.iter().map(|b| &b.hash).collect();
-        let mut kept: Vec<InkTranscript> = cache.blocks.into_iter().filter(|b| live.contains(&&b.hash) && !fresh.iter().any(|f| f.hash == b.hash)).collect();
-        kept.extend(fresh);
-        ctx.vault.write_ink(file, &InkCache { v: 1, blocks: kept }).map_err(e)?;
-    }
-    Ok((result, deferred))
 }
 
 /* ---------- Ändern ---------- */
@@ -201,7 +218,7 @@ fn apply_to_page(ctx: &Ctx, file: &str, loaded: &LoadedPage, ops: Vec<Op>, label
                 _ => None,
             })
             .collect();
-        let ok = ctx.bridge.confirm(file, &loaded.page.title, describe_ops(&loaded.page, &ops), ids)?;
+        let ok = ctx.bridge.confirm(file, &loaded.page.title, describe_ops(&loaded.page, &ops), text_diffs(&loaded.page, &ops), ids)?;
         if ctx.aborted() {
             return Err("Abgebrochen.".into());
         }

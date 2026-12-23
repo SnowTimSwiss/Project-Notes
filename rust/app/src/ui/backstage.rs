@@ -80,6 +80,7 @@ pub struct BackstageView {
     /// Sekunden neu gelesen.
     trash: Option<(std::time::Instant, std::collections::HashMap<String, (usize, u64, bool)>)>,
     /// Beides wird im Hintergrund gelesen: auf Netzlaufwerken dauert es.
+    backup_pick: Option<std::sync::mpsc::Receiver<Option<std::path::PathBuf>>>,
     trash_job: Option<std::sync::mpsc::Receiver<std::collections::HashMap<String, (usize, u64, bool)>>>,
     activity_job: Option<std::sync::mpsc::Receiver<std::collections::HashMap<chrono::NaiveDate, u32>>>,
     /// Aktivität je Tag (Änderungen), alle paar Minuten neu gezählt.
@@ -95,6 +96,63 @@ fn in_background<T: Send + 'static>(ctx: &egui::Context, work: impl FnOnce() -> 
         ctx.request_repaint();
     });
     rx
+}
+
+/// Abschrift der Handschrift im Hintergrund: an/aus, womit, und was gerade passiert.
+fn ink_settings(ui: &mut Ui, st: &mut State, env: &mut Env, ai: &pn_core::settings::AiSettings) {
+    use crate::ai::background::{is_cloud_model, pick_profile};
+    use crate::i18n::tr;
+    let p = env.pal.clone();
+    card_head(ui, env, "Spark", "Handschrift durchsuchbar machen");
+    let get = |st: &State, key| st.settings.ui(key).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let mut on = st.settings.ui("inkBackground").and_then(|v| v.as_bool()).unwrap_or(false);
+    if ui.checkbox(&mut on, RichText::new(tr("Handschrift im Hintergrund abschreiben").into_owned()).size(13.0).color(p.text)).changed() {
+        st.settings.set_ui("inkBackground", serde_json::json!(on));
+    }
+    if on {
+        ui.add_space(8.0);
+        let mut chosen = get(st, "inkProfile");
+        let automatic = tr("Automatisch (nur auf diesem Rechner)").into_owned();
+        let label = |id: &str| ai.profiles.iter().find(|x| x.id == id).map(|x| format!("{} · {}", x.label, x.model));
+        let selected = if chosen.is_empty() { automatic.clone() } else { label(&chosen).unwrap_or_else(|| tr("Profil fehlt").into_owned()) };
+        egui::ComboBox::from_id_salt("ink-profile").width(320.0).selected_text(selected).show_ui(ui, |ui| {
+            let mut changed = ui.selectable_value(&mut chosen, String::new(), automatic.clone()).changed();
+            for prof in &ai.profiles {
+                changed |= ui.selectable_value(&mut chosen, prof.id.clone(), format!("{} · {}", prof.label, prof.model)).changed();
+            }
+            if changed {
+                st.settings.set_ui("inkProfile", serde_json::json!(chosen));
+                // Ein Modellname gehört zu seinem Profil.
+                st.settings.set_ui("inkModel", serde_json::json!(""));
+            }
+        });
+        ui.add_space(6.0);
+        let mut model = get(st, "inkModel");
+        let field = egui::TextEdit::singleline(&mut model).hint_text(tr("Modellname, leer = automatisch wählen").into_owned()).desired_width(320.0);
+        if ui.add(field).changed() {
+            st.settings.set_ui("inkModel", serde_json::json!(model));
+        }
+        ui.add_space(6.0);
+        let warn = |ui: &mut Ui, text: &str| {
+            ui.add(egui::Label::new(RichText::new(tr(text).into_owned()).size(12.5).color(Color32::from_rgb(0xb4, 0x53, 0x09))).wrap());
+        };
+        match pick_profile(ai, &get(st, "inkProfile")) {
+            None => warn(ui, "Kein Modell auf diesem Rechner eingerichtet. Richte unten eines ein oder wähle oben ausdrücklich eines."),
+            Some(prof) if !crate::ai::provider::is_local(&prof.base_url) || is_cloud_model(&model) || (model.is_empty() && is_cloud_model(prof.vision_model.as_deref().unwrap_or(&prof.model))) => {
+                if !get(st, "inkProfile").is_empty() {
+                    warn(ui, "Achtung: Dieses Modell läuft in der Cloud. Bilder deiner gesamten Handschrift werden an den Anbieter geschickt, und das kann Geld kosten.");
+                }
+            }
+            Some(_) => {}
+        }
+        let status = &env.ink_status;
+        if let Some(e) = &status.error {
+            warn(ui, e);
+        } else if let Some(m) = &status.model {
+            ui.label(RichText::new(crate::i18n::tr_fmt("Modell: {} · {} Seiten warten", &[m, &status.waiting.to_string()])).size(12.0).color(p.dim));
+        }
+    }
+    hint(ui, &p, "Damit findet die Suche auch Handgeschriebenes. Gearbeitet wird nur, wenn du eine halbe Minute nichts tust, Seite für Seite. „Automatisch“ nimmt ein Modell auf diesem Rechner, das Bilder lesen kann, und schickt nichts ins Netz.");
 }
 
 fn card<R>(ui: &mut Ui, p: &theme::Palette, add: impl FnOnce(&mut Ui) -> R) -> R {
@@ -530,6 +588,38 @@ impl BackstageView {
         if let Some(a) = action {
             a(st, env);
         }
+        ui.add_space(18.0);
+        self.backups(ui, st, env);
+    }
+
+    fn backups(&mut self, ui: &mut Ui, st: &mut State, env: &mut Env) {
+        let p = env.pal.clone();
+        if let Some(dir) = self.backup_pick.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            if let Some(dir) = dir {
+                st.settings.set_ui("backupDir", serde_json::json!(dir.to_string_lossy()));
+            }
+            self.backup_pick = None;
+        }
+        card(ui, &p, |ui| {
+            card_head(ui, env, "Folder", "Automatische Sicherungen");
+            let days = st.settings.ui("backupDays").and_then(|v| v.as_u64()).unwrap_or(0);
+            ui.horizontal(|ui| {
+                for (value, label) in [(0u64, "Aus"), (1, "Täglich"), (7, "Wöchentlich")] {
+                    if ui.radio(days == value, RichText::new(crate::i18n::tr(label).into_owned()).size(13.0).color(p.text)).clicked() {
+                        st.settings.set_ui("backupDays", serde_json::json!(value));
+                    }
+                }
+            });
+            ui.add_space(8.0);
+            let dir = super::backup_dir(&st.settings);
+            ui.add(egui::Label::new(RichText::new(dir.display().to_string()).size(12.0).color(p.text)).wrap());
+            ui.add_space(6.0);
+            if ghost(ui, &p, "Ordner wählen …") && self.backup_pick.is_none() {
+                let title = crate::i18n::tr("Ordner für Sicherungen wählen").into_owned();
+                self.backup_pick = Some(in_background(ui.ctx(), move || crate::dialogs::pick_directory(&title)));
+            }
+            hint(ui, &p, "Gesichert wird jeder erreichbare Speicherort als .projectnotes-Datei, während die App läuft. Die fünf neusten Sicherungen je Speicherort bleiben erhalten. Wiederherstellen kannst du sie oben mit „Importieren“.");
+        });
     }
 
     fn assistant(&mut self, ui: &mut Ui, st: &mut State, env: &mut Env) {
@@ -546,6 +636,8 @@ impl BackstageView {
             }
             hint(ui, &p, "Aus: Der Assistent ändert Seiten direkt. Änderungen lassen sich jederzeit mit Strg+Z rückgängig machen. Tippe im Chat „/“, um die Befehle zu sehen.");
         });
+        ui.add_space(18.0);
+        card(ui, &p, |ui| ink_settings(ui, st, env, &cfg));
         ui.add_space(18.0);
         card(ui, &p, |ui| {
             card_head(ui, env, "Spark", "Eingerichtete Modelle");
