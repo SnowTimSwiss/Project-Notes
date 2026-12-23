@@ -159,6 +159,8 @@ pub struct Env {
 }
 
 pub struct App {
+    /// Stand, bei dem die Schreibmarke zuletzt ins Sichtbare geholt wurde.
+    caret_seen: Option<(u64, f32)>,
     compact: compact::Compact,
     /// Puffer des Titelfelds auf der Seite.
     page_title: Option<TitleBuf>,
@@ -257,6 +259,7 @@ impl App {
             },
             st,
             compact: Default::default(),
+            caret_seen: None,
             linkpicker: Default::default(),
             history: None,
             import_prompt: None,
@@ -522,6 +525,26 @@ impl App {
         }
     }
 
+    /// Bildschirmtastatur: beim Tippen (und wenn sie die Seite verkleinert) die Schreibmarke
+    /// sichtbar halten. Wer nur verschiebt, wird nicht zurückgezogen.
+    fn follow_caret(&mut self, ui: &Ui, stage: Rect) {
+        if !compact::touch() || self.st.editing_id.is_none() {
+            self.caret_seen = None;
+            return;
+        }
+        let Some(caret) = ui.ctx().output(|o| o.ime.map(|i| i.cursor_rect)) else { return };
+        let now = (self.st.rev, stage.height());
+        if self.caret_seen.replace(now) == Some(now) {
+            return;
+        }
+        let over = caret.bottom() + 12.0 - stage.bottom();
+        if over > 0.0 {
+            let v = self.st.viewport;
+            self.st.set_viewport(Viewport { ty: v.ty - over as f64, ..v });
+            ui.ctx().request_repaint();
+        }
+    }
+
     /// Die Seite selbst (oder der Willkommenstext).
     fn page_area(&mut self, ui: &mut Ui, main_r: Rect, focus: bool, pen: &[PenEvent]) {
         let _ = &focus;
@@ -548,6 +571,7 @@ impl App {
             let v = self.st.viewport;
             self.st.visible_right = self.env.compact.then(|| (stage.width() as f64 - v.tx) / v.zoom);
             self.canvas.show(ui, &mut self.st, &mut self.env, stage, pen);
+            self.follow_caret(ui, stage);
             self.page_head(ui, stage);
             self.page_fade(ui, stage);
         } else {

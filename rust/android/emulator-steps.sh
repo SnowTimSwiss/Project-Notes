@@ -24,22 +24,34 @@ key 66
 tap 100 200       # in die Seite tippen
 type_text Pythagoras
 shot handy-06-tippen 3
-key 4             # Tastatur/Textfeld zu
+key 4             # Tastatur zu
+shot handy-07-tastatur-zu
 tapb 135 22       # Zeichnen
 tapb 130 57       # Stift
 adb shell input stylus swipe $((60 * SCALE)) $((TOP + 420 * SCALE)) $((300 * SCALE)) $((TOP + 470 * SCALE)) 600
-shot handy-07-stift 3
+shot handy-08-stift 3
+tapb 130 57       # zurück zum Zeiger
+tapb 45 22        # Register Start
+tap 60 520        # weit unten schreiben: die Tastatur darf die Marke nicht verdecken
+type_text Unten
+shot handy-09-unten-schreiben 3
+key 4             # Tastatur zu
 tap 289 26        # Assistent
-shot handy-08-assistent
+shot handy-10-assistent
 key 4; key 4      # Tastatur zu, Assistent zu
 tap 334 26        # Menü
-shot handy-09-menue
-key 4             # Menü zu
+shot handy-11-menue
+tap 90 87         # Vollbild zum Schreiben
+shot handy-12-vollbild 3
+key 4             # Vollbild beenden
 check "handy: Text ist gespeichert" "on_disk Pythagoras"
-key 4; shot handy-10-zurueck-1
-key 4; shot handy-11-zurueck-2
-key 4; shot handy-12-zurueck-3
+key 4; shot handy-13-zurueck-1
+key 4; shot handy-14-zurueck-2
+key 4; key 4
+check "handy: Zurück führt aus der App" "! front"
+adb shell am start -W -n $ID/.MainActivity >/dev/null; sleep 4
 check "handy: App läuft noch" front
+shot handy-15-wieder-da
 
 screen 2560 1600 320
 check "tablet: App ist zu sehen" front
