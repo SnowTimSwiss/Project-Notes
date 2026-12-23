@@ -495,7 +495,7 @@ impl Ribbon {
                 .id(id)
                 .frame(egui::Frame::NONE)
                 .font(theme::body(13.0))
-                .hint_text(egui::RichText::new("Suchen …").color(p.dim))
+                .hint_text(egui::RichText::new(crate::i18n::tr("Suchen …").into_owned()).color(p.dim))
                 .margin(egui::Margin::ZERO)
                 .align(egui::Align2::LEFT_CENTER),
         );

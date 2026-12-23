@@ -228,7 +228,9 @@ fn system_fallbacks() -> Vec<&'static [u8]> {
     let mut out = Vec::new();
     #[cfg(target_os = "windows")]
     {
-        for f in ["seguisym.ttf", "segoeui.ttf", "msyh.ttc", "seguiemj.ttf"] {
+        // msyh hat Han und Kana, aber kein Hangul (malgun); meiryo springt für Kana ein, wenn die
+        // chinesischen Schriften fehlen.
+        for f in ["seguisym.ttf", "segoeui.ttf", "msyh.ttc", "malgun.ttf", "meiryo.ttc", "seguiemj.ttf"] {
             if let Some(b) = load(std::path::Path::new(&format!("C:\\Windows\\Fonts\\{f}"))) {
                 out.push(b);
             }
@@ -236,22 +238,33 @@ fn system_fallbacks() -> Vec<&'static [u8]> {
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        // Die drei Abfragen laufen gleichzeitig; jede startet fc-match einzeln.
+        // Die Abfragen laufen gleichzeitig; jede startet fc-match einzeln. Ohne „family“ zählt jede
+        // Antwort: Nicht jedes System hat Noto, aber meist irgendeine Schrift für die Sprache.
+        let queries: [(&str, Option<&str>); 5] = [
+            ("DejaVu Sans", Some("dejavu")),
+            ("Noto Sans Symbols2", Some("noto")),
+            ("Noto Sans CJK SC", Some("noto")),
+            (":lang=ja", None),
+            (":lang=ko", None),
+        ];
         let found: Vec<Option<String>> = std::thread::scope(|s| {
-            let hs: Vec<_> = ["DejaVu Sans", "Noto Sans Symbols2", "Noto Sans CJK SC"]
+            let hs: Vec<_> = queries
                 .into_iter()
-                .map(|pattern| {
+                .map(|(pattern, family)| {
                     s.spawn(move || {
                         let o = std::process::Command::new("fc-match").arg("-f").arg("%{file}").arg(pattern).output().ok()?;
                         let path = String::from_utf8_lossy(&o.stdout).to_string();
                         let lower = path.to_lowercase();
-                        let wanted = pattern.split(' ').next().unwrap_or("").to_lowercase();
-                        (lower.contains(&wanted) && (lower.ends_with(".ttf") || lower.ends_with(".otf") || lower.ends_with(".ttc"))).then_some(path)
+                        let wanted = family.is_none_or(|f| lower.contains(f));
+                        (wanted && (lower.ends_with(".ttf") || lower.ends_with(".otf") || lower.ends_with(".ttc"))).then_some(path)
                     })
                 })
                 .collect();
             hs.into_iter().map(|h| h.join().ok().flatten()).collect()
         });
+        let mut found = found;
+        let mut seen = std::collections::HashSet::new();
+        found.retain(|p| p.as_ref().is_some_and(|p| seen.insert(p.clone())));
         for path in found.into_iter().flatten() {
             if let Some(b) = load(std::path::Path::new(&path)) {
                 out.push(b);

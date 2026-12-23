@@ -378,7 +378,7 @@ impl Assistant {
                     let n = ops.len();
                     st.commit(ops);
                     st.save();
-                    let what = if n == 1 { "eine Änderung".to_string() } else { format!("{n} Änderungen") };
+                    let what = if n == 1 { crate::i18n::tr("eine Änderung").into_owned() } else { crate::i18n::tr(&format!("{n} Änderungen")).into_owned() };
                     st.set_notice(
                         &if undo { format!("Zurückgenommen: {what} des Assistenten.") } else { format!("Der Assistent hat {what} vorgenommen. Mit Strg+Z lässt sich das zurücknehmen.") },
                         Some("ai-edit"),
@@ -989,7 +989,7 @@ fn tool_row(ui: &mut Ui, p: &Palette, run: &ToolRun, is_open: bool, actions: &mu
                         pre(ui, &run.detail);
                     }
                     cap(ui, if run.ok == Some(false) { "Fehler" } else { "Ergebnis" });
-                    let body = run.result.clone().unwrap_or_else(|| if run.ok.is_none() { crate::i18n::tr("Läuft …").into_owned() } else { run.summary.clone() });
+                    let body = run.result.clone().unwrap_or_else(|| if run.ok.is_none() { crate::i18n::tr("Läuft …").into_owned() } else { crate::i18n::tr(&run.summary).into_owned() });
                     pre(ui, &body);
                     ui.add_space(4.0);
                 });

@@ -36,7 +36,7 @@ impl PageList {
         // Kopf
         let head = Rect::from_min_size(rect.min, egui::vec2(rect.width(), HEADER_H));
         // Kopf: oben der Weg dorthin, darunter Farbpunkt, Abschnitt und Anzahl Seiten
-        let title = section.as_ref().map(|s| s.name.as_str()).unwrap_or("Seiten");
+        let title = section.as_ref().map(|s| s.name.clone()).unwrap_or_else(|| crate::i18n::tr("Seiten").into_owned());
         let color = section.as_ref().and_then(|s| super::rail::section_color(st, &s.path)).unwrap_or(p.accent);
         let count = section.as_ref().map(|s| s.pages.len()).unwrap_or(0);
         let count_s = if section.is_some() { format!("{count} {}", if count == 1 { "Seite" } else { "Seiten" }) } else { String::new() };
@@ -53,7 +53,7 @@ impl PageList {
             painter.circle_filled(pos2(tx + 4.0, line), 4.5, color);
             tx += 17.0;
         }
-        let g = galley_elided_raw(ui, title, theme::semibold(15.0), p.text, head.right() - 16.0 - cw - 10.0 - tx);
+        let g = galley_elided_raw(ui, &title, theme::semibold(15.0), p.text, head.right() - 16.0 - cw - 10.0 - tx);
         put(&painter, g, pos2(tx, line), Align2::LEFT_CENTER);
         text(ui, &painter, pos2(head.right() - 14.0, line), Align2::RIGHT_CENTER, &count_s, theme::body(12.0), p.dim);
         let chevron_y = if trail.is_empty() { head.center().y - 14.0 } else { head.top() + 17.0 };

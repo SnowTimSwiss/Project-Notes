@@ -1089,6 +1089,35 @@ mod tests {
     }
 
     #[test]
+    fn search_finds_transcribed_handwriting() {
+        let root = tmp();
+        let mut v = Vault::new("dev");
+        v.configure_spaces(&[SpaceEntry { id: "S".into(), name: "x".into(), path: root.to_string_lossy().into() }]);
+        let nb = v.create_notebook("N", "S").unwrap();
+        let sec = v.create_section(&nb, "A").unwrap();
+        let page = v.create_page(&sec, "P").unwrap();
+        let tree = v.read_tree();
+        let mut cache = crate::search::SearchCache::default();
+        assert!(cache.search(&v, &tree, "kettenregel", None, None).is_empty());
+
+        // Die Abschrift kommt erst nach der ersten Suche dazu: der Zwischenspeicher muss das merken.
+        let block = InkTranscript {
+            handle: "ink1".into(),
+            hash: "h".into(),
+            bbox: [0.0; 4],
+            kind: "text".into(),
+            text: "Die Kettenregel".into(),
+            model: "m".into(),
+            at: String::new(),
+        };
+        v.write_ink(&page, &InkCache { v: 1, blocks: vec![block] }).unwrap();
+        let hits = cache.search(&v, &tree, "kettenregel", None, None);
+        assert_eq!(hits.len(), 1);
+        assert!(hits[0].snippet.contains("Kettenregel"));
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
     fn conflict_copy_on_foreign_change() {
         let root = tmp();
         let mut v = Vault::new("dev");

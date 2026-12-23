@@ -237,22 +237,28 @@ fn mtime(p: &Path) -> f64 {
     std::fs::metadata(p).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs_f64()).unwrap_or(0.0)
 }
 
-/// Seitentexte, gültig bis sich die Datei ändert.
+/// Seitentexte samt abgeschriebener Handschrift, gültig bis sich Seite oder `.ink.json` ändern.
 #[derive(Default)]
 pub struct SearchCache {
-    texts: HashMap<String, (f64, String)>,
+    texts: HashMap<String, ((f64, f64), String)>,
 }
 
 impl SearchCache {
     fn text(&mut self, vault: &Vault, file: &str) -> String {
         let Ok(abs) = vault.abs(file) else { return String::new() };
-        let key = mtime(&abs);
+        let ink = abs.to_string_lossy().strip_suffix(PAGE_SUFFIX).map(|s| format!("{s}{INK_SUFFIX}"));
+        let key = (mtime(&abs), ink.map(|p| mtime(Path::new(&p))).unwrap_or(0.0));
         if let Some((k, t)) = self.texts.get(file) {
             if *k == key {
                 return t.clone();
             }
         }
-        let text = vault.read_page(file, false).map(|l| page_text(&l.page)).unwrap_or_default();
+        let mut text = vault.read_page(file, false).map(|l| page_text(&l.page)).unwrap_or_default();
+        // Ohne die Striche zu laden: das Sidecar wird beim Abschreiben jeweils aufgeräumt.
+        for block in vault.read_ink(file).blocks {
+            text.push(' ');
+            text.push_str(&block.text);
+        }
         self.texts.insert(file.to_string(), (key, text.clone()));
         text
     }

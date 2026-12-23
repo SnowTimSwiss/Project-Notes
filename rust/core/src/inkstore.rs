@@ -8,6 +8,9 @@
 //! Jedes Gerät schreibt neue Striche nur in eigene Häppchen. Radieren/Verschieben ändert auch
 //! fremde Häppchen; hat sich eines seit dem Laden auf der Platte geändert, wird es neu gelesen und
 //! nur die eigenen Änderungen darauf angewendet.
+//!
+//! Legt der Sync-Dienst eine Konfliktkopie eines Häppchens an, steht derselbe Strich in zwei
+//! Dateien. Er wird nur einmal gezeigt, und Radieren/Verschieben trifft beide.
 
 use crate::fsutil::{mtime_ms, write_atomic};
 use crate::types::Stroke;
@@ -198,8 +201,9 @@ impl InkStore {
 
     fn all(state: &InkState) -> Vec<Stroke> {
         let mut out = state.legacy.clone();
+        let mut seen = HashSet::new();
         for c in state.chunks.values() {
-            out.extend(c.strokes.iter().cloned());
+            out.extend(c.strokes.iter().filter(|s| seen.insert(s.id.as_str())).cloned());
         }
         out
     }
@@ -292,18 +296,31 @@ impl InkStore {
             };
             append(state, &mut ops, s);
         }
+        // Alle Häppchen, die den Strich enthalten — mit Konfliktkopien sind es mehrere.
+        let holders = |state: &InkState, id: &str| -> Vec<String> {
+            state.chunks.iter().filter(|(_, c)| c.strokes.iter().any(|s| s.id == id)).map(|(n, _)| n.clone()).collect()
+        };
         for id in &removed {
-            if let Some(name) = state.owner.get(id).cloned() {
+            for name in holders(state, id) {
                 ops.entry(name).or_default().remove.insert(id.clone());
             }
+            state.owner.remove(id);
         }
         for s in upserted {
             if removed.contains(&s.id) {
                 continue;
             }
-            match state.owner.get(&s.id).cloned() {
-                Some(name) => ops.entry(name).or_default().replace.push(s),
-                None => append(state, &mut ops, s),
+            if state.owner.contains_key(&s.id) {
+                let mut names = holders(state, &s.id);
+                if names.is_empty() {
+                    // Eben erst angehängt (alte Striche aus der Seitendatei).
+                    names.extend(state.owner.get(&s.id).cloned());
+                }
+                for name in names {
+                    ops.entry(name).or_default().replace.push(s.clone());
+                }
+            } else {
+                append(state, &mut ops, s);
             }
         }
         if ops.is_empty() {
@@ -327,11 +344,6 @@ impl InkStore {
             let strokes = serde_json::from_str::<ChunkFile>(&json)?.strokes;
             for s in &strokes {
                 state.owner.insert(s.id.clone(), name.clone());
-            }
-            for id in &o.remove {
-                if state.owner.get(id) == Some(&name) {
-                    state.owner.remove(id);
-                }
             }
             state.chunks.insert(name, Chunk { strokes, mtime_ms: mtime_ms(&path) });
             written.push(path);
@@ -385,6 +397,36 @@ pub fn peek_page_id(page_abs: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn conflict_copy_of_a_chunk_neither_doubles_nor_revives_strokes() {
+        let root = std::env::temp_dir().join(format!("pn-conflict-{}", ulid::Ulid::generate()));
+        std::fs::create_dir_all(&root).unwrap();
+        let page = root.join("P.page.json");
+        let stroke = |id: &str, x: f64| Stroke {
+            id: id.into(),
+            tool: crate::types::InkTool::Pen,
+            color: "#000".into(),
+            size: 2.0,
+            points: vec![x, 0.0, 0.5],
+            bbox: [x, 0.0, x, 0.0],
+            extra: Default::default(),
+        };
+        let store = InkStore::new("devA");
+        let written = store.write_strokes(&page, "p", vec![stroke("a", 1.0), stroke("b", 2.0)], vec![], Vec::new).unwrap();
+        let copy = written[0].to_string_lossy().replace(".json", " (conflicted copy).json");
+        std::fs::copy(&written[0], copy).unwrap();
+
+        let ids = |s: &InkStore| s.read_strokes(&page, "p", vec![]).iter().map(|s| s.id.clone()).collect::<Vec<_>>();
+        let other = InkStore::new("devB");
+        assert_eq!(ids(&other), ["a", "b"]);
+        other.write_strokes(&page, "p", vec![stroke("b", 9.0)], vec!["a".into()], Vec::new).unwrap();
+        let again = InkStore::new("devC");
+        let strokes = again.read_strokes(&page, "p", vec![]);
+        assert_eq!(strokes.len(), 1);
+        assert_eq!(strokes[0].points[0], 9.0);
+        std::fs::remove_dir_all(root).ok();
+    }
 
     #[test]
     fn read_chunk_fast_and_tolerant() {

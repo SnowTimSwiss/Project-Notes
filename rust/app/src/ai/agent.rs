@@ -204,7 +204,12 @@ Nur im Chat darfst du eine grössere Formel (Bruch, Wurzel, Summe, Integral) als
 in $$…$$ setzen, zum Beispiel $$x = \\frac{-b \\pm \\sqrt{b^2-4ac}}{2a}$$; sie wird dann gesetzt.";
 
 pub fn system_prompt(ctx: &EditorContext) -> String {
-    format!("{PROMPT_HEAD}\n{}\n\n{PROMPT_TAIL}", situation(ctx).join("\n"))
+    // Die Anweisungen bleiben deutsch; nur die Antwortsprache folgt der Oberfläche.
+    let tail = match crate::i18n::lang() {
+        crate::i18n::Lang::De => PROMPT_TAIL.to_string(),
+        crate::i18n::Lang::En => PROMPT_TAIL.replacen("auf Deutsch", "auf Englisch", 1),
+    };
+    format!("{PROMPT_HEAD}\n{}\n\n{tail}", situation(ctx).join("\n"))
 }
 
 /// Schliesst offene Werkzeugaufrufe im Verlauf (siehe agent.ts: repairHistory).

@@ -152,7 +152,13 @@ impl Pattern {
                     self.phs.iter().position(|p| p == key).and_then(|p| caps.get(p))
                 };
                 if let Some(v) = val {
-                    out.push_str(v);
+                    // Fehlertexte (`{e}`) kommen deutsch aus dem Kern und werden selbst übersetzt.
+                    // Alles andere sind Namen und Titel und bleibt, wie es ist.
+                    if key == "e" {
+                        out.push_str(&tr(v));
+                    } else {
+                        out.push_str(v);
+                    }
                 }
             }
         }
@@ -258,7 +264,7 @@ mod tests {
     use super::*;
     use std::sync::Mutex;
 
-    static LANG_LOCK: Mutex<()> = Mutex::new(());
+    pub(super) static LANG_LOCK: Mutex<()> = Mutex::new(());
 
     #[test]
     fn tabelle_hat_keine_doppelten_schluessel() {
@@ -323,5 +329,57 @@ mod tests {
         );
         set_lang(Lang::De);
         assert_eq!(tr("Willkommen bei Project Notes"), "Willkommen bei Project Notes");
+    }
+}
+
+#[cfg(test)]
+mod coverage {
+    use super::*;
+    use std::path::Path;
+
+    /// Dateien, deren Texte die Oberfläche zeigt.
+    const UI_DIRS: &[&str] = &["src/ui"];
+    const UI_FILES: &[&str] = &["src/audio.rs", "src/updater.rs"];
+    /// Deutsche Wörter in Quelltext, die nie angezeigt werden.
+    const ALLOWED: &[&str] = &["Schriften", "Einzelinstanz", "Suchthread", "Baum gelesen", "Seite gelesen", "PDF-Thread", "März", "Mär", "„{}“"];
+
+    fn literals(src: &str) -> Vec<String> {
+        let src = src.split("\n#[cfg(test)]\nmod ").next().unwrap_or("");
+        let re = regex::Regex::new(r#""((?:[^"\\\n]|\\.)*)""#).unwrap();
+        src.lines()
+            .filter(|l| !l.trim_start().starts_with("//") && !l.contains("eprintln") && !l.contains("panic!"))
+            .flat_map(|l| re.captures_iter(l).map(|c| c[1].to_string()).collect::<Vec<_>>())
+            .collect()
+    }
+
+    /// Jeder Text mit Umlaut oder typisch deutschem Wort braucht eine Übersetzung. Findet nicht
+    /// alles (einzelne Wörter wie „Datei“ stehen darum in der Liste), aber die üblichen Lücken.
+    #[test]
+    fn oberflaechentexte_sind_uebersetzt() {
+        let german = regex::Regex::new(r"[äöüÄÖÜ„]|\b(Seite|Seiten|Datei|Ordner|Notiz\w*|nicht|oder|und|der|die|das|Kein|Keine|Neu|Zeichnen|Ansicht|Suchen|Fragen|Fehler|Heute|Gestern|Stift)\b").unwrap();
+        // Platzhalter mit einem Beispielwert füllen und wie im Betrieb durch `tr` schicken.
+        let placeholder = regex::Regex::new(r"\{[^{}]*\}").unwrap();
+        let _guard = super::tests::LANG_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        set_lang(Lang::En);
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut files: Vec<_> = UI_FILES.iter().map(|f| root.join(f)).collect();
+        for dir in UI_DIRS {
+            files.extend(std::fs::read_dir(root.join(dir)).unwrap().map(|e| e.unwrap().path()));
+        }
+        let mut missing = Vec::new();
+        for file in files {
+            for lit in literals(&std::fs::read_to_string(&file).unwrap()) {
+                if !german.is_match(&lit) || ALLOWED.contains(&lit.as_str()) {
+                    continue;
+                }
+                let text = lit.replace("\\n", "\n").replace("\\\"", "\"");
+                let shown = placeholder.replace_all(&text, "7");
+                if tr(&shown) == shown {
+                    missing.push(format!("{}: {lit}", file.file_name().unwrap().to_string_lossy()));
+                }
+            }
+        }
+        set_lang(Lang::De);
+        assert!(missing.is_empty(), "ohne Übersetzung:\n{}", missing.join("\n"));
     }
 }
