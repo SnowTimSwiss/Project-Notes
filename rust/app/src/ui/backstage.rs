@@ -123,7 +123,7 @@ fn ink_settings(ui: &mut Ui, st: &mut State, env: &mut Env, ai: &pn_core::settin
         let automatic = tr("Automatisch (nur auf diesem Rechner)").into_owned();
         let label = |id: &str| ai.profiles.iter().find(|x| x.id == id).map(|x| format!("{} · {}", x.label, x.model));
         let selected = if chosen.is_empty() { automatic.clone() } else { label(&chosen).unwrap_or_else(|| tr("Profil fehlt").into_owned()) };
-        egui::ComboBox::from_id_salt("ink-profile").width(320.0).selected_text(selected).show_ui(ui, |ui| {
+        egui::ComboBox::from_id_salt("ink-profile").width(ui.available_width().min(320.0)).selected_text(selected).show_ui(ui, |ui| {
             let mut changed = ui.selectable_value(&mut chosen, String::new(), automatic.clone()).changed();
             for prof in &ai.profiles {
                 changed |= ui.selectable_value(&mut chosen, prof.id.clone(), format!("{} · {}", prof.label, prof.model)).changed();
@@ -136,7 +136,7 @@ fn ink_settings(ui: &mut Ui, st: &mut State, env: &mut Env, ai: &pn_core::settin
         });
         ui.add_space(6.0);
         let mut model = get(st, "inkModel");
-        let field = egui::TextEdit::singleline(&mut model).hint_text(tr("Modellname, leer = automatisch wählen").into_owned()).desired_width(320.0);
+        let field = egui::TextEdit::singleline(&mut model).hint_text(tr("Modellname, leer = automatisch wählen").into_owned()).desired_width(ui.available_width().min(320.0));
         if ui.add(field).changed() {
             st.settings.set_ui("inkModel", serde_json::json!(model));
         }
@@ -202,7 +202,7 @@ fn facts(ui: &mut Ui, p: &theme::Palette, rows: &[(String, String)], dt_bold: bo
 fn hint(ui: &mut Ui, p: &theme::Palette, s: &str) {
     ui.add_space(14.0);
     ui.scope(|ui| {
-        ui.set_max_width(560.0);
+        ui.set_max_width(ui.available_width().min(560.0));
         ui.add(egui::Label::new(RichText::new(crate::i18n::tr(s).into_owned()).size(12.5).color(p.dim)).wrap());
     });
 }
@@ -479,7 +479,7 @@ impl BackstageView {
                     let current = st.settings.ui("penDevice").and_then(|v| v.as_str()).map(String::from);
                     let mut pick = current.clone();
                     egui::ComboBox::from_id_salt("pen-device")
-                        .width(420.0)
+                        .width(ui.available_width().min(420.0))
                         .selected_text(pick.clone().unwrap_or_else(|| crate::i18n::tr("Automatisch erkennen").into_owned()))
                         .show_ui(ui, |ui| {
                             ui.selectable_value(&mut pick, None, crate::i18n::tr("Automatisch erkennen").into_owned());
@@ -532,9 +532,11 @@ impl BackstageView {
             }
             for sp in &spaces {
                 ui.add_space(10.0);
-                ui.horizontal_top(|ui| {
+                // Schmal: Umbenennen und Entfernen unter die Angaben.
+                let narrow = ui.available_width() < 420.0;
+                ui.with_layout(if narrow { egui::Layout::top_down(egui::Align::LEFT) } else { egui::Layout::left_to_right(egui::Align::TOP) }, |ui| {
                     ui.vertical(|ui| {
-                        ui.set_width(ui.available_width() - 190.0);
+                        ui.set_width(ui.available_width() - if narrow { 0.0 } else { 190.0 });
                         if let Some((id, buf)) = self.renaming.as_mut().filter(|(id, _)| *id == sp.id) {
                             let r = ui.add(egui::TextEdit::singleline(buf).font(theme::bold(14.0)));
                             if !r.has_focus() && !r.lost_focus() {
@@ -567,7 +569,7 @@ impl BackstageView {
                                 history = Some((sp.id.clone(), on));
                             }
                             ui.add_space(6.0);
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 if ghost(ui, &p, "Sichern …") {
                                     env.archive = Some(super::ArchiveReq::Backup(sp.id.clone(), sp.name.clone()));
                                 }
@@ -653,7 +655,7 @@ impl BackstageView {
         card(ui, &p, |ui| {
             card_head(ui, env, "Folder", "Automatische Sicherungen");
             let days = st.settings.ui("backupDays").and_then(|v| v.as_u64()).unwrap_or(0);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 for (value, label) in [(0u64, "Aus"), (1, "Täglich"), (7, "Wöchentlich")] {
                     if ui.radio(days == value, RichText::new(crate::i18n::tr(label).into_owned()).size(13.0).color(p.text)).clicked() {
                         st.settings.set_ui("backupDays", serde_json::json!(value));
@@ -810,7 +812,7 @@ impl BackstageView {
                     }
                     let prof_now = prof.clone();
                     ui.add_space(6.0);
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         if primary(ui, &p, "Verbindung prüfen") && self.ai_models_rx.is_none() {
                             self.ai_status = Some("Verbinde …".into());
                             let (tx, rx) = std::sync::mpsc::channel();
