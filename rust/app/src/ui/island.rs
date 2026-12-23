@@ -58,21 +58,63 @@ pub fn show(ui: &mut Ui, st: &mut State, env: &mut Env, area: Rect) -> IslandOut
     slots.extend(SIZES.iter().map(|s| Slot::Size(*s)));
     slots.extend([Slot::Sep, Slot::Undo, Slot::Redo, Slot::Sep, Slot::Ai, Slot::Exit]);
 
-    let w: f32 = slots.iter().map(slot_w).sum::<f32>() + PAD * 2.0;
-    let pill = Rect::from_min_size(pos2(area.center().x - w / 2.0, area.top() + 10.0), vec2(w, H));
+    let (centers, size) = layout(&slots, area.width() - 16.0);
+    let w = size.x;
+    let pill = Rect::from_min_size(pos2(area.center().x - w / 2.0, area.top() + 10.0), size);
     // Eigene Ebene: die Zeichenfläche nimmt dort weder Maus noch Stift an.
     egui::Area::new(egui::Id::unique("island"))
         .order(egui::Order::Foreground)
         .fixed_pos(pill.min)
         .constrain(false)
         .show(ui.ctx(), |ui| {
-            let (pill, _) = ui.allocate_exact_size(vec2(w, H), Sense::click_and_drag());
-            paint(ui, st, env, pill, &slots, hl, &mut out);
+            let (pill, _) = ui.allocate_exact_size(size, Sense::click_and_drag());
+            paint(ui, st, env, pill, &slots, &centers, hl, &mut out);
         });
     out
 }
 
-fn paint(ui: &mut Ui, st: &mut State, env: &mut Env, pill: Rect, slots: &[Slot], hl: bool, out: &mut IslandOut) {
+/// Die Mitte jedes Elements (relativ zur Leiste) und deren Grösse. Passt nicht alles in eine
+/// Reihe (Handy), bricht die Leiste zwischen den Gruppen um.
+fn layout(slots: &[Slot], max_w: f32) -> (Vec<Option<egui::Vec2>>, egui::Vec2) {
+    let mut rows: Vec<Vec<usize>> = vec![Vec::new()];
+    let mut row_w = PAD * 2.0;
+    let mut start = 0;
+    while start < slots.len() {
+        // Eine Gruppe samt dem Trennstrich davor.
+        let end = slots[start + 1..].iter().position(|s| matches!(s, Slot::Sep)).map_or(slots.len(), |i| start + 1 + i);
+        let gw: f32 = slots[start..end].iter().map(slot_w).sum();
+        let mut from = start;
+        if row_w + gw > max_w && !rows.last().is_some_and(Vec::is_empty) {
+            rows.push(Vec::new());
+            row_w = PAD * 2.0;
+            if matches!(slots[from], Slot::Sep) {
+                from += 1;
+            }
+        }
+        row_w += slots[from..end].iter().map(slot_w).sum::<f32>();
+        if let Some(row) = rows.last_mut() {
+            row.extend(from..end);
+        }
+        start = end;
+    }
+    let width = |row: &[usize]| row.iter().map(|&i| slot_w(&slots[i])).sum::<f32>() + PAD * 2.0;
+    let w = rows.iter().map(|r| width(r)).fold(0.0, f32::max);
+    let row_h = H - 4.0;
+    let h = H + (rows.len() - 1) as f32 * row_h;
+    let mut centers = vec![None; slots.len()];
+    for (n, row) in rows.iter().enumerate() {
+        let mut x = PAD + (w - width(row)) / 2.0;
+        for &i in row {
+            let sw = slot_w(&slots[i]);
+            centers[i] = Some(vec2(x + sw / 2.0, H / 2.0 + n as f32 * row_h));
+            x += sw;
+        }
+    }
+    (centers, vec2(w, h))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint(ui: &mut Ui, st: &mut State, env: &mut Env, pill: Rect, slots: &[Slot], centers: &[Option<egui::Vec2>], hl: bool, out: &mut IslandOut) {
     let painter = ui.painter().clone();
     let shadow = Shadow { offset: [0, 6], blur: 22, spread: 0, color: Color32::from_black_alpha(70) };
     painter.add(shadow.as_shape(pill, CornerRadius::same((H / 2.0) as u8)));
@@ -86,13 +128,11 @@ fn paint(ui: &mut Ui, st: &mut State, env: &mut Env, pill: Rect, slots: &[Slot],
 
     let white = Color32::from_rgb(0xf4, 0xf4, 0xf5);
     let dim = Color32::from_rgb(0xa1, 0xa1, 0xaa);
-    let mut x = pill.left() + PAD;
-    let cy = pill.center().y;
     let has_page = st.doc.is_some();
     for (i, s) in slots.iter().enumerate() {
-        let sw = slot_w(s);
-        let r = Rect::from_center_size(pos2(x + sw / 2.0, cy), vec2(sw - 2.0, BTN));
-        x += sw;
+        let Some(c) = centers[i] else { continue };
+        let r = Rect::from_center_size(pill.min + c, vec2(slot_w(s) - 2.0, BTN));
+        let cy = r.center().y;
         if let Slot::Sep = s {
             painter.line_segment([pos2(r.center().x, cy - 12.0), pos2(r.center().x, cy + 12.0)], egui::Stroke::new(1.0, Color32::from_white_alpha(28)));
             continue;
