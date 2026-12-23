@@ -504,6 +504,16 @@ pub(super) static EN: &[(&str, &str)] = &[
     ("Wöchentlich", "Weekly"),
     ("Ordner für Sicherungen wählen", "Choose a folder for backups"),
     ("Gesichert wird jeder erreichbare Speicherort als .projectnotes-Datei, während die App läuft. Die fünf neusten Sicherungen je Speicherort bleiben erhalten. Wiederherstellen kannst du sie oben mit „Importieren“.", "Every reachable storage location is saved as a .projectnotes file while the app is running. The five newest backups per location are kept. Restore one with “Import” above."),
+    ("Handschrift durchsuchbar machen", "Make handwriting searchable"),
+    ("Handschrift im Hintergrund abschreiben", "Transcribe handwriting in the background"),
+    ("Automatisch (nur auf diesem Rechner)", "Automatic (on this computer only)"),
+    ("Profil fehlt", "Profile is missing"),
+    ("Modellname, leer = automatisch wählen", "Model name, empty = choose automatically"),
+    ("Kein Modell auf diesem Rechner eingerichtet. Richte unten eines ein oder wähle oben ausdrücklich eines.", "No model on this computer is set up. Add one below or explicitly choose one above."),
+    ("Achtung: Dieses Modell läuft in der Cloud. Bilder deiner gesamten Handschrift werden an den Anbieter geschickt, und das kann Geld kosten.", "Warning: this model runs in the cloud. Images of all your handwriting are sent to the provider, and this may cost money."),
+    ("Damit findet die Suche auch Handgeschriebenes. Gearbeitet wird nur, wenn du eine halbe Minute nichts tust, Seite für Seite. „Automatisch“ nimmt ein Modell auf diesem Rechner, das Bilder lesen kann, und schickt nichts ins Netz.", "Search then finds handwriting too. It only works after half a minute without input, one page at a time. “Automatic” uses a model on this computer that can read images and sends nothing over the network."),
+    ("Dieses Modell läuft in der Cloud. Wähle dafür das Profil ausdrücklich aus.", "This model runs in the cloud. Select the profile explicitly to use it."),
+    ("Kein installiertes Modell kann Bilder lesen. Installiere eines, zum Beispiel mit `ollama pull gemma4`.", "No installed model can read images. Install one, for example with `ollama pull gemma4`."),
 ];
 
 pub(super) static EN_TPL: &[(&str, &str)] = &[
@@ -637,4 +647,5 @@ pub(super) static EN_TPL: &[(&str, &str)] = &[
     ("Eine Datei hat sich während des Exports geändert: {}", "A file changed during export: {}"),
     ("Nextcloud lädt die Datei noch herunter: {}", "Nextcloud is still downloading the file: {}"),
     ("Automatische Sicherung fehlgeschlagen: {e}", "Automatic backup failed: {e}"),
+    ("Modell: {} · {} Seiten warten", "Model: {} · {} pages waiting"),
 ];

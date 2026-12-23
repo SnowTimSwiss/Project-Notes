@@ -110,6 +110,8 @@ pub struct Env {
     pub drag_page: Option<String>,
     pub drag_page_release: bool,
     pub pick_space: bool,
+    /// Stand der Abschrift im Hintergrund (für die Einstellungen).
+    pub ink_status: crate::ai::background::Status,
     pub pick_insert: bool,
     /// Aufnahme starten oder stoppen (Menüband, Abzeichen).
     pub toggle_recording: bool,
@@ -147,6 +149,8 @@ pub struct App {
     /// Laufende automatische Sicherung und wann zuletzt nachgesehen wurde.
     backup: Option<std::sync::mpsc::Receiver<Result<usize, String>>>,
     backup_checked: std::time::Instant,
+    background: crate::ai::background::Background,
+    background_checked: Option<std::time::Instant>,
     instance: Option<crate::instance::Instance>,
     pending_external: Vec<PathBuf>,
     /// Laufender PDF-Export.
@@ -207,6 +211,7 @@ impl App {
                 pick_insert: false,
                 toggle_recording: false,
                 archive: None,
+                ink_status: Default::default(),
                 export_pdf: None,
                 show_history: None,
                 ai_compose: None,
@@ -222,6 +227,8 @@ impl App {
             import_prompt: None,
             jobs: Vec::new(),
             backup: None,
+            background: crate::ai::background::Background::new(),
+            background_checked: None,
             // Erst eine Minute nach dem Start: der soll nicht warten müssen.
             backup_checked: std::time::Instant::now() - BACKUP_CHECK + std::time::Duration::from_secs(60),
             instance: None,
@@ -978,6 +985,44 @@ impl App {
     }
 
     /// Ergebnisse von Dialogen und Hintergrundarbeit übernehmen.
+    /// Gibt der Abschrift im Hintergrund die aktuellen Einstellungen und meldet, ob jemand
+    /// gerade arbeitet.
+    fn poll_background(&mut self, ctx: &egui::Context) {
+        if ctx.input(|i| !i.events.is_empty()) {
+            self.background.activity();
+        }
+        self.background.set_assistant_busy(self.ai.busy());
+        if self.background_checked.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(2)) {
+            return;
+        }
+        self.background_checked = Some(std::time::Instant::now());
+        let config = self.background_config();
+        let bridge = self.ai.bridge(ctx);
+        self.background.configure(config, || bridge);
+        self.env.ink_status = self.background.status();
+        // Ohne Eingaben zeichnet egui nicht neu; Speicherorte und Profile sollen trotzdem ankommen.
+        if self.st.settings.ui("inkBackground").and_then(|v| v.as_bool()).unwrap_or(false) {
+            ctx.request_repaint_after(std::time::Duration::from_secs(10));
+        }
+    }
+
+    fn background_config(&self) -> Option<crate::ai::background::Config> {
+        let setting = |key| self.st.settings.ui(key).and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+        if !self.st.settings.ui("inkBackground").and_then(|v| v.as_bool()).unwrap_or(false) {
+            return None;
+        }
+        let chosen = setting("inkProfile");
+        let ai = crate::secrets::load_ai(&self.st.settings);
+        let profile = crate::ai::background::pick_profile(&ai, &chosen)?.clone();
+        Some(crate::ai::background::Config {
+            vault: std::sync::Arc::new(self.st.vault.reader()),
+            profile,
+            model: setting("inkModel"),
+            local_only: chosen.is_empty(),
+            spaces: self.st.tree.spaces.iter().filter(|s| s.available).map(|s| (s.id.clone(), s.path.clone().into())).collect(),
+        })
+    }
+
     /// Stündlich nachsehen, ob eine automatische Sicherung fällig ist.
     fn poll_backup(&mut self) {
         if let Some(rx) = &self.backup {
@@ -989,7 +1034,13 @@ impl App {
             self.backup = None;
         }
         let days = self.st.settings.ui("backupDays").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
-        if days == 0 || self.backup_checked.elapsed() < BACKUP_CHECK {
+        if days == 0 {
+            return;
+        }
+        // Auch ohne Eingaben rechtzeitig wieder nachsehen.
+        let wait = BACKUP_CHECK.saturating_sub(self.backup_checked.elapsed());
+        if !wait.is_zero() {
+            self.ctx.request_repaint_after(wait);
             return;
         }
         self.backup_checked = std::time::Instant::now();
@@ -1220,6 +1271,7 @@ impl ShellApp for App {
         }
         self.poll_jobs();
         self.poll_backup();
+        self.poll_background(ui.ctx());
         self.run_export(ui, out);
         self.ai.poll(ui, &mut self.st, &mut self.env, out, self.stage);
         self.shortcuts(ui);

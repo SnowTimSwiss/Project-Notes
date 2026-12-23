@@ -172,7 +172,11 @@ impl Assistant {
         }
     }
 
-    fn bridge(&self, ctx: &egui::Context) -> Bridge {
+    pub fn busy(&self) -> bool {
+        self.busy
+    }
+
+    pub fn bridge(&self, ctx: &egui::Context) -> Bridge {
         let ctx = ctx.clone();
         Bridge { tx: self.bridge_tx.clone(), wake: Arc::new(move || ctx.request_repaint()) }
     }
