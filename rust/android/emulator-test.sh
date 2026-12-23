@@ -8,12 +8,15 @@ ID=ch.tim.projectnotes.prototype
 NOTES="files/Notizen/Ausprobieren/Erste Schritte"
 FAILED=0
 check() { if eval "$2"; then echo "OK   $1"; else echo "FEHLT $1"; FAILED=1; fi; }
-shot() { sleep "${2:-3}"; adb exec-out screencap -p > "$OUT/$1.png"; }
+shot() {
+    sleep "${2:-3}"; adb exec-out screencap -p > "$OUT/$1.png"
+    adb logcat -d | grep -q panicked && echo "Panic vor Bild $1"
+}
 # Koordinaten in dp ab dem oberen Rand des Inhalts (unter der Statusleiste).
 tap() { adb shell input tap $(( $1 * SCALE )) $(( ($2 + BAR) * SCALE )); sleep 2; }
 page() { adb shell "run-as $ID cat '$NOTES/Willkommen.page.json'"; }
 alive() { [ -n "$(adb shell pidof $ID)" ]; }
-crashes() { adb logcat -d | grep -E -A6 "FATAL|panicked|Fatal signal|AndroidRuntime: .*Exception" | head -40 | grep . && FAILED=1; }
+crashes() { adb logcat -d | grep -E -A6 "FATAL|panicked|Fatal signal|AndroidRuntime: .*Exception" | head -20 | grep . && FAILED=1; }
 
 adb install -r "$APK" >/dev/null
 adb shell settings put secure show_ime_with_hard_keyboard 1
