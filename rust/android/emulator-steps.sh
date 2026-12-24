@@ -65,6 +65,8 @@ adb shell mkdir -p /sdcard/Pictures
 adb shell screencap -p /sdcard/Pictures/geteilt.png
 adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Pictures/geteilt.png >/dev/null; sleep 5
 MEDIA=$(adb shell content query --uri content://media/external/images/media --projection _id:_display_name | grep geteilt.png | grep -oE "_id=[0-9]+" | cut -d= -f2 | head -1)
+# Die Testshell kann die Leseerlaubnis nicht mitgeben (eine echte App tut das): darum hier so.
+adb shell appops set $ID MANAGE_EXTERNAL_STORAGE allow
 adb shell am start -W -a android.intent.action.SEND -t image/png --grant-read-uri-permission --eu android.intent.extra.STREAM content://media/external/images/media/${MEDIA:-1} -n $ID/.MainActivity
 shot handy-16-geteilt 5
 echo "Bild in der Mediathek: ${MEDIA:-keins}"
