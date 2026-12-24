@@ -32,7 +32,15 @@ cargo test            # must pass before you open a PR
 Packaging (`rust/packaging/`) is usually only needed for releases; see
 [rust/README.md](rust/README.md).
 
-The [README](README.md#development) has an overview of where things live in the source.
+Where things live:
+
+- `rust/core/`: data model, vault, search, tags, archive, assistant providers, Office formats
+- `rust/app/`: window and pen input, user interface (egui), GPU ink, PDF, audio, updater
+- `rust/packaging/`: deb, rpm, Windows installer and Flatpak; `flake.nix` in the root builds the Nix package
+- `rust/PARITY.md`: feature-by-feature comparison with the Electron version
+- `flatpak/`, `build/`: desktop file, metainfo, MIME types and icons used by the packages
+
+The file format is described in [docs/how-notes-are-stored.md](docs/how-notes-are-stored.md).
 
 ## Pull requests
 
