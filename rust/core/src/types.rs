@@ -255,6 +255,16 @@ pub struct Stroke {
 }
 
 impl Stroke {
+    /// Gefüllte Fläche (Farbeimer) statt gezogener Linie.
+    pub fn is_fill(&self) -> bool {
+        self.extra.get("fill").and_then(serde_json::Value::as_bool).unwrap_or(false)
+    }
+
+    /// Linienart: `None` durchgezogen, sonst `"dashed"` oder `"dotted"`.
+    pub fn dash(&self) -> Option<&str> {
+        self.extra.get("dash").and_then(serde_json::Value::as_str)
+    }
+
     pub fn point_count(&self) -> usize {
         self.points.len() / 3
     }

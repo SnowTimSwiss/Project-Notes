@@ -254,6 +254,16 @@ pub(super) static EN: &[(&str, &str)] = &[
     ("✕", "✕"),
     ("—", "—"),
     ("Alles bereit", "All set"),
+    ("Füllen", "Fill"),
+    ("In eine umrandete Fläche oder eine Form tippen, um sie zu füllen", "Tap inside an outlined area or a shape to fill it"),
+    ("Füllung entfernen", "Remove fill"),
+    ("Farbe, mit der in die Fläche getippt wird", "Color used when you tap an area"),
+    ("Farbeimer", "Paint bucket"),
+    ("Die Fläche ist nicht geschlossen oder nicht ganz zu sehen.", "The area isn't closed or isn't fully visible."),
+    ("Linienart", "Line style"),
+    ("Durchgezogen", "Solid"),
+    ("Gestrichelt", "Dashed"),
+    ("Gepunktet", "Dotted"),
     ("Wähle den Ordner im geöffneten Fenster aus.", "Select a folder in the window that opened."),
     ("Wähle deine Sprache. Du kannst sie später unter Datei → Informationen ändern.", "Choose your language. You can change it later under File → Information."),
     ("Wähle unten einen Ordner aus.", "Choose a folder below."),
@@ -547,6 +557,7 @@ pub(super) static EN: &[(&str, &str)] = &[
 ];
 
 pub(super) static EN_TPL: &[(&str, &str)] = &[
+    ("Version konnte nicht gesichert werden: {e}", "Couldn't save a version: {e}"),
     ("{} (Stand {})", "{} (version {})"),
     ("{} von {} MB · {} MB/s", "{} of {} MB · {} MB/s"),
     ("{} {} an {} {} in den letzten {} {}", "{} {} across {} {} over the last {} {}"),

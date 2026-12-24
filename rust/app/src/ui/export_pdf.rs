@@ -505,15 +505,34 @@ impl Export {
             .map(|d| {
                 d.strokes
                     .iter()
-                    .map(|s| {
-                        let outline = crate::ink::freehand::stroke_outline(&s.points, s.size, s.tool == pn_core::types::InkTool::Highlighter, true)
-                            .iter()
-                            .map(|p| {
-                                let (x, y) = v.to_screen(p[0], p[1]);
-                                [rect.left() + x as f32, rect.top() + y as f32]
-                            })
-                            .collect();
-                        VInk { outline, rgba: crate::ink::render::stroke_rgba(s) }
+                    .filter(|s| s.is_fill())
+                    .chain(d.strokes.iter().filter(|s| !s.is_fill()))
+                    .flat_map(|s| {
+                        // Löcher einer Farbfläche: Ringe zu einem Zug verbinden (hin und zurück auf
+                        // derselben Kante), das füllt gerade/ungerade wie auf dem Bildschirm.
+                        let mut rings = crate::ink::render::outlines(s, true);
+                        if s.is_fill() && rings.len() > 1 {
+                            let anchor = rings[0][0];
+                            let mut joined = rings.remove(0);
+                            joined.push(anchor);
+                            for ring in rings.drain(..) {
+                                joined.extend(ring.iter().copied());
+                                joined.push(ring[0]);
+                                joined.push(anchor);
+                            }
+                            rings = vec![joined];
+                        }
+                        let rgba = crate::ink::render::stroke_rgba(s);
+                        rings.into_iter().map(move |ring| {
+                            let outline = ring
+                                .iter()
+                                .map(|p| {
+                                    let (x, y) = v.to_screen(p[0], p[1]);
+                                    [rect.left() + x as f32, rect.top() + y as f32]
+                                })
+                                .collect();
+                            VInk { outline, rgba }
+                        })
                     })
                     .filter(|i| i.outline.len() >= 3)
                     .collect()

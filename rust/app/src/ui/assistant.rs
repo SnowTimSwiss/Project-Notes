@@ -1109,6 +1109,7 @@ fn tool_name(t: Tool) -> &'static str {
         Tool::Highlighter => "highlighter",
         Tool::Eraser => "eraser",
         Tool::Lasso => "lasso",
+        Tool::Fill => "fill",
         Tool::Shape => "shape",
     }
 }

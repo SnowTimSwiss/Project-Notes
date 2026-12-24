@@ -141,6 +141,14 @@ fn swatch(ui: &mut Ui, p: &theme::Palette, bar: &mut Bar, color: &str, active: b
 
 /// Farbknopf mit Unterstrich und Menü (`ColorMenu`).
 #[allow(clippy::too_many_arguments)]
+fn dash_label(kind: &str) -> &'static str {
+    match kind {
+        "dashed" => "Gestrichelt",
+        "dotted" => "Gepunktet",
+        _ => "Durchgezogen",
+    }
+}
+
 fn color_menu(ui: &mut Ui, p: &theme::Palette, bar: &mut Bar, id: &str, label: &str, wide: bool, underline: Option<Color32>, colors: &[&str], none_label: Option<&str>, tip: &str) -> Option<Option<String>> {
     let font = if wide { theme::semibold(12.5) } else { theme::bold(13.0) };
     let tw = text_width(ui, label, font.clone());
@@ -731,6 +739,7 @@ impl Ribbon {
             (Tool::Highlighter, "Marker", "Marker", "Transparent markieren"),
             (Tool::Eraser, "Radierer", "Eraser", "Striche löschen, ganz oder mit „Teilradierer“ nur den berührten Teil"),
             (Tool::Lasso, "Lasso", "Lasso", "Handschrift und Objekte einkreisen"),
+            (Tool::Fill, "Füllen", "Fill", "In eine umrandete Fläche oder eine Form tippen, um sie zu füllen"),
         ] {
             let resp = wide_btn(ui, env, bar, label, Some(icon), label, st.tool == tool, hint);
             if st.tool == tool {
@@ -756,6 +765,18 @@ impl Ribbon {
         }
         bar.x -= 4.0;
         bar.end(ui, &p, "Werkzeuge");
+
+        if st.tool == Tool::Fill {
+            bar.begin();
+            let current = st.fill_color.as_deref().and_then(theme::parse_css_color);
+            if let Some(c) = color_menu(ui, &p, bar, "eimerfarbe", "Füllfarbe", true, current, &FILL_COLORS, Some("Füllung entfernen"), "Farbe, mit der in die Fläche getippt wird") {
+                st.fill_color = c;
+                st.save_prefs();
+            }
+            bar.x -= 4.0;
+            bar.end(ui, &p, "Farbeimer");
+            return;
+        }
 
         bar.begin();
         let hl = st.tool == Tool::Highlighter;
@@ -826,6 +847,19 @@ impl Ribbon {
         let vr = Rect::from_min_size(pos2(bar.x, bar.cy - 10.0), vec2(30.0, 20.0));
         text(ui, ui.painter(), vr.center(), Align2::CENTER_CENTER, &format!("{:.1}", st.pen_size), theme::body(12.0), p.dim);
         bar.x += 30.0;
+        if st.tool != Tool::Highlighter {
+            let label = dash_label(&st.pen_dash);
+            let r = select_box(ui, &p, bar, "dash", 112.0, label, "Linienart");
+            egui::Popup::menu(&r).show(|ui| {
+                for kind in ["", "dashed", "dotted"] {
+                    if menu_row(ui, &p, dash_label(kind), 120.0, 24.0, 13.0) {
+                        st.pen_dash = kind.into();
+                        st.save_prefs();
+                        ui.close();
+                    }
+                }
+            });
+        }
         bar.end(ui, &p, "Farbe und Stärke");
 
         bar.begin();

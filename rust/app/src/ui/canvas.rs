@@ -78,6 +78,15 @@ pub fn style_shapes(st: &mut State, stroke: Option<String>, fill: Option<Option<
     st.commit(ops);
 }
 
+/// Zusatzfelder eines neuen Strichs: die gewählte Linienart (nur beim Stift).
+fn dash_extra(st: &State, tool: InkTool) -> pn_core::types::Extra {
+    let mut extra = pn_core::types::Extra::default();
+    if tool == InkTool::Pen && !st.pen_dash.is_empty() {
+        extra.insert("dash".into(), st.pen_dash.clone().into());
+    }
+    extra
+}
+
 #[derive(Clone)]
 enum Gesture {
     Ink {
@@ -703,7 +712,7 @@ impl Canvas {
                             Some(s) if !s.is_empty() => s.clone(),
                             _ => points.iter().flat_map(|p| [round2(p[0]), round2(p[1]), (p[2] * 1000.0).round() / 1000.0]).collect(),
                         };
-                        let s = Stroke { id: "live".into(), tool: *tool, color: color.clone(), size: *size, points: flat, bbox: [0.0; 4], extra: Default::default() };
+                        let s = Stroke { id: "live".into(), tool: *tool, color: color.clone(), size: *size, points: flat, bbox: [0.0; 4], extra: dash_extra(st, *tool) };
                         let mut m = mesh_for_stroke(&s, false);
                         // Die Vorschau in Seitenkoordinaten wie die festen Striche.
                         m.verts.shrink_to_fit();
@@ -733,7 +742,7 @@ impl Canvas {
             } else {
                 match st.tool {
                     Tool::Pen | Tool::Highlighter => egui::CursorIcon::Crosshair,
-                    Tool::Lasso | Tool::Shape => egui::CursorIcon::Crosshair,
+                    Tool::Lasso | Tool::Shape | Tool::Fill => egui::CursorIcon::Crosshair,
                     Tool::Eraser => egui::CursorIcon::Cell,
                     Tool::Select => {
                         if hovered_el.is_some() {
@@ -781,7 +790,7 @@ impl Canvas {
         }
         // Tinte zuoberst, wie auf dem Bildschirm.
         if let Some(d) = st.doc.as_ref().filter(|_| !self.print_skip_ink) {
-            for s in &d.strokes {
+            for s in d.strokes.iter().filter(|s| s.is_fill()).chain(d.strokes.iter().filter(|s| !s.is_fill())) {
                 let m = mesh_for_stroke(s, true);
                 if m.indices.is_empty() {
                     continue;
@@ -1647,7 +1656,7 @@ impl Canvas {
             return;
         }
         let Some(doc) = &st.doc else { return };
-        let hits: Vec<Arc<Stroke>> = doc.strokes.iter().filter(|s| stroke_hits_point(s, px, py, radius)).cloned().collect();
+        let hits: Vec<Arc<Stroke>> = doc.strokes.iter().filter(|s| !s.is_fill() && stroke_hits_point(s, px, py, radius)).cloned().collect();
         if hits.is_empty() {
             return;
         }
@@ -1666,7 +1675,7 @@ impl Canvas {
             let [x0, y0, x1, y1] = s.bbox;
             px >= x0 - pad && px <= x1 + pad && py >= y0 - pad && py <= y1 + pad
         };
-        for s in doc.strokes.iter().filter(near) {
+        for s in doc.strokes.iter().filter(near).filter(|s| !s.is_fill()) {
             let Some(pieces) = super::doc::cut_stroke(s, px, py, radius) else { continue };
             ops.push(Op::DelStroke(s.clone()));
             // Ein Stück aus dieser Geste verschwindet wieder; sonst ist es ein ursprünglicher Strich.
@@ -1684,6 +1693,56 @@ impl Canvas {
         }
         if !ops.is_empty() {
             st.apply_silently(&ops);
+        }
+    }
+
+    /// Farbeimer: vorhandene Füllung umfärben oder entfernen, sonst die umschlossene Fläche füllen,
+    /// sonst die angetippte Form.
+    fn fill_at(&mut self, st: &mut State, rect: Rect, px: f64, py: f64) {
+        let color = st.fill_color.clone();
+        let Some(doc) = &st.doc else { return };
+        let old = doc.strokes.iter().rev().find(|s| s.is_fill() && crate::ink::fill::contains(&s.points, px, py)).cloned();
+        if let Some(old) = old {
+            match color {
+                None => st.commit(vec![Op::DelStroke(old)]),
+                Some(c) if c != old.color => {
+                    let new = Arc::new(Stroke { id: super::doc::new_id(), color: c, ..(*old).clone() });
+                    st.commit(vec![Op::DelStroke(old), Op::AddStroke(new)]);
+                }
+                Some(_) => {}
+            }
+            return;
+        }
+        let v = st.viewport;
+        let (x0, y0) = v.to_page(0.0, 0.0);
+        let (x1, y1) = v.to_page(rect.width() as f64, rect.height() as f64);
+        let shape = doc
+            .page
+            .elements
+            .iter()
+            .filter(|e| matches!(e, PageElement::Shape(s) if !s.shape.is_linear() && px >= s.x && px <= s.x + s.w && py >= s.y && py <= s.y + s.h))
+            .max_by(|a, b| a.z().total_cmp(&b.z()))
+            .cloned();
+        let flooded = color.as_ref().map(|_| crate::ink::fill::flood(&doc.strokes, [x0, y0, x1, y1], (px, py), 1.0 / v.zoom));
+        match flooded {
+            Some(Ok(points)) if !points.is_empty() => {
+                let bbox = bbox_of(&points);
+                let mut extra = pn_core::types::Extra::default();
+                extra.insert("fill".into(), true.into());
+                let fill = Stroke { id: super::doc::new_id(), tool: InkTool::Pen, color: color.unwrap_or_default(), size: 0.1, points, bbox, extra };
+                st.commit(vec![Op::AddStroke(Arc::new(fill))]);
+            }
+            _ => {
+                if let Some(before @ PageElement::Shape(_)) = shape {
+                    let mut after = before.clone();
+                    if let PageElement::Shape(s) = &mut after {
+                        s.fill = color;
+                    }
+                    st.commit(vec![Op::UpdEl { before, after }]);
+                } else if matches!(flooded, Some(Err(crate::ink::fill::FillError::Open))) {
+                    st.set_notice("Die Fläche ist nicht geschlossen oder nicht ganz zu sehen.", None);
+                }
+            }
         }
     }
 
@@ -1706,6 +1765,8 @@ impl Canvas {
                     self.begin_erase(st, px, py);
                 } else if st.tool == Tool::Shape {
                     self.gesture = Some(Gesture::Shape { start: (px, py), cur: (px, py) });
+                } else if st.tool == Tool::Fill {
+                    self.fill_at(st, rect, px, py);
                 } else if st.tool == Tool::Lasso {
                     self.gesture = Some(Gesture::Lasso(vec![[px, py]]));
                 } else {
@@ -1752,6 +1813,7 @@ impl Canvas {
                     Tool::Eraser => {
                         self.begin_erase(st, px, py);
                     }
+                    Tool::Fill => self.fill_at(st, rect, px, py),
                     Tool::Lasso => self.gesture = Some(Gesture::Lasso(vec![[px, py]])),
                     Tool::Shape => self.gesture = Some(Gesture::Shape { start: (px, py), cur: (px, py) }),
                     Tool::Select => self.select_down(ui, st, env, e, px, py),
@@ -2329,7 +2391,8 @@ impl Canvas {
                 }
                 let flat: Vec<f64> = points.iter().flat_map(|p| [round2(p[0]), round2(p[1]), (p[2] * 1000.0).round() / 1000.0]).collect();
                 let bbox = bbox_of(&flat);
-                let rough = Arc::new(Stroke { id: super::doc::new_id(), tool, color: color.clone(), size, points: flat, bbox, extra: Default::default() });
+                let extra = dash_extra(st, tool);
+                let rough = Arc::new(Stroke { id: super::doc::new_id(), tool, color: color.clone(), size, points: flat, bbox, extra: extra.clone() });
                 st.commit(vec![Op::AddStroke(rough.clone())]);
                 // Gehalten und als Form erkannt: als eigener Schritt ersetzen, damit Strg+Z
                 // zum Rohstrich zurückführt.
@@ -2337,7 +2400,7 @@ impl Canvas {
                     let shape = snap.filter(|s| !s.is_empty()).or_else(|| recognized_ink(&points));
                     if let Some(flat) = shape {
                         let bbox = bbox_of(&flat);
-                        let clean = Arc::new(Stroke { id: super::doc::new_id(), tool, color, size, points: flat, bbox, extra: Default::default() });
+                        let clean = Arc::new(Stroke { id: super::doc::new_id(), tool, color, size, points: flat, bbox, extra });
                         st.commit(vec![Op::DelStroke(rough), Op::AddStroke(clean)]);
                     }
                 }
@@ -2467,6 +2530,9 @@ impl Canvas {
                 // Kurzes Tippen mit dem Finger; zweimal kurz hintereinander auf einem Bild, einer
                 // PDF-Seite oder einer Form setzt dort einen Textblock (wie der Doppelklick).
                 let tap = matches!(e.kind, PenKind::Touch(_)) && e.time - self.touch_start.0 < 0.35 && e.pos.distance(self.touch_start.1) < 12.0;
+                if tap && st.tool == Tool::Fill {
+                    self.fill_at(st, rect, px, py);
+                }
                 if tap {
                     let double = e.time - self.last_tap.0 < 0.5 && e.pos.distance(self.last_tap.1) < 30.0;
                     if double {

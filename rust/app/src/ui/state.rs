@@ -17,6 +17,8 @@ pub enum Tool {
     Eraser,
     Lasso,
     Shape,
+    /// Farbeimer: geschlossene Flächen füllen.
+    Fill,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -179,6 +181,10 @@ pub struct State {
     pub shape_kind: ShapeKind,
     pub shape_stroke: String,
     pub shape_fill: Option<String>,
+    /// Farbe des Farbeimers; `None` entfernt Füllungen.
+    pub fill_color: Option<String>,
+    /// Linienart des Stifts: leer (durchgezogen), `dashed` oder `dotted`.
+    pub pen_dash: String,
     pub shape_width: f64,
     /// Radierer löscht nur den berührten Teil eines Strichs (sonst ganze Striche).
     pub eraser_partial: bool,
@@ -304,6 +310,11 @@ impl State {
             shape_stroke: s(prefs.get("shapeStroke"), "#1b1d22"),
             shape_fill: prefs.get("shapeFill").and_then(|v| v.as_str()).map(String::from),
             shape_width: n(prefs.get("shapeWidth"), 0.5, 40.0, 2.0),
+            fill_color: match prefs.get("fillColor") {
+                Some(v) => v.as_str().map(String::from),
+                None => Some("#bfdbfe".into()),
+            },
+            pen_dash: s(prefs.get("penDash"), ""),
             eraser_partial: prefs.get("eraserPartial").and_then(|v| v.as_bool()).unwrap_or(false),
             shape_recognition: prefs.get("shapeRecognition").and_then(|v| v.as_bool()).unwrap_or(false),
             selection: Vec::new(),
@@ -448,6 +459,8 @@ impl State {
             "shapeStroke": self.shape_stroke,
             "shapeFill": self.shape_fill,
             "shapeWidth": self.shape_width,
+            "fillColor": self.fill_color,
+            "penDash": self.pen_dash,
             "eraserPartial": self.eraser_partial,
             "shapeRecognition": self.shape_recognition,
             "ribbonTab": self.ribbon_tab.key(),
