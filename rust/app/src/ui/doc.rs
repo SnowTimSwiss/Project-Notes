@@ -105,6 +105,30 @@ pub fn element_box(el: &PageElement) -> (f64, f64) {
     }
 }
 
+/// Gehen durch `ops` viel Tinte oder Inhalte verloren? Dann lohnt sich vorher eine Version.
+pub fn loses_much(ops: &[Op]) -> bool {
+    let (mut strokes, mut elements) = (0isize, 0isize);
+    let mut content = false;
+    for op in ops {
+        match op {
+            Op::DelStroke(_) => strokes += 1,
+            Op::AddStroke(_) => strokes -= 1,
+            Op::DelEl(e) => {
+                elements += 1;
+                content |= match e {
+                    PageElement::Text(t) => !t.html.trim().is_empty(),
+                    _ => true,
+                };
+            }
+            Op::AddEl(_) => elements -= 1,
+            _ => {}
+        }
+    }
+    strokes >= BIG_LOSS_STROKES || elements >= 3 || (elements > 0 && content)
+}
+
+pub const BIG_LOSS_STROKES: isize = 15;
+
 pub fn bottom_edge(elements: &[PageElement]) -> f64 {
     elements.iter().map(|e| e.y() + element_box(e).1).fold(0.0, f64::max)
 }
@@ -116,6 +140,19 @@ pub fn translate_stroke(s: &Stroke, dx: f64, dy: f64) -> Stroke {
         n.points[i + 1] += dy;
     }
     n.bbox = [s.bbox[0] + dx, s.bbox[1] + dy, s.bbox[2] + dx, s.bbox[3] + dy];
+    n
+}
+
+/// Strich um `center` drehen (Grad, im Uhrzeigersinn auf dem Bildschirm).
+pub fn rotate_stroke(s: &Stroke, center: (f64, f64), deg: f64) -> Stroke {
+    let (sn, cs) = deg.to_radians().sin_cos();
+    let mut n = s.clone();
+    for p in n.points.chunks_exact_mut(3) {
+        let (dx, dy) = (p[0] - center.0, p[1] - center.1);
+        p[0] = round2(center.0 + dx * cs - dy * sn);
+        p[1] = round2(center.1 + dx * sn + dy * cs);
+    }
+    n.bbox = bbox_of(&n.points);
     n
 }
 

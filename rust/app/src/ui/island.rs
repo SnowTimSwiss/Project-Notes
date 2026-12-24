@@ -49,6 +49,7 @@ pub fn show(ui: &mut Ui, st: &mut State, env: &mut Env, area: Rect) -> IslandOut
         Slot::Tool(Tool::Highlighter, "Marker", "Marker"),
         Slot::Tool(Tool::Eraser, "Eraser", "Radierer"),
         Slot::Tool(Tool::Lasso, "Lasso", "Lasso"),
+        Slot::Tool(Tool::Fill, "Fill", "Füllen"),
         Slot::Sep,
     ];
     let colors: &[&'static str] = if hl { &HIGHLIGHT_COLORS } else { &PEN_COLORS };

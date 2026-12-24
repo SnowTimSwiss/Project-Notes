@@ -12,7 +12,8 @@ use super::state::{State, Viewport};
 use super::Env;
 use crate::shell::{FrameOutput, OffscreenReq};
 use egui::{pos2, vec2, Rect, Ui};
-use pn_core::types::{SectionNode, VaultTree};
+use pn_core::types::{PageElement, PdfPageElement, SectionNode, VaultTree};
+use std::collections::HashMap;
 
 const PADDING: f64 = 24.0;
 const MIN_WIDTH: f64 = 800.0;
@@ -130,6 +131,34 @@ pub struct PdfSheet {
     pub size: [f32; 2],
     pub texts: Vec<VText>,
     pub ink: Vec<VInk>,
+    pub pages: Vec<VPage>,
+}
+
+/// Eine importierte PDF-Seite, die als Vektor über ihr Rasterbild gelegt wird: bleibt scharf
+/// und durchsuchbar.
+pub struct VPage {
+    /// x, y, Breite, Höhe in UI-Punkten.
+    pub rect: [f32; 4],
+    pub doc: krilla::pdf::PdfDocument,
+    /// Ab 0 gezählt.
+    pub index: usize,
+}
+
+/// Darf diese PDF-Seite als Vektor obenauf? Nicht gedreht und nichts liegt über ihr, das nur im
+/// Rasterbild steckt (Formen, Bilder, Tabellen) und sonst verdeckt würde. Text und Tinte kommen
+/// ohnehin danach.
+fn on_top(pd: &PdfPageElement, elements: &[PageElement]) -> bool {
+    if pd.extra.get("rotation").and_then(|v| v.as_f64()).unwrap_or(0.0) != 0.0 {
+        return false;
+    }
+    !elements.iter().any(|e| {
+        if matches!(e, PageElement::Text(_)) || e.id() == pd.id || e.z() < pd.z {
+            return false;
+        }
+        let (w, h) = super::doc::element_box(e);
+        let (x, y) = (e.x(), e.y());
+        x < pd.x + pd.w && x + w > pd.x && y < pd.y + pd.h && y + h > pd.y
+    })
 }
 
 /// Ein Text, der als echte Schrift ins PDF kommt.
@@ -332,6 +361,11 @@ fn draw_text(surface: &mut krilla::surface::Surface, t: &egui::epaint::TextShape
 
 /// Baut das PDF: eine Seite pro Blatt, A4-Breite, Höhe nach Seitenverhältnis.
 pub fn build_pdf(sheets: &[PdfSheet]) -> Result<Vec<u8>, String> {
+    // Manche fremde PDFs lassen sich nicht übernehmen: dann bleibt es beim Rasterbild.
+    build(sheets, true).or_else(|e| if sheets.iter().any(|s| !s.pages.is_empty()) { build(sheets, false) } else { Err(e) })
+}
+
+fn build(sheets: &[PdfSheet], vector_pages: bool) -> Result<Vec<u8>, String> {
     use krilla::geom::{PathBuilder, Size, Transform};
     let mut doc = krilla::Document::new();
     let mut fonts: Vec<(&'static [u8], krilla::text::Font)> = Vec::new();
@@ -345,6 +379,16 @@ pub fn build_pdf(sheets: &[PdfSheet]) -> Result<Vec<u8>, String> {
         let img = krilla::image::Image::from_jpeg(krilla::Data::from(sh.jpeg.data.clone()), true)?;
         if let Some(sz) = Size::from_wh(sh.size[0], sh.size[1]) {
             surface.draw_image(img, sz);
+        }
+        for p in sh.pages.iter().filter(|_| vector_pages) {
+            let [x, y, pw, ph] = p.rect;
+            let (Some(size), Some(back)) = (Size::from_wh(pw, ph), rect_path(Rect::from_min_size(egui::pos2(x, y), egui::vec2(pw, ph)))) else { continue };
+            // Weiss darunter, sonst schimmert das Rasterbild um die scharfen Kanten.
+            surface.set_fill(Some(fill(egui::Color32::WHITE, 1.0)));
+            surface.draw_path(&back);
+            surface.push_transform(&Transform::from_translate(x, y));
+            surface.draw_pdf_page(&p.doc, size, p.index);
+            surface.pop();
         }
         let sheet = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(sh.size[0], sh.size[1]));
         for t in &sh.texts {
@@ -408,7 +452,9 @@ pub struct Export {
     next_id: u64,
     pub images: Vec<PdfSheet>,
     /// Vektor-Ebene des Blatts, das gerade gerastert wird.
-    pending: Option<([f32; 2], Vec<VText>, Vec<VInk>)>,
+    pending: Option<([f32; 2], Vec<VText>, Vec<VInk>, Vec<VPage>)>,
+    /// Geladene PDF-Anhänge; `None`: nicht lesbar.
+    assets: HashMap<std::path::PathBuf, Option<(krilla::pdf::PdfDocument, usize)>>,
     pub error: Option<String>,
     /// Bilder, in denen noch nachgeladen wurde (PDF-Seiten) — gegen endloses Warten.
     retries: u32,
@@ -425,7 +471,7 @@ impl Export {
     }
 
     pub fn new(scope: Scope, files: Vec<String>) -> Export {
-        Export { scope, files, index: 0, canvas: Canvas::default(), page: None, waiting: None, next_id: 1, images: Vec::new(), pending: None, error: None, retries: 0 }
+        Export { scope, files, index: 0, canvas: Canvas::default(), page: None, waiting: None, next_id: 1, images: Vec::new(), pending: None, error: None, retries: 0, assets: HashMap::new() }
     }
 
     fn load(&self, st: &State, file: &str) -> Result<Doc, String> {
@@ -505,21 +551,59 @@ impl Export {
             .map(|d| {
                 d.strokes
                     .iter()
-                    .map(|s| {
-                        let outline = crate::ink::freehand::stroke_outline(&s.points, s.size, s.tool == pn_core::types::InkTool::Highlighter, true)
-                            .iter()
-                            .map(|p| {
-                                let (x, y) = v.to_screen(p[0], p[1]);
-                                [rect.left() + x as f32, rect.top() + y as f32]
-                            })
-                            .collect();
-                        VInk { outline, rgba: crate::ink::render::stroke_rgba(s) }
+                    .filter(|s| s.is_fill())
+                    .chain(d.strokes.iter().filter(|s| !s.is_fill()))
+                    .flat_map(|s| {
+                        // Löcher einer Farbfläche: Ringe zu einem Zug verbinden (hin und zurück auf
+                        // derselben Kante), das füllt gerade/ungerade wie auf dem Bildschirm.
+                        let mut rings = crate::ink::render::outlines(s, true);
+                        if s.is_fill() && rings.len() > 1 {
+                            let anchor = rings[0][0];
+                            let mut joined = rings.remove(0);
+                            joined.push(anchor);
+                            for ring in rings.drain(..) {
+                                joined.extend(ring.iter().copied());
+                                joined.push(ring[0]);
+                                joined.push(anchor);
+                            }
+                            rings = vec![joined];
+                        }
+                        let rgba = crate::ink::render::stroke_rgba(s);
+                        rings.into_iter().map(move |ring| {
+                            let outline = ring
+                                .iter()
+                                .map(|p| {
+                                    let (x, y) = v.to_screen(p[0], p[1]);
+                                    [rect.left() + x as f32, rect.top() + y as f32]
+                                })
+                                .collect();
+                            VInk { outline, rgba }
+                        })
                     })
                     .filter(|i| i.outline.len() >= 3)
                     .collect()
             })
             .unwrap_or_default();
-        self.pending = Some(([rect.width(), rect.height()], texts, ink));
+        let mut pages = Vec::new();
+        for e in doc.as_ref().map(|d| d.page.elements.as_slice()).unwrap_or_default() {
+            let PageElement::Pdf(pd) = e else { continue };
+            let (x, y) = v.to_screen(pd.x, pd.y);
+            let r = Rect::from_min_size(pos2(rect.left() + x as f32, rect.top() + y as f32), vec2((pd.w * v.zoom) as f32, (pd.h * v.zoom) as f32));
+            if !r.intersects(rect) || !on_top(pd, &doc.as_ref().unwrap().page.elements) {
+                continue;
+            }
+            let Ok(path) = st.vault.asset_file(section, &pd.asset) else { continue };
+            let loaded = self.assets.entry(path).or_insert_with_key(|path| {
+                let pdf = std::sync::Arc::new(krilla::pdf::Pdf::new(pn_core::lock::read(path).ok()?).ok()?);
+                let count = pdf.pages().len();
+                Some((krilla::pdf::PdfDocument::new(pdf), count))
+            });
+            let index = (pd.page as usize).saturating_sub(1);
+            if let Some((doc, _)) = loaded.as_ref().filter(|(_, count)| index < *count) {
+                pages.push(VPage { rect: [r.left(), r.top(), r.width(), r.height()], doc: doc.clone(), index });
+            }
+        }
+        self.pending = Some(([rect.width(), rect.height()], texts, ink, pages));
         let id = self.next_id;
         self.next_id += 1;
         self.waiting = Some(id);
@@ -534,7 +618,7 @@ impl Export {
         }
         self.waiting = None;
         match (image.as_ref().and_then(encode_jpeg), self.pending.take()) {
-            (Some(jpeg), Some((size, texts, ink))) => self.images.push(PdfSheet { jpeg, size, texts, ink }),
+            (Some(jpeg), Some((size, texts, ink, pages))) => self.images.push(PdfSheet { jpeg, size, texts, ink, pages }),
             _ => {
                 self.error = Some("Eine Seite konnte nicht in ein Bild umgewandelt werden.".into());
                 return;
@@ -585,7 +669,7 @@ mod tests {
         assert!(keep.is_empty(), "Text sollte als Vektor gehen");
         let img = egui::ColorImage::new([400, 300], vec![egui::Color32::WHITE; 400 * 300]);
         let ink = vec![VInk { outline: vec![[50.0, 200.0], [300.0, 210.0], [300.0, 220.0], [50.0, 212.0]], rgba: [20, 60, 200, 255] }];
-        PdfSheet { jpeg: encode_jpeg(&img).unwrap(), size: [400.0, 300.0], texts, ink }
+        PdfSheet { jpeg: encode_jpeg(&img).unwrap(), size: [400.0, 300.0], texts, ink, pages: Vec::new() }
     }
 
     #[test]
@@ -599,6 +683,16 @@ mod tests {
         if let Ok(dir) = std::env::var("PN_PDF_SAMPLE") {
             std::fs::write(std::path::Path::new(&dir).join("sample.pdf"), &pdf).unwrap();
         }
+
+        // Das erzeugte PDF als importierte Seite wieder einbetten: Text und Schrift bleiben Vektor.
+        let source = krilla::pdf::Pdf::new(pdf.clone()).unwrap();
+        let mut sheet = sample_sheet();
+        sheet.texts.clear();
+        sheet.pages.push(VPage { rect: [10.0, 10.0, 200.0, 150.0], doc: krilla::pdf::PdfDocument::new(std::sync::Arc::new(source)), index: 0 });
+        let nested = build(&[sheet], true).unwrap();
+        let has = |needle: &[u8]| nested.windows(needle.len()).any(|w| w == needle);
+        assert!(has(b"/Form"), "Seite als Vektor-Objekt");
+        assert!(has(b"/FontFile2"), "Schrift der Quelle übernommen");
         assert_eq!(file_name("a/b\u{7}"), "a b.pdf");
         assert_eq!(file_name("  "), "Notizen.pdf");
     }

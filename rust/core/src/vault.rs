@@ -554,6 +554,24 @@ impl Vault {
         Ok(())
     }
 
+    /// `page` (der Stand vor einer grossen Änderung) sofort als Version festhalten. Anders als
+    /// [`Self::snapshot_now`] muss er dafür nicht auf der Platte stehen.
+    pub fn keep_version(&self, rel: &str, page: &Page) -> Result<()> {
+        if !self.history_enabled(rel) {
+            return Ok(());
+        }
+        let now = chrono::Utc::now().timestamp_millis();
+        crate::history::record(&self.abs(rel)?, &page.id, self.ink.device(), now, true, || Some(page.clone()))?;
+        Ok(())
+    }
+
+    /// Einer Version einen Namen geben (sie wird dann nie ausgedünnt) oder ihn wieder entfernen.
+    pub fn name_version(&self, rel: &str, version: &str, name: Option<&str>) -> Result<()> {
+        let path = self.abs(rel)?;
+        let id = peek_page_id(&path).ok_or_else(|| anyhow!("Die Seite lässt sich nicht lesen."))?;
+        crate::history::set_name(&path, &id, version, name)
+    }
+
     /// Frühere Versionen einer Seite, neueste zuerst.
     pub fn versions(&self, rel: &str) -> Vec<crate::history::VersionInfo> {
         let Ok(path) = self.abs(rel) else { return Vec::new() };

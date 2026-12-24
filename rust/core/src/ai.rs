@@ -59,7 +59,8 @@ pub fn group_ink(strokes: &[Stroke]) -> Vec<InkBlock> {
         bbox: Bbox,
         members: Vec<usize>,
     }
-    let mut order: Vec<(usize, Bbox)> = strokes.iter().enumerate().map(|(i, s)| (i, inflated(s))).collect();
+    // Farbflächen sind keine Handschrift.
+    let mut order: Vec<(usize, Bbox)> = strokes.iter().enumerate().filter(|(_, s)| !s.is_fill()).map(|(i, s)| (i, inflated(s))).collect();
     order.sort_by(|a, b| a.1[0].partial_cmp(&b.1[0]).unwrap_or(std::cmp::Ordering::Equal));
 
     let mut closed: Vec<Group> = Vec::new();

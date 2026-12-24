@@ -35,24 +35,32 @@ pub fn parse_color(c: &str) -> [u8; 3] {
 }
 
 pub fn tessellate_outline(outline: &[[f64; 2]], rgba: [u8; 4]) -> StrokeMesh {
-    if outline.len() < 3 {
+    tessellate(std::slice::from_ref(&outline.to_vec()), rgba, FillRule::NonZero)
+}
+
+fn tessellate(rings: &[Vec<[f64; 2]>], rgba: [u8; 4], rule: FillRule) -> StrokeMesh {
+    let mut b = Path::builder();
+    let mut any = false;
+    for outline in rings.iter().filter(|r| r.len() >= 3) {
+        any = true;
+        b.begin(lyon_tessellation::math::point(outline[0][0] as f32, outline[0][1] as f32));
+        for p in &outline[1..] {
+            if p[0].is_finite() && p[1].is_finite() {
+                b.line_to(lyon_tessellation::math::point(p[0] as f32, p[1] as f32));
+            }
+        }
+        b.end(true);
+    }
+    if !any {
         return StrokeMesh::default();
     }
-    let mut b = Path::builder();
-    b.begin(lyon_tessellation::math::point(outline[0][0] as f32, outline[0][1] as f32));
-    for p in &outline[1..] {
-        if p[0].is_finite() && p[1].is_finite() {
-            b.line_to(lyon_tessellation::math::point(p[0] as f32, p[1] as f32));
-        }
-    }
-    b.end(true);
     let path = b.build();
     let mut buffers: VertexBuffers<Vertex, u32> = VertexBuffers::new();
     // Ein Zerleger pro Thread: spart beim Öffnen tausender Striche die Speicheranforderungen.
     thread_local! {
         static TESS: std::cell::RefCell<FillTessellator> = std::cell::RefCell::new(FillTessellator::new());
     }
-    let opts = FillOptions::default().with_fill_rule(FillRule::NonZero).with_tolerance(0.05);
+    let opts = FillOptions::default().with_fill_rule(rule).with_tolerance(0.05);
     TESS.with_borrow_mut(|tess| {
         let _ = tess.tessellate_path(
             &path,
@@ -68,13 +76,83 @@ pub fn tessellate_outline(outline: &[[f64; 2]], rgba: [u8; 4]) -> StrokeMesh {
 
 pub fn stroke_rgba(s: &Stroke) -> [u8; 4] {
     let [r, g, b] = parse_color(&s.color);
-    let a = if s.tool == InkTool::Highlighter { (HIGHLIGHT_ALPHA * 255.0).round() as u8 } else { 255 };
+    let a = if s.is_fill() {
+        // Durchscheinend: ein Bild unter der Fläche bleibt erkennbar.
+        170
+    } else if s.tool == InkTool::Highlighter {
+        (HIGHLIGHT_ALPHA * 255.0).round() as u8
+    } else {
+        255
+    };
     [r, g, b, a]
 }
 
+/// Die Vielecke eines Strichs: ein Umriss, bei gestrichelten einer je Stück, bei Farbflächen die
+/// Ringe (mit Löchern, gerade/ungerade zu füllen).
+pub fn outlines(s: &Stroke, last: bool) -> Vec<Vec<[f64; 2]>> {
+    if s.is_fill() {
+        return super::fill::rings(&s.points);
+    }
+    let highlighter = s.tool == InkTool::Highlighter;
+    match s.dash() {
+        Some(kind) => dash_pieces(&s.points, s.size, kind).iter().map(|p| freehand::stroke_outline(p, s.size, highlighter, true)).collect(),
+        None => vec![freehand::stroke_outline(&s.points, s.size, highlighter, last)],
+    }
+}
+
+/// Zerlegt eine Linie in Striche (`dashed`) oder Punkte (`dotted`), passend zur Strichstärke.
+pub fn dash_pieces(points: &[f64], size: f64, kind: &str) -> Vec<Vec<f64>> {
+    let (on, off) = if kind == "dotted" { (0.0, size * 2.4 + 1.0) } else { (size * 3.0 + 4.0, size * 2.0 + 4.0) };
+    let mut out: Vec<Vec<f64>> = Vec::new();
+    let mut piece: Vec<f64> = Vec::new();
+    let mut drawing = true;
+    let mut left = on;
+    let mut prev: Option<[f64; 3]> = None;
+    for c in points.chunks_exact(3) {
+        let p = [c[0], c[1], c[2]];
+        let Some(mut a) = prev.replace(p) else {
+            piece.extend(p);
+            continue;
+        };
+        let mut len = (p[0] - a[0]).hypot(p[1] - a[1]);
+        while len > left {
+            let t = if len == 0.0 { 1.0 } else { left / len };
+            let m = [a[0] + (p[0] - a[0]) * t, a[1] + (p[1] - a[1]) * t, a[2] + (p[2] - a[2]) * t];
+            piece.extend(m);
+            if drawing {
+                out.push(std::mem::take(&mut piece));
+            }
+            drawing = !drawing;
+            len -= left;
+            left = if drawing { on } else { off };
+            a = m;
+        }
+        left -= len;
+        if drawing {
+            piece.extend(p);
+        }
+    }
+    if !piece.is_empty() {
+        out.push(piece);
+    }
+    out
+}
+
+
 pub fn mesh_for_stroke(s: &Stroke, last: bool) -> StrokeMesh {
-    let outline = freehand::stroke_outline(&s.points, s.size, s.tool == InkTool::Highlighter, last);
-    tessellate_outline(&outline, stroke_rgba(s))
+    let rgba = stroke_rgba(s);
+    let rings = outlines(s, last);
+    if s.is_fill() {
+        return tessellate(&rings, rgba, FillRule::EvenOdd);
+    }
+    let mut mesh = StrokeMesh::default();
+    for ring in &rings {
+        let part = tessellate_outline(ring, rgba);
+        let base = mesh.verts.len() as u32;
+        mesh.verts.extend(part.verts);
+        mesh.indices.extend(part.indices.into_iter().map(|i| i + base));
+    }
+    mesh
 }
 
 /// Was der Renderer pro Bild braucht. Wird zwischen UI-Thread und Zeichen-Rückruf geteilt.
@@ -442,6 +520,7 @@ fn stroke_hash(s: &Stroke) -> u64 {
     s.color.hash(&mut h);
     s.size.to_bits().hash(&mut h);
     (s.tool == InkTool::Highlighter).hash(&mut h);
+    (s.is_fill(), s.dash()).hash(&mut h);
     s.points.len().hash(&mut h);
     for p in &s.points {
         p.to_bits().hash(&mut h);
@@ -479,7 +558,10 @@ impl MeshCache {
             self.map.insert(s.id.clone(), (s.clone(), stroke_hash(s), m.clone()));
             out[i] = Some(m);
         }
-        strokes.iter().zip(out).map(|(s, m)| (s.id.clone(), m.unwrap_or_default())).collect()
+        // Farbflächen liegen unter aller Tinte, egal wann sie entstanden sind.
+        let mut list: Vec<_> = strokes.iter().zip(out).map(|(s, m)| (!s.is_fill(), s.id.clone(), m.unwrap_or_default())).collect();
+        list.sort_by_key(|x| x.0);
+        list.into_iter().map(|(_, id, m)| (id, m)).collect()
     }
 
     pub fn retain(&mut self, ids: &std::collections::HashSet<&str>) {
@@ -490,6 +572,17 @@ impl MeshCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dashes_cover_parts_of_the_line() {
+        let line: Vec<f64> = (0..=10).flat_map(|i| [i as f64 * 10.0, 0.0, 0.5]).collect();
+        let pieces = dash_pieces(&line, 2.0, "dashed");
+        // 10 an, 8 aus auf 100 Einheiten.
+        assert_eq!(pieces.len(), 6);
+        assert_eq!((pieces[0][0], pieces[0][pieces[0].len() - 3]), (0.0, 10.0));
+        assert_eq!(pieces[1][0], 18.0);
+        assert!(dash_pieces(&line, 2.0, "dotted").len() > 15);
+    }
 
     #[test]
     fn visible_ranges_keep_order_and_skip_far_strokes() {
