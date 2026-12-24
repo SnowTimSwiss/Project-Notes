@@ -1075,7 +1075,7 @@ fn confirm_card(ui: &mut Ui, p: &Palette, pending: &Pending, actions: &mut Vec<A
 }
 
 /// Gestrichenes rot und durchgestrichen, Neues grün hinterlegt.
-fn diff_job(p: &Palette, parts: &[(DiffKind, String)]) -> egui::text::LayoutJob {
+pub(super) fn diff_job(p: &Palette, parts: &[(DiffKind, String)]) -> egui::text::LayoutJob {
     let mut job = egui::text::LayoutJob::default();
     let font = theme::body(13.0);
     for (kind, text) in parts {

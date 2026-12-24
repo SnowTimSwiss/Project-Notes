@@ -4,6 +4,13 @@
 //! auch in bereits eingesetzten Texten (`format!`) erkennt.
 
 pub(super) static EN: &[(&str, &str)] = &[
+    ("Vergleichen", "Compare"),
+    ("Zuklappen", "Collapse"),
+    ("Benennen", "Name"),
+    ("Name der Version", "Version name"),
+    ("verschoben oder umgestaltet", "moved or restyled"),
+    ("Kein Unterschied zum heutigen Stand.", "No difference from the current page."),
+    ("Von dieser Version bis heute: Grün kam dazu, Rot fiel weg.", "From this version to now: green was added, red was removed."),
     ("Abbrechen", "Cancel"),
     ("Absatz", "Paragraph"),
     ("Abschnitt", "Section"),
@@ -557,6 +564,8 @@ pub(super) static EN: &[(&str, &str)] = &[
 ];
 
 pub(super) static EN_TPL: &[(&str, &str)] = &[
+    ("Version konnte nicht gelesen werden: {}", "Could not read version: {}"),
+    ("Name konnte nicht gespeichert werden: {}", "Could not save name: {}"),
     ("Version konnte nicht gesichert werden: {e}", "Couldn't save a version: {e}"),
     ("{} (Stand {})", "{} (version {})"),
     ("{} von {} MB · {} MB/s", "{} of {} MB · {} MB/s"),
