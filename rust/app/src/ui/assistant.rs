@@ -724,7 +724,7 @@ impl Assistant {
         }
         let used = cui.min_rect().height() + 32.0;
         if (used - self.compose_h).abs() > 0.5 {
-            self.compose_h = used.clamp(80.0, rect.height() * 0.6);
+            self.compose_h = compose_height(used, rect.height());
             ctx.request_repaint();
         }
 
@@ -1232,9 +1232,24 @@ impl RasterJob {
     }
 }
 
+/// Höhe der Eingabe unten: mindestens 80, höchstens 60 % des Panels.
+fn compose_height(used: f32, panel: f32) -> f32 {
+    used.min(panel * 0.6).max(80.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compose_height_survives_a_tiny_window() {
+        // `clamp` bräche ab, sobald 60 % der Höhe unter dem Mindestmass liegen.
+        for h in [-20.0, 0.0, 100.0, 133.0] {
+            assert_eq!(compose_height(150.0, h), 80.0);
+        }
+        assert_eq!(compose_height(150.0, 800.0), 150.0);
+        assert!((compose_height(900.0, 800.0) - 480.0).abs() < 0.01);
+    }
 
     #[test]
     fn shots() {
