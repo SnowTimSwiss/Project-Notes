@@ -20,6 +20,8 @@ Android 10 oder neuer). Sie ist mit dem Debug-Schlüssel signiert und nicht für
 
 - Unter 600 dp Breite (Handy) steht immer eine Spalte da: Notizbücher → Seiten → Seite. Oben eine
   Kopfleiste (Zurück, Suche, Assistent, Menü), unten die Werkzeuge und Register.
+- Aus anderen Apps lassen sich Bilder, PDFs, Ton und .projectnotes-Dateien per „Teilen“ auf die offene Seite holen.
+- Langes Drücken öffnet die Kontextmenüs.
 - Ab 600 dp (Tablet) gilt die Aufteilung vom Desktop; hochkant sind die Spalten schmaler.
 - Die Werkzeugleiste lässt sich seitlich wischen.
 - Die Zurück-Geste schliesst, was offen ist, und geht dann eine Ebene nach oben.
