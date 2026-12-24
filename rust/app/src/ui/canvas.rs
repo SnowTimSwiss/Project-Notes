@@ -2345,8 +2345,17 @@ impl Canvas {
             Some(Gesture::Erase) => {
                 if !self.erased.is_empty() || !self.erase_added.is_empty() {
                     let ops: Vec<Op> = self.erased.drain(..).map(Op::DelStroke).chain(self.erase_added.drain(..).map(Op::AddStroke)).collect();
+                    // Vor grossem Radieren den Stand davor in den Verlauf legen.
+                    let before = st.doc.as_ref().filter(|_| super::doc::loses_much(&ops)).map(|d| {
+                        let mut d = d.clone();
+                        d.apply(&ops.iter().rev().map(super::doc::Op::invert).collect::<Vec<_>>());
+                        d.to_page()
+                    });
                     // Schon entfernt: nur den Undo-Eintrag anlegen.
                     st.push_undo(ops);
+                    if let Some(page) = before {
+                        st.keep_version(&page);
+                    }
                 }
             }
             Some(Gesture::TextSelect { moved, .. }) => {

@@ -1001,6 +1001,7 @@ impl State {
         if ops.is_empty() {
             return;
         }
+        let before = super::doc::loses_much(&ops).then(|| doc.to_page());
         doc.apply(&ops);
         self.undo_stack.push(ops);
         if self.undo_stack.len() > 200 {
@@ -1008,6 +1009,17 @@ impl State {
         }
         self.redo_stack.clear();
         self.touch();
+        if let Some(page) = before {
+            self.keep_version(&page);
+        }
+    }
+
+    /// Einen Stand der offenen Seite in den Verlauf legen (vor grossem Löschen).
+    pub fn keep_version(&mut self, page: &pn_core::types::Page) {
+        let Some(file) = self.current_file.as_deref() else { return };
+        if let Err(e) = self.vault.keep_version(file, page) {
+            self.set_notice(&format!("Version konnte nicht gesichert werden: {e}"), None);
+        }
     }
 
     /// Änderung ohne Undo-Eintrag (laufendes Ziehen, Radieren); die Geste committet am Ende.

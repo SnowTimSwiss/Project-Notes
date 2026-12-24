@@ -105,6 +105,30 @@ pub fn element_box(el: &PageElement) -> (f64, f64) {
     }
 }
 
+/// Gehen durch `ops` viel Tinte oder Inhalte verloren? Dann lohnt sich vorher eine Version.
+pub fn loses_much(ops: &[Op]) -> bool {
+    let (mut strokes, mut elements) = (0isize, 0isize);
+    let mut content = false;
+    for op in ops {
+        match op {
+            Op::DelStroke(_) => strokes += 1,
+            Op::AddStroke(_) => strokes -= 1,
+            Op::DelEl(e) => {
+                elements += 1;
+                content |= match e {
+                    PageElement::Text(t) => !t.html.trim().is_empty(),
+                    _ => true,
+                };
+            }
+            Op::AddEl(_) => elements -= 1,
+            _ => {}
+        }
+    }
+    strokes >= BIG_LOSS_STROKES || elements >= 3 || (elements > 0 && content)
+}
+
+pub const BIG_LOSS_STROKES: isize = 15;
+
 pub fn bottom_edge(elements: &[PageElement]) -> f64 {
     elements.iter().map(|e| e.y() + element_box(e).1).fold(0.0, f64::max)
 }

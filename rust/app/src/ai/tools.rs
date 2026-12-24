@@ -226,6 +226,8 @@ fn apply_to_page(ctx: &Ctx, file: &str, loaded: &LoadedPage, ops: Vec<Op>, label
             return Err("Der Benutzer hat diese Änderung abgelehnt. Nicht noch einmal versuchen — frag nach, was er stattdessen möchte.".into());
         }
     }
+    // Der Stand vor der KI-Änderung bleibt im Verlauf.
+    ctx.vault.keep_version(file, &loaded.page).map_err(e)?;
     let applied = ctx.bridge.edit_open_page(file, ops.clone(), false)?;
     if !applied {
         let mut w = Vec::new();
@@ -858,6 +860,7 @@ fn swap_asset(ctx: &Ctx, file: &str, loaded: &LoadedPage, el: &FileElement, byte
     after.asset = asset;
     after.size = bytes.len() as f64;
     let ops = vec![Op::UpdEl { before: PageElement::File(el.clone()), after: PageElement::File(after) }];
+    ctx.vault.keep_version(file, &loaded.page).map_err(e)?;
     if !ctx.bridge.edit_open_page(file, ops.clone(), false)? {
         let mut w = Vec::new();
         ctx.vault.write_page(file, &apply_ops(&loaded.page, &ops), Some(loaded.mtime_ms), &mut w).map_err(e)?;

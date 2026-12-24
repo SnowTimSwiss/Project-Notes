@@ -2,6 +2,7 @@
 //!
 //! - `v-<ms>-<Gerät>.json`: eine Version (Elemente, Hintergrund, Schlüssel der Striche).
 //! - `s-<ms>-<Gerät>.json`: die Striche, die mit dieser Version neu dazukamen.
+//! - `k-<ms>-<Gerät>.json`: Name der Version `v-<ms>-<Gerät>.json`; benannte Versionen bleiben.
 //!
 //! Striche werden so nur einmal gesichert, und jedes Gerät schreibt und löscht ausschliesslich
 //! seine eigenen Dateien; Sync-Programme bekommen deshalb keine Konflikte.
@@ -43,6 +44,31 @@ pub struct VersionInfo {
     pub strokes: usize,
     /// Anfang des ersten Textblocks, zum Wiedererkennen.
     pub snippet: String,
+    /// Selbst vergebener Name.
+    pub name: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Label {
+    name: String,
+}
+
+/// Datei mit dem Namen zu einer Version.
+fn label_file(version: &str) -> String {
+    format!("k-{}", &version[2..])
+}
+
+pub fn set_name(page_abs: &Path, page_id: &str, version: &str, name: Option<&str>) -> Result<()> {
+    if parse_name(version, "v-").is_none() || version.contains(['/', '\\']) {
+        return Err(anyhow!("Ungültige Version: {version}"));
+    }
+    let file = dir_of(page_abs, page_id).join(label_file(version));
+    match name.map(str::trim).filter(|n| !n.is_empty()) {
+        Some(name) => write_atomic(&file, &to_json(&Label { name: name.to_string() })?)?,
+        None if file.exists() => std::fs::remove_file(file)?,
+        None => {}
+    }
+    Ok(())
 }
 
 pub(crate) fn dir_of(page_abs: &Path, page_id: &str) -> PathBuf {
@@ -144,7 +170,10 @@ fn keep(times: &[i64], now_ms: i64) -> Vec<bool> {
 
 fn prune(dir: &Path, device: &str, now_ms: i64) {
     let own: Vec<_> = files(dir, "v-").into_iter().filter(|(_, d, _)| d == device).collect();
-    let keep = keep(&own.iter().map(|(at, ..)| *at).collect::<Vec<_>>(), now_ms);
+    let mut keep = keep(&own.iter().map(|(at, ..)| *at).collect::<Vec<_>>(), now_ms);
+    for (k, (_, _, name)) in keep.iter_mut().zip(&own) {
+        *k |= dir.join(label_file(name)).exists();
+    }
     if keep.iter().all(|k| *k) {
         return;
     }
@@ -201,7 +230,8 @@ pub fn list(page_abs: &Path, page_id: &str) -> Vec<VersionInfo> {
         .into_iter()
         .filter_map(|(at, device, file)| {
             let v: Version = read_json(&dir.join(&file))?;
-            Some(VersionInfo { file, at, device, elements: v.elements.len(), strokes: v.strokes.len(), snippet: snippet(&v.elements) })
+            let name = read_json::<Label>(&dir.join(label_file(&file))).map(|l| l.name);
+            Some(VersionInfo { file, at, device, elements: v.elements.len(), strokes: v.strokes.len(), snippet: snippet(&v.elements), name })
         })
         .collect();
     out.sort_by_key(|v| std::cmp::Reverse(v.at));
@@ -284,5 +314,30 @@ mod tests {
         assert_eq!(keep(&times, now), vec![false, true, true, true]);
         let many: Vec<i64> = (0..200).map(|i| now - 200_000 + i * 1000).collect();
         assert_eq!(keep(&many, now).iter().filter(|k| **k).count(), MAX_VERSIONS);
+    }
+
+    #[test]
+    fn named_versions_survive_pruning() {
+        let root = std::env::temp_dir().join(format!("pn-hist-name-{}", ulid::Ulid::generate()));
+        std::fs::create_dir_all(&root).unwrap();
+        let file = root.join("A.page.json");
+        let mut page: Page = crate::vault::parse_page(r#"{"v":1,"id":"P","title":"A","created":"","modified":"","background":"lines","elements":[],"strokes":[]}"#).unwrap();
+        page.strokes = vec![stroke("a", 1.0)];
+        let day = 40 * DAY;
+        assert!(record(&file, "P", "d", day, true, || Some(page.clone())).unwrap());
+        let first = list(&file, "P")[0].file.clone();
+        set_name(&file, "P", &first, Some("Prüfung")).unwrap();
+        // Am selben Tag folgt eine weitere Version; Monate später bliebe sonst nur eine pro Woche.
+        page.strokes.push(stroke("b", 2.0));
+        assert!(record(&file, "P", "d", day + 1000, true, || Some(page.clone())).unwrap());
+        page.strokes.push(stroke("c", 3.0));
+        assert!(record(&file, "P", "d", day + 90 * DAY, true, || Some(page.clone())).unwrap());
+        let all = list(&file, "P");
+        let named = all.iter().find(|v| v.file == first).expect("benannte Version bleibt");
+        assert_eq!(named.name.as_deref(), Some("Prüfung"));
+        assert_eq!(load(&file, "P", &first, &page).unwrap().strokes.len(), 1);
+        set_name(&file, "P", &first, None).unwrap();
+        assert!(list(&file, "P").iter().all(|v| v.name.is_none()));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
