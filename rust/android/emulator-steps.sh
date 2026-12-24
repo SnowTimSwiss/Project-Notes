@@ -55,6 +55,11 @@ adb shell am start -W -n $ID/.MainActivity >/dev/null; sleep 4
 check "handy: App läuft noch" front
 shot handy-15-wieder-da
 
+# Langes Drücken auf eine Seite öffnet ihr Kontextmenü (Umbenennen, Papierkorb …).
+longpress 100 148
+shot handy-17-lange-gedrueckt
+key 4
+
 # "Teilen" aus einer anderen App (hier aus der Seitenliste): ein Bild kommt auf die offene Seite.
 adb shell screencap -p /sdcard/Pictures/geteilt.png
 adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Pictures/geteilt.png >/dev/null; sleep 5

@@ -78,7 +78,8 @@ pub trait Tip {
 impl Tip for Response {
     fn tip(self, text: impl AsRef<str>) -> Response {
         let text = crate::i18n::tr(text.as_ref()).into_owned();
-        if text.is_empty() {
+        // Auf Touch öffnet langes Drücken das Kontextmenü; ein Tooltip läge nur darüber.
+        if text.is_empty() || super::compact::touch() {
             return self;
         }
         let mut t = egui::Tooltip::for_enabled(&self).at_pointer();

@@ -699,7 +699,7 @@ impl App {
         painter.rect_filled(rect, 0.0, p.bg);
         let c = rect.center();
         let lines = [
-            "Klicke auf die Seite, um Text einzugeben.",
+            if compact::touch() { "Tippe auf die Seite, um Text einzugeben." } else { "Klicke auf die Seite, um Text einzugeben." },
             "Der Stift zeichnet immer direkt auf der Seite, unabhängig vom gewählten Werkzeug.",
             "Ein Finger verschiebt die Seite, zwei Finger zoomen.",
         ];
@@ -716,6 +716,8 @@ impl App {
             "Wähle zuerst einen Ordner für deine Notizen."
         } else if self.st.loading() {
             "Deine Notizen werden geladen …"
+        } else if compact::touch() {
+            "Lege ein Notizbuch mit einem Abschnitt an und öffne dann eine Seite."
         } else {
             "Lege links ein Notizbuch mit einem Abschnitt an und öffne dann eine Seite."
         };

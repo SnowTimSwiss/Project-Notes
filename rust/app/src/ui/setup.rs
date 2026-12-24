@@ -212,7 +212,11 @@ impl Setup {
                             footer(ui, &p, &mut act, Some(Act::Step(0)), Some((&tr("Weiter"), Act::Step(2), current_space.is_some() && !picking)));
                         }
                         _ => {
-                            header(ui, &p, 2, &tr("Alles bereit"), &tr("Der Ordner ist eingerichtet. Erstelle links ein Notizbuch, um loszulegen."));
+                            header(ui, &p, 2, &tr("Alles bereit"), &tr(if super::compact::touch() {
+                                "Der Ordner ist eingerichtet. Erstelle ein Notizbuch, um loszulegen."
+                            } else {
+                                "Der Ordner ist eingerichtet. Erstelle links ein Notizbuch, um loszulegen."
+                            }));
                             let space = current_space.clone();
                             card(ui, &p, |ui| {
                                 let rows = [
@@ -230,11 +234,20 @@ impl Setup {
                                     ui.label(RichText::new(tr("Gut zu wissen").into_owned()).font(theme::bold(14.0)).color(p.text));
                                 });
                                 ui.add_space(10.0);
-                                for tip in [
-                                    "Erstelle links ein Notizbuch und einen Abschnitt. Mit „+“ auf der Seite fügst du eine neue Seite hinzu.",
-                                    "Zum Schreiben klickst du auf die Seite. Mit Stift, Marker oder Radierer kannst du auch zeichnen.",
-                                    "Weitere Ordner sowie Einstellungen für Stift und Assistent findest du unter Datei. Die Sprache änderst du unter Datei → Informationen.",
-                                ] {
+                                let tips = if super::compact::touch() {
+                                    [
+                                        "Erstelle ein Notizbuch und einen Abschnitt, dann mit „Neue Seite“ die erste Seite.",
+                                        "Zum Schreiben tippst du auf die Seite. Ein Stift zeichnet immer, ein Finger verschiebt. Lange drücken öffnet weitere Aktionen.",
+                                        "Weitere Ordner sowie Einstellungen für Stift und Assistent findest du in den Einstellungen.",
+                                    ]
+                                } else {
+                                    [
+                                        "Erstelle links ein Notizbuch und einen Abschnitt. Mit „+“ auf der Seite fügst du eine neue Seite hinzu.",
+                                        "Zum Schreiben klickst du auf die Seite. Mit Stift, Marker oder Radierer kannst du auch zeichnen.",
+                                        "Weitere Ordner sowie Einstellungen für Stift und Assistent findest du unter Datei. Die Sprache änderst du unter Datei → Informationen.",
+                                    ]
+                                };
+                                for tip in tips {
                                     bullet(ui, &p, &tr(tip));
                                     ui.add_space(7.0);
                                 }

@@ -25,6 +25,7 @@ insets() {
 }
 tap() { adb shell input tap $(($1 * SCALE)) $((TOP + $2 * SCALE)); sleep 2; }
 tapb() { adb shell input tap $(($1 * SCALE)) $((BOTTOM - $2 * SCALE)); sleep 2; }
+longpress() { adb shell input swipe $(($1 * SCALE)) $((TOP + $2 * SCALE)) $(($1 * SCALE)) $((TOP + $2 * SCALE)) 1500; sleep 2; }
 key() { adb shell input keyevent "$1"; sleep 2; }
 type_text() { adb shell input text "$1"; sleep 2; }
 
