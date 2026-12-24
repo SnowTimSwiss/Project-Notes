@@ -340,7 +340,8 @@ impl State {
             pages_width: uif(&settings, "pagesWidth", 240.0),
             pages_collapsed: uib(&settings, "pagesCollapsed"),
             ai_width: uif(&settings, "aiWidth", 340.0),
-            ai_open: uib(&settings, "aiOpen"),
+            // Auf Touch nicht wieder öffnen: die Tastatur käme schon beim Start hoch.
+            ai_open: uib(&settings, "aiOpen") && !super::compact::touch(),
             focus: false,
             focus_toggle: false,
             settings,

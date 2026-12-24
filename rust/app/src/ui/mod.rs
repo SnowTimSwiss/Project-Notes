@@ -1310,7 +1310,11 @@ impl App {
     }
 
     /// Ergebnis eines Imports einfügen — sofern noch derselbe Abschnitt offen ist.
-    fn add_imported(&mut self, section: &str, els: Vec<pn_core::types::PageElement>) {
+    fn add_imported(&mut self, section: &str, mut els: Vec<pn_core::types::PageElement>) {
+        // Am Handy (nur dort ist `visible_right` gesetzt) Bilder und PDF-Seiten auf die Breite bringen.
+        if let Some(right) = self.st.visible_right {
+            fit_width(&mut els, right - 8.0);
+        }
         if self.st.section_path().as_deref() == Some(section) && !els.is_empty() {
             self.st.add_elements(els);
         }
@@ -1956,5 +1960,22 @@ fn long_date(iso: &str) -> String {
         format!("{}, {} {} {} · {}", W_EN[wd], M_EN[m], d.day(), d.year(), d.format("%H:%M"))
     } else {
         format!("{}, {}. {} {} · {}", W_DE[wd], d.day(), M_DE[m], d.year(), d.format("%H:%M"))
+    }
+}
+
+/// Zu breite Bilder und PDF-Seiten verkleinern, sodass sie vor `right` enden.
+fn fit_width(els: &mut [pn_core::types::PageElement], right: f64) {
+    use pn_core::types::PageElement;
+    for el in els {
+        let (x, w, h) = match el {
+            PageElement::Image(e) => (e.x, &mut e.w, &mut e.h),
+            PageElement::Pdf(e) => (e.x, &mut e.w, &mut e.h),
+            _ => continue,
+        };
+        let max = (right - x).max(120.0);
+        if *w > max {
+            *h *= max / *w;
+            *w = max;
+        }
     }
 }
