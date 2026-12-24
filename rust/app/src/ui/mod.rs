@@ -1851,7 +1851,10 @@ impl ShellApp for App {
         if self.setup.is_some() {
             return false;
         }
-        if self.env.confirm.take().is_some()
+        // Zuerst offene Menüs (Kontextmenü, ⋮, Auswahllisten).
+        if egui::Popup::is_any_open(&self.ctx) {
+            egui::Popup::close_all(&self.ctx);
+        } else if self.env.confirm.take().is_some()
             || self.env.lock.take().is_some()
             || self.history.take().is_some()
             || self.import_prompt.take().is_some()
