@@ -2,6 +2,7 @@
 
 use egui::epaint::{PathShape, PathStroke};
 use egui::{pos2, Color32, Painter, Pos2, Shape, Stroke};
+use pn_core::types::ShapeElement;
 use pn_core::types::ShapeKind;
 
 /// Umriss einer geschlossenen Form im eigenen Raster (0..w, 0..h), `inset` = halbe Linienstärke.
@@ -49,6 +50,32 @@ pub fn line_points(w: f32, h: f32, inset: f32, flip_x: bool, flip_y: bool) -> ([
     let s = [if flip_x { x1 } else { x0 }, if flip_y { y0 } else { y1 }];
     let e = [if flip_x { x0 } else { x1 }, if flip_y { y1 } else { y0 }];
     (s, e)
+}
+
+/// Die beiden Enden einer Linie in Seitenkoordinaten (Drehung eingerechnet).
+pub fn endpoints(s: &ShapeElement) -> [(f64, f64); 2] {
+    let (a, b) = line_points(s.w as f32, s.h as f32, (s.stroke_width / 2.0) as f32, s.flip_x.unwrap_or(false), s.flip_y.unwrap_or(false));
+    let (sn, cs) = s.extra.get("rotation").and_then(serde_json::Value::as_f64).unwrap_or(0.0).to_radians().sin_cos();
+    let (cx, cy) = (s.w / 2.0, s.h / 2.0);
+    [a, b].map(|p| {
+        let (dx, dy) = (p[0] as f64 - cx, p[1] as f64 - cy);
+        (s.x + cx + dx * cs - dy * sn, s.y + cy + dx * sn + dy * cs)
+    })
+}
+
+/// Dieselbe Linie mit neuen Enden. Die Drehung steckt danach in den Enden selbst.
+pub fn with_endpoints(s: &ShapeElement, [a, b]: [(f64, f64); 2]) -> ShapeElement {
+    let pad = s.stroke_width / 2.0;
+    let round = |v: f64| (v * 100.0).round() / 100.0;
+    let mut n = s.clone();
+    n.extra.remove("rotation");
+    n.x = round(a.0.min(b.0) - pad);
+    n.y = round(a.1.min(b.1) - pad);
+    n.w = round((a.0 - b.0).abs() + 2.0 * pad);
+    n.h = round((a.1 - b.1).abs() + 2.0 * pad);
+    n.flip_x = Some(a.0 > b.0);
+    n.flip_y = Some(a.1 < b.1);
+    n
 }
 
 fn round_line(painter: &Painter, a: Pos2, b: Pos2, width: f32, color: Color32) {
@@ -118,6 +145,23 @@ pub fn paint_shape(
                 fill: fill.unwrap_or(Color32::TRANSPARENT),
                 stroke: PathStroke::new(sw, stroke),
             }));
+        }
+    }
+}
+
+#[cfg(test)]
+mod endpoint_tests {
+    use super::*;
+
+    #[test]
+    fn endpoints_survive_the_round_trip() {
+        let base: ShapeElement = serde_json::from_str(r##"{"id":"l","x":0,"y":0,"w":10,"h":10,"z":1,"shape":"arrow","stroke":"#000","fill":null,"strokeWidth":4}"##).unwrap();
+        for ends in [[(10.0, 20.0), (110.0, 60.0)], [(110.0, 60.0), (10.0, 20.0)], [(50.0, 90.0), (90.0, 10.0)], [(5.0, 5.0), (80.0, 5.0)]] {
+            let n = with_endpoints(&base, ends);
+            let back = endpoints(&n);
+            for i in 0..2 {
+                assert!((back[i].0 - ends[i].0).abs() < 0.02 && (back[i].1 - ends[i].1).abs() < 0.02, "{ends:?} -> {back:?}");
+            }
         }
     }
 }

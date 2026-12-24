@@ -116,6 +116,10 @@ enum Gesture {
     Resize { origin: Pos2, before: PageElement },
     /// Einzelnes Element drehen (Griff über der Oberkante).
     Rotate { center: Pos2, start_ang: f64, start_rot: f64, before: PageElement },
+    /// Ein Ende einer Linie oder eines Pfeils ziehen.
+    Endpoint { which: usize, before: PageElement },
+    /// Ausgewählte Handschrift um die Mitte der Auswahl drehen.
+    RotateInk { center: Pos2, page_center: (f64, f64), start_ang: f64, strokes: Vec<Arc<Stroke>> },
     /// Text markieren (im Editor).
     TextSelect { origin: Pos2, moved: bool },
     /// Spaltenbreite einer Tabelle.
@@ -1047,7 +1051,13 @@ impl Canvas {
                 let fill = s.fill.as_deref().and_then(theme::parse_css_color).map(ink);
                 let a = rot_of(&s.extra);
                 paint_shape(painter, s.shape, o, s.w as f32, s.h as f32, z, stroke, fill, s.stroke_width as f32, s.flip_x.unwrap_or(false), s.flip_y.unwrap_or(false), a);
-                if selected && st.selection.len() + st.selected_strokes.len() == 1 {
+                if selected && st.selection.len() + st.selected_strokes.len() == 1 && s.shape.is_linear() {
+                    for (x, y) in super::shapes::endpoints(s) {
+                        let c = pos2(sx(x), sy(y));
+                        painter.circle_filled(c, 7.0, Color32::WHITE);
+                        painter.circle_stroke(c, 7.0, egui::Stroke::new(2.0, p.accent));
+                    }
+                } else if selected && st.selection.len() + st.selected_strokes.len() == 1 {
                     let r = Rect::from_min_size(o, vec2((s.w * v.zoom) as f32, (s.h * v.zoom) as f32));
                     if a == 0.0 {
                         dashed_rect(painter, r.expand(3.0), p.accent);
@@ -1403,6 +1413,9 @@ impl Canvas {
             let hr = Rect::from_center_size(r.right_bottom(), vec2(16.0, 16.0));
             painter.rect_filled(hr, 3.0, Color32::WHITE);
             painter.rect_filled(hr.shrink(2.0), 2.0, p.accent);
+            if st.selection.is_empty() {
+                paint_rotate_handle(painter, r, 0.0, p.accent);
+            }
         }
         match &self.gesture {
             Some(Gesture::ClickOrMarquee { start, moved: true, cur }) => {
@@ -1826,7 +1839,7 @@ impl Canvas {
     fn drag_cursor(&self, st: &State, rect: Rect, pos: Pos2) -> Option<egui::CursorIcon> {
         use egui::CursorIcon as C;
         match &self.gesture {
-            Some(Gesture::Move { .. }) | Some(Gesture::Pan { .. }) | Some(Gesture::Rotate { .. }) => return Some(C::Grabbing),
+            Some(Gesture::Move { .. }) | Some(Gesture::Pan { .. }) | Some(Gesture::Rotate { .. }) | Some(Gesture::RotateInk { .. }) | Some(Gesture::Endpoint { .. }) => return Some(C::Grabbing),
             Some(Gesture::Scale { .. }) | Some(Gesture::Resize { .. }) => return Some(C::ResizeNwSe),
             Some(Gesture::ColResize { .. }) | Some(Gesture::TextWidth { .. }) => return Some(C::ResizeHorizontal),
             Some(Gesture::ScrollThumb { .. }) => return Some(C::Default),
@@ -1848,6 +1861,9 @@ impl Canvas {
             if Rect::from_center_size(r.right_bottom(), vec2(24.0, 24.0)).contains(pos) {
                 return Some(C::ResizeNwSe);
             }
+            if st.selection.is_empty() && rot_handle_pos(r, 0.0).distance(pos) <= 12.0 {
+                return Some(C::Grab);
+            }
             if r.contains(pos) {
                 return Some(C::Move);
             }
@@ -1855,7 +1871,12 @@ impl Canvas {
         if st.selection.len() == 1 && st.selected_strokes.is_empty() {
             if let Some(el) = doc.element(&st.selection[0]) {
                 let r = self.el_rect(el);
-                if matches!(el, PageElement::Shape(_) | PageElement::Image(_) | PageElement::Pdf(_)) {
+                if let PageElement::Shape(s) = el {
+                    if s.shape.is_linear() && super::shapes::endpoints(s).iter().any(|&(x, y)| to_s(x, y).distance(pos) <= 12.0) {
+                        return Some(C::Grab);
+                    }
+                }
+                if matches!(el, PageElement::Image(_) | PageElement::Pdf(_)) || matches!(el, PageElement::Shape(s) if !s.shape.is_linear()) {
                     let rs = Rect::from_two_pos(to_s(r[0], r[1]), to_s(r[2], r[3]));
                     let a = rotation_deg(el) as f32;
                     if Rect::from_center_size(rot_about(rs.right_bottom(), rs.center(), a), vec2(24.0, 24.0)).contains(pos) {
@@ -1935,9 +1956,26 @@ impl Canvas {
                 self.gesture = Some(Gesture::Scale { origin: e.pos, ox, oy, w: (b[2] - b[0] - 16.0).max(1.0), h: (b[3] - b[1] - 16.0).max(1.0), els, strokes, k: 1.0 });
                 return true;
             }
+            if st.selection.is_empty() && rot_handle_pos(r, 0.0).distance(e.pos) <= 12.0 {
+                let c = r.center();
+                let start_ang = ((e.pos.y - c.y) as f64).atan2((e.pos.x - c.x) as f64);
+                self.gesture = Some(Gesture::RotateInk { center: c, page_center: ((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0), start_ang, strokes });
+                return true;
+            }
             if r.contains(e.pos) && e.kind == PenKind::Mouse {
                 self.gesture = Some(Gesture::Move { origin: e.pos, els, strokes, dx: 0.0, dy: 0.0, click_edit: None });
                 return true;
+            }
+        }
+        if st.selection.len() == 1 && st.selected_strokes.is_empty() {
+            if let Some(before @ PageElement::Shape(s)) = doc.element(&st.selection[0]) {
+                if s.shape.is_linear() {
+                    let ends = super::shapes::endpoints(s);
+                    if let Some(which) = (0..2).find(|&i| to_s(ends[i].0, ends[i].1).distance(e.pos) <= 12.0) {
+                        self.gesture = Some(Gesture::Endpoint { which, before: before.clone() });
+                        return true;
+                    }
+                }
             }
         }
         // Einzelnes Element: Griffe
@@ -1947,7 +1985,11 @@ impl Canvas {
                 let rs = Rect::from_two_pos(to_s(r[0], r[1]), to_s(r[2], r[3]));
                 let a = rotation_deg(&el) as f32;
                 let br = rot_about(rs.right_bottom(), rs.center(), a);
-                let resizable = matches!(el, PageElement::Shape(_) | PageElement::Image(_) | PageElement::Pdf(_));
+                let resizable = match &el {
+                    PageElement::Shape(s) => !s.shape.is_linear(),
+                    PageElement::Image(_) | PageElement::Pdf(_) => true,
+                    _ => false,
+                };
                 if resizable && Rect::from_center_size(br, vec2(24.0, 24.0)).contains(e.pos) {
                     self.gesture = Some(Gesture::Resize { origin: e.pos, before: el });
                     return true;
@@ -2239,6 +2281,43 @@ impl Canvas {
                 }
                 st.touch();
             }
+            Some(Gesture::Endpoint { which, before }) => {
+                let PageElement::Shape(sh) = before else { return };
+                let mut ends = super::shapes::endpoints(sh);
+                let other = ends[1 - *which];
+                let (mut x, mut y) = (px, py);
+                // Fast waagrecht oder senkrecht rastet ein.
+                let (dx, dy) = (x - other.0, y - other.1);
+                if dy.abs() < dx.abs() * 0.05 {
+                    y = other.1;
+                } else if dx.abs() < dy.abs() * 0.05 {
+                    x = other.0;
+                }
+                ends[*which] = (x, y);
+                let after = PageElement::Shape(super::shapes::with_endpoints(sh, ends));
+                if let Some(doc) = st.doc.as_mut() {
+                    if let Some(el) = doc.page.elements.iter_mut().find(|el| el.id() == after.id()) {
+                        *el = after;
+                    }
+                }
+                st.touch();
+            }
+            Some(Gesture::RotateInk { center, page_center, start_ang, strokes }) => {
+                let ang = ((e.pos.y - center.y) as f64).atan2((e.pos.x - center.x) as f64);
+                let mut deg = (ang - *start_ang).to_degrees();
+                let snap = (deg / 15.0).round() * 15.0;
+                if (deg - snap).abs() < 3.0 {
+                    deg = snap;
+                }
+                let Some(doc) = st.doc.as_mut() else { return };
+                for s in strokes.iter() {
+                    if let Some(x) = doc.strokes.iter_mut().find(|x| x.id == s.id) {
+                        *x = Arc::new(super::doc::rotate_stroke(s, *page_center, deg));
+                    }
+                }
+                doc.ink_rev += 1;
+                st.touch();
+            }
             Some(Gesture::Rotate { center, start_ang, start_rot, before }) => {
                 let ang = ((e.pos.y - center.y) as f64).atan2((e.pos.x - center.x) as f64);
                 let mut deg = *start_rot + (ang - *start_ang).to_degrees();
@@ -2370,6 +2449,10 @@ impl Canvas {
         // Laufendes Verschieben zurücknehmen
         if let Some(Gesture::Move { els, strokes, .. }) = &self.gesture {
             let ops: Vec<Op> = els.iter().map(|b| Op::UpdEl { before: b.clone(), after: b.clone() }).chain(strokes.iter().map(|s| Op::UpdStroke { before: s.clone(), after: s.clone() })).collect();
+            st.apply_silently(&ops);
+        }
+        if let Some(Gesture::RotateInk { strokes, .. }) = &self.gesture {
+            let ops: Vec<Op> = strokes.iter().map(|s| Op::UpdStroke { before: s.clone(), after: s.clone() }).collect();
             st.apply_silently(&ops);
         }
         if !self.erased.is_empty() || !self.erase_added.is_empty() {
@@ -2518,7 +2601,12 @@ impl Canvas {
                 }
                 st.push_undo(ops);
             }
-            Some(Gesture::Resize { before, .. }) | Some(Gesture::Rotate { before, .. }) | Some(Gesture::TextWidth { before, .. }) | Some(Gesture::ColResize { before, .. }) => {
+            Some(Gesture::RotateInk { strokes, .. }) => {
+                let Some(doc) = &st.doc else { return };
+                let ops: Vec<Op> = strokes.iter().filter_map(|s| doc.stroke(&s.id).filter(|a| a.points != s.points).map(|a| Op::UpdStroke { before: s.clone(), after: a.clone() })).collect();
+                st.push_undo(ops);
+            }
+            Some(Gesture::Endpoint { before, .. }) | Some(Gesture::Resize { before, .. }) | Some(Gesture::Rotate { before, .. }) | Some(Gesture::TextWidth { before, .. }) | Some(Gesture::ColResize { before, .. }) => {
                 let Some(doc) = &st.doc else { return };
                 if let Some(a) = doc.element(before.id()).cloned() {
                     if a != before {

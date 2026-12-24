@@ -849,7 +849,7 @@ impl Ribbon {
         bar.x += 30.0;
         if st.tool != Tool::Highlighter {
             let label = dash_label(&st.pen_dash);
-            let r = select_box(ui, &p, bar, "dash", 112.0, label, "Linienart");
+            let r = select_box(ui, &p, bar, "dash", 128.0, label, "Linienart");
             egui::Popup::menu(&r).show(|ui| {
                 for kind in ["", "dashed", "dotted"] {
                     if menu_row(ui, &p, dash_label(kind), 120.0, 24.0, 13.0) {
