@@ -1,8 +1,19 @@
+// Googles Spiegel von Maven Central zuerst: Central selbst bremst gemeinsam genutzte
+// Build-Rechner gern mit "429 Too Many Requests" aus.
 pluginManagement {
-    repositories { google(); mavenCentral(); gradlePluginPortal() }
+    repositories {
+        google()
+        maven { url = "https://maven-central.storage-download.googleapis.com/maven2/" }
+        mavenCentral()
+        gradlePluginPortal()
+    }
 }
 dependencyResolutionManagement {
-    repositories { google(); mavenCentral() }
+    repositories {
+        google()
+        maven { url = "https://maven-central.storage-download.googleapis.com/maven2/" }
+        mavenCentral()
+    }
 }
 rootProject.name = "project-notes-android"
 include(":app")
