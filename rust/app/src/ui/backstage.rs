@@ -162,7 +162,7 @@ fn card<R>(ui: &mut Ui, p: &theme::Palette, add: impl FnOnce(&mut Ui) -> R) -> R
         .stroke(egui::Stroke::new(1.0, p.divider_soft))
         .inner_margin(egui::Margin { left: 18, right: 18, top: 16, bottom: 16 })
         .show(ui, |ui| {
-            ui.set_width(640.0 - 36.0 - 2.0);
+            ui.set_width(ui.available_width().min(640.0 - 36.0 - 2.0));
             add(ui)
         })
         .inner
@@ -298,7 +298,28 @@ impl BackstageView {
         });
     }
 
+    /// Ab genügend Breite zweispaltig, damit alles ohne Scrollen sichtbar ist.
     fn info(&mut self, ui: &mut Ui, st: &mut State, env: &mut Env) {
+        if ui.available_width() < 760.0 {
+            self.info_page(ui, st, env);
+            self.info_overview(ui, st, env);
+            ui.add_space(18.0);
+            self.info_app(ui, st, env);
+            ui.add_space(18.0);
+            self.info_activity(ui, st, env);
+            return;
+        }
+        ui.spacing_mut().item_spacing.x = 18.0;
+        ui.columns(2, |cols| {
+            self.info_page(&mut cols[0], st, env);
+            self.info_overview(&mut cols[0], st, env);
+            self.info_app(&mut cols[1], st, env);
+            cols[1].add_space(18.0);
+            self.info_activity(&mut cols[1], st, env);
+        });
+    }
+
+    fn info_page(&mut self, ui: &mut Ui, st: &mut State, env: &mut Env) {
         let p = env.pal.clone();
         if let (Some(doc), Some(file)) = (&st.doc, &st.current_file) {
             let name = file.rsplit('/').next().unwrap_or("").trim_end_matches(".page.json").to_string();
@@ -330,6 +351,10 @@ impl BackstageView {
             ui.label(RichText::new(crate::i18n::tr("Keine Seite geöffnet.").into_owned()).size(12.5).color(p.dim));
             ui.add_space(14.0);
         }
+    }
+
+    fn info_overview(&mut self, ui: &mut Ui, st: &mut State, env: &mut Env) {
+        let p = env.pal.clone();
         let mut sections = 0;
         let mut pages = 0;
         st.tree.for_each_section(|_, s| {
@@ -345,7 +370,10 @@ impl BackstageView {
             card_head(ui, env, "Notebook", "Alle Speicherorte");
             facts(ui, &p, &rows, false);
         });
+    }
 
+    fn info_activity(&mut self, ui: &mut Ui, st: &mut State, env: &mut Env) {
+        let p = env.pal.clone();
         // Aktivität wie bei GitHub: ein Kästchen je Tag, je dunkler, desto mehr geändert.
         if let Some(days) = self.activity_job.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.activity = Some((std::time::Instant::now(), days));
@@ -356,13 +384,15 @@ impl BackstageView {
             self.activity_job = Some(in_background(ui.ctx(), move || activity_days(&spaces)));
         }
         let days = self.activity.as_ref().map(|(_, d)| d.clone()).unwrap_or_default();
-        ui.add_space(18.0);
         card(ui, &p, |ui| {
             card_head(ui, env, "Pen", "Aktivität");
             ui.add_space(10.0);
             activity_chart(ui, &p, &days);
         });
+    }
 
+    fn info_app(&mut self, ui: &mut Ui, st: &mut State, env: &mut Env) {
+        let p = env.pal.clone();
         // Diese App: Version und Speicher.
         if self.mem.map(|(t, _)| t.elapsed() > std::time::Duration::from_secs(2)).unwrap_or(true) {
             self.mem = Some((std::time::Instant::now(), crate::memstat::process_memory()));
@@ -373,16 +403,11 @@ impl BackstageView {
             ("Version".to_string(), env!("CARGO_PKG_VERSION").to_string()),
             ("Arbeitsspeicher".to_string(), mem),
         ];
-        ui.add_space(18.0);
-        card(ui, &p, |ui| {
-            card_head(ui, env, "Info", "Project Notes");
-            facts(ui, &p, &rows, false);
-        });
-
         let current_language = crate::i18n::lang();
         let mut selected_language = current_language;
         card(ui, &p, |ui| {
-            card_head(ui, env, "Info", "Sprache");
+            card_head(ui, env, "Info", "Project Notes");
+            facts(ui, &p, &rows, false);
             ui.horizontal(|ui| {
                 ui.label(crate::i18n::tr("Oberflächensprache").into_owned());
                 egui::ComboBox::from_id_salt("interface-language")
@@ -978,15 +1003,23 @@ fn activity_chart(ui: &mut Ui, p: &theme::Palette, days: &std::collections::Hash
         resp.tip(t);
     }
     ui.add_space(8.0);
+    let changes = if total == 1 { crate::i18n::tr("Änderung") } else { crate::i18n::tr("Änderungen") };
+    let days = if active == 1 { crate::i18n::tr("Tag") } else { crate::i18n::tr("Tagen") };
+    let weeks_w = if weeks == 1 { crate::i18n::tr("Woche") } else { crate::i18n::tr("Wochen") };
+    let summary = crate::i18n::tr_fmt(
+        "{} {} an {} {} in den letzten {} {}",
+        &[&total.to_string(), &changes, &active.to_string(), &days, &weeks.to_string(), &weeks_w],
+    );
+    // In schmalen Karten passt die Legende nicht neben den Text.
+    let wide = w >= 480.0;
+    let summary = RichText::new(summary).size(12.0).color(p.dim);
+    if !wide {
+        ui.label(summary.clone());
+    }
     ui.horizontal(|ui| {
-        let changes = if total == 1 { crate::i18n::tr("Änderung") } else { crate::i18n::tr("Änderungen") };
-        let days = if active == 1 { crate::i18n::tr("Tag") } else { crate::i18n::tr("Tagen") };
-        let weeks_w = if weeks == 1 { crate::i18n::tr("Woche") } else { crate::i18n::tr("Wochen") };
-        let summary = crate::i18n::tr_fmt(
-            "{} {} an {} {} in den letzten {} {}",
-            &[&total.to_string(), &changes, &active.to_string(), &days, &weeks.to_string(), &weeks_w],
-        );
-        ui.label(RichText::new(summary).size(12.0).color(p.dim));
+        if wide {
+            ui.label(summary);
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 3.0;
             ui.label(RichText::new(crate::i18n::tr("mehr").into_owned()).size(11.0).color(p.dim));
