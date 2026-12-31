@@ -43,6 +43,38 @@ pub(crate) fn write_atomic_raw(path: &Path, data: &[u8]) -> std::io::Result<()> 
     }
 }
 
+/// Kopiert `from` in eine Zwischendatei in `dir` und berechnet dabei die SHA-256-Summe.
+pub(crate) fn copy_hashed(from: &Path, dir: &Path) -> std::io::Result<(Vec<u8>, PathBuf)> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut src = std::fs::File::open(from)?;
+    let tmp = dir.join(format!("import.tmp-{}-{n}", std::process::id()));
+    let mut copy = || -> std::io::Result<Vec<u8>> {
+        let mut out = std::fs::File::create(&tmp)?;
+        let mut sum = Sha256::new();
+        let mut buf = vec![0u8; 1 << 20];
+        loop {
+            let k = src.read(&mut buf)?;
+            if k == 0 {
+                break;
+            }
+            sum.update(&buf[..k]);
+            out.write_all(&buf[..k])?;
+        }
+        sync(&out)?;
+        Ok(sum.finalize().to_vec())
+    };
+    match copy() {
+        Ok(sum) => Ok((sum, tmp)),
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            Err(e)
+        }
+    }
+}
+
 /// Wie `File::sync_all`; Dateisysteme, die das gar nicht kennen, sind kein Fehler.
 pub fn sync(file: &std::fs::File) -> std::io::Result<()> {
     match file.sync_all() {

@@ -164,6 +164,28 @@ pub struct AudioElement {
     pub extra: Extra,
 }
 
+/// Ein Video auf der Seite. Fassungen, die es noch nicht kennen, behalten das Element unverändert
+/// in der Datei (`Page::foreign`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoElement {
+    pub id: String,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    pub z: f64,
+    pub asset: String,
+    /// Name der eingefügten Datei.
+    pub name: String,
+    /// Länge in Sekunden.
+    pub duration: f64,
+    pub natural_w: f64,
+    pub natural_h: f64,
+    #[serde(flatten)]
+    pub extra: Extra,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum PageElement {
@@ -174,6 +196,7 @@ pub enum PageElement {
     Shape(ShapeElement),
     File(FileElement),
     Audio(AudioElement),
+    Video(VideoElement),
 }
 
 macro_rules! each {
@@ -186,6 +209,7 @@ macro_rules! each {
             PageElement::Shape($e) => $body,
             PageElement::File($e) => $body,
             PageElement::Audio($e) => $body,
+            PageElement::Video($e) => $body,
         }
     };
 }
@@ -218,6 +242,7 @@ impl PageElement {
             PageElement::Pdf(e) => Some(&e.asset),
             PageElement::File(e) => Some(&e.asset),
             PageElement::Audio(e) => Some(&e.asset),
+            PageElement::Video(e) => Some(&e.asset),
             _ => None,
         }
     }
@@ -230,6 +255,7 @@ impl PageElement {
             PageElement::Shape(_) => "shape",
             PageElement::File(_) => "file",
             PageElement::Audio(_) => "audio",
+            PageElement::Video(_) => "video",
         }
     }
 }

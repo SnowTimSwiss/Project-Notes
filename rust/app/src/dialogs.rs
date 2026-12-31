@@ -46,22 +46,24 @@ fn osa(script: &str) -> Vec<PathBuf> {
 }
 
 /// Eine oder mehrere Dateien öffnen.
-pub fn open_files(title: &str, filter: Option<Filter>, multiple: bool) -> Vec<PathBuf> {
+pub fn open_files(title: &str, filter: Option<(&str, &[&str])>, multiple: bool) -> Vec<PathBuf> {
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         let mut z = vec!["--file-selection".to_string(), format!("--title={title}")];
         if multiple {
             z.extend(["--multiple".into(), "--separator=\n".into()]);
         }
-        if let Some((name, ext)) = filter {
-            z.push(format!("--file-filter={name} | *.{ext}"));
+        // Kameras schreiben Endungen gross (.MP4), und diese Filter unterscheiden das.
+        let globs = |exts: &[&str]| exts.iter().map(|e| format!("*.{e} *.{}", e.to_uppercase())).collect::<Vec<_>>().join(" ");
+        if let Some((name, exts)) = filter {
+            z.push(format!("--file-filter={name} | {}", globs(exts)));
         }
         if let Some(r) = run("zenity", &z) {
             return r;
         }
         let mut k = vec!["--title".to_string(), title.to_string(), "--getopenfilename".into(), ".".into()];
-        if let Some((name, ext)) = filter {
-            k.push(format!("*.{ext}|{name}"));
+        if let Some((name, exts)) = filter {
+            k.push(format!("{}|{name}", globs(exts)));
         }
         if multiple {
             k.extend(["--multiple".into(), "--separate-output".into()]);
@@ -70,7 +72,12 @@ pub fn open_files(title: &str, filter: Option<Filter>, multiple: bool) -> Vec<Pa
     }
     #[cfg(target_os = "windows")]
     {
-        let f = filter.map(|(n, e)| format!("$d.Filter = '{n} (*.{e})|*.{e}';")).unwrap_or_default();
+        let f = filter
+            .map(|(n, exts)| {
+                let globs = exts.iter().map(|e| format!("*.{e}")).collect::<Vec<_>>().join(";");
+                format!("$d.Filter = '{n}|{globs}';")
+            })
+            .unwrap_or_default();
         ps(&format!(
             "$d = New-Object System.Windows.Forms.OpenFileDialog; $d.Title = '{}'; {f} $d.Multiselect = ${}; if ($d.ShowDialog() -eq 'OK') {{ $d.FileNames -join \"`n\" }}",
             title.replace('\'', "''"),
@@ -79,7 +86,7 @@ pub fn open_files(title: &str, filter: Option<Filter>, multiple: bool) -> Vec<Pa
     }
     #[cfg(target_os = "macos")]
     {
-        let t = filter.map(|(_, e)| format!(" of type {{\"{e}\"}}")).unwrap_or_default();
+        let t = filter.map(|(_, exts)| format!(" of type {{{}}}", exts.iter().map(|e| format!("\"{e}\"")).collect::<Vec<_>>().join(", "))).unwrap_or_default();
         let m = if multiple { " with multiple selections allowed" } else { "" };
         osa(&format!(
             "set fs to choose file with prompt \"{}\"{t}{m}\nif class of fs is not list then set fs to {{fs}}\nset out to \"\"\nrepeat with f in fs\nset out to out & POSIX path of f & linefeed\nend repeat\nreturn out",

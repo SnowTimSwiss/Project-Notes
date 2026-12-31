@@ -126,6 +126,8 @@ enum Gesture {
     ColResize { origin: Pos2, before: PageElement, col: usize },
     /// Breite eines Textblocks.
     TextWidth { origin: Pos2, before: PageElement },
+    /// Ziehen auf der Zeitleiste eines Videos.
+    VideoSeek { id: String, r: Rect, z: f32 },
     ScrollThumb { vertical: bool, origin: Pos2, start: f64, total: f64, track: f32 },
 }
 
@@ -245,6 +247,9 @@ pub struct Canvas {
     waves_rx: Option<(std::sync::mpsc::Sender<(String, Vec<f32>)>, std::sync::mpsc::Receiver<(String, Vec<f32>)>)>,
     /// Offenes ⋮-Menü eines Players.
     audio_menu: Option<AudioMenu>,
+    pub videos: super::videoblock::VideoBlocks,
+    /// Gerade wird für den PDF-Export gezeichnet: ohne Bedienelemente.
+    printing: bool,
 }
 
 pub struct AudioPrefs {
@@ -263,7 +268,8 @@ struct AudioMenu {
     anchor: Pos2,
     section: String,
     asset: String,
-    created: String,
+    /// Vorgeschlagener Dateiname beim Herunterladen.
+    file_name: String,
     /// Die Liste der Geschwindigkeiten ist aufgeklappt.
     speeds: bool,
     opened_at: f64,
@@ -368,6 +374,7 @@ impl Canvas {
         self.images.clear();
         self.images_loading.clear();
         self.pdf = None;
+        self.videos.gpu_lost();
         if let Some(r) = &self.renderer {
             r.gpu_lost();
         }
@@ -660,6 +667,7 @@ impl Canvas {
             self.hit_element(st.doc.as_ref().unwrap(), px, py).map(|e| e.id().to_string())
         });
         self.table_ctl.clear();
+        self.videos.tick(ui.ctx(), st, &section, &self.audio_prefs);
         if let Some(pdf) = &mut self.pdf {
             pdf.begin_frame(ui.ctx());
         }
@@ -784,13 +792,16 @@ impl Canvas {
         if self.print_ink_only {
             els.clear();
         }
+        self.printing = true;
         for el in &els {
             self.paint_element(ui, &painter, st, env, rect, v, el, false, false, section);
         }
-        let mut busy = false;
+        self.printing = false;
+        // Auf die Vorschaubilder der Videos warten.
+        let mut busy = els.iter().any(|e| matches!(e, PageElement::Video(v) if self.videos.loading(section, &v.asset)));
         if let Some(pdf) = &mut self.pdf {
             pdf.end_frame();
-            busy = pdf.busy();
+            busy |= pdf.busy();
         }
         // Tinte zuoberst, wie auf dem Bildschirm.
         if let Some(d) = st.doc.as_ref().filter(|_| !self.print_skip_ink) {
@@ -1188,6 +1199,22 @@ impl Canvas {
                     paint_rotate_handle(painter, r, a, p.accent);
                 }
             }
+            PageElement::Video(vd) => {
+                let r = Rect::from_min_size(pos2(sx(vd.x), sy(vd.y)), vec2((vd.w * v.zoom) as f32, (vd.h * v.zoom) as f32));
+                if !r.intersects(rect) {
+                    return;
+                }
+                if let Some((icon, k)) = self.videos.paint(ui, painter, st, env, section, vd, r, z, hovered, self.printing, &self.audio_prefs) {
+                    self.audio_volume_popup = Some((icon, k, ui.input(|i| i.time) + 0.5));
+                }
+                let accent = env.pal.accent;
+                if selected {
+                    outline_rot(painter, r, 0.0, accent);
+                    let hr = Rect::from_center_size(r.right_bottom(), vec2(14.0, 14.0));
+                    painter.rect_filled(hr.expand(2.0), 0.0, Color32::WHITE);
+                    painter.rect_filled(hr, 0.0, accent);
+                }
+            }
             PageElement::Pdf(pd) => {
                 let r = Rect::from_min_size(pos2(sx(pd.x), sy(pd.y)), vec2((pd.w * v.zoom) as f32, (pd.h * v.zoom) as f32));
                 let a = rot_of(&pd.extra);
@@ -1334,7 +1361,7 @@ impl Canvas {
         if let Ok(path) = st.vault.asset_file(section, asset) {
             let (tx, key, ctx) = (tx.clone(), key.to_string(), ui.ctx().clone());
             std::thread::spawn(move || {
-                let w = crate::audio::load_clip(&path).map(|c| crate::audio::waveform(&c, 26)).unwrap_or_default();
+                let w = crate::audio::load_clip(&path).map(|c| crate::audio::waveform(c, 26)).unwrap_or_default();
                 let _ = tx.send((key, w));
                 ctx.request_repaint();
             });
@@ -1533,6 +1560,9 @@ impl Canvas {
             (i.key_down(egui::Key::Space), i.pointer.hover_pos(), i.smooth_scroll_delta, i.zoom_delta(), i.modifiers.ctrl || i.modifiers.command)
         });
         self.space_down = space && st.editing_id.is_none() && !ui.ctx().egui_wants_keyboard_input();
+        if self.space_down && ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Key { key: egui::Key::Space, pressed: true, repeat: false, .. }))) {
+            self.toggle_selected_video(ui, st);
+        }
         let Some(h) = hover else { return };
         if !rect.contains(h) || ui.ctx().layer_id_at(h) != Some(ui.layer_id()) {
             return;
@@ -1617,7 +1647,7 @@ impl Canvas {
                         if e.phase == PenPhase::Cancel {
                             self.cancel(st);
                         } else {
-                            self.finish(st, rect, e, px, py);
+                            self.finish(ui.ctx(), st, rect, e, px, py);
                         }
                     }
                 }
@@ -1876,13 +1906,13 @@ impl Canvas {
                         return Some(C::Grab);
                     }
                 }
-                if matches!(el, PageElement::Image(_) | PageElement::Pdf(_)) || matches!(el, PageElement::Shape(s) if !s.shape.is_linear()) {
+                if matches!(el, PageElement::Image(_) | PageElement::Pdf(_) | PageElement::Video(_)) || matches!(el, PageElement::Shape(s) if !s.shape.is_linear()) {
                     let rs = Rect::from_two_pos(to_s(r[0], r[1]), to_s(r[2], r[3]));
                     let a = rotation_deg(el) as f32;
                     if Rect::from_center_size(rot_about(rs.right_bottom(), rs.center(), a), vec2(24.0, 24.0)).contains(pos) {
                         return Some(C::ResizeNwSe);
                     }
-                    if rot_handle_pos(rs, a).distance(pos) <= 12.0 {
+                    if can_rotate(el) && rot_handle_pos(rs, a).distance(pos) <= 12.0 {
                         return Some(C::Grab);
                     }
                 }
@@ -1918,6 +1948,7 @@ impl Canvas {
             return match el {
                 PageElement::Text(_) | PageElement::Table(_) => (py < r[1]).then_some(C::Grab),
                 PageElement::Audio(_) => None,
+                PageElement::Video(_) => Some(C::PointingHand),
                 _ => Some(C::Grab),
             };
         }
@@ -1987,14 +2018,14 @@ impl Canvas {
                 let br = rot_about(rs.right_bottom(), rs.center(), a);
                 let resizable = match &el {
                     PageElement::Shape(s) => !s.shape.is_linear(),
-                    PageElement::Image(_) | PageElement::Pdf(_) => true,
+                    PageElement::Image(_) | PageElement::Pdf(_) | PageElement::Video(_) => true,
                     _ => false,
                 };
                 if resizable && Rect::from_center_size(br, vec2(24.0, 24.0)).contains(e.pos) {
                     self.gesture = Some(Gesture::Resize { origin: e.pos, before: el });
                     return true;
                 }
-                if resizable && rot_handle_pos(rs, a).distance(e.pos) <= 12.0 {
+                if resizable && can_rotate(&el) && rot_handle_pos(rs, a).distance(e.pos) <= 12.0 {
                     let c = rs.center();
                     let ang = ((e.pos.y - c.y) as f64).atan2((e.pos.x - c.x) as f64);
                     self.gesture = Some(Gesture::Rotate { center: c, start_ang: ang, start_rot: a as f64, before: el });
@@ -2065,7 +2096,7 @@ impl Canvas {
             self.audio_menu = if now {
                 None
             } else {
-                Some(AudioMenu { anchor: l.menu + vec2(14.0 * z, 16.0 * z), section: section.clone(), asset: a.asset.clone(), created: a.created.clone(), speeds: false, opened_at: f64::NAN })
+                Some(AudioMenu { anchor: l.menu + vec2(14.0 * z, 16.0 * z), section: section.clone(), asset: a.asset.clone(), file_name: recording_name(a), speeds: false, opened_at: f64::NAN })
             };
             return true;
         }
@@ -2080,6 +2111,7 @@ impl Canvas {
             };
             match crate::audio::Player::open(key, &path) {
                 Ok(p) => {
+                    self.videos.pause();
                     self.audio = Some(p);
                     self.apply_audio_prefs();
                 }
@@ -2111,6 +2143,69 @@ impl Canvas {
         true
     }
 
+    /// Bildschirmfläche eines Videos.
+    fn video_rect(&self, st: &State, v: &pn_core::types::VideoElement) -> Option<Rect> {
+        let (rect, vp) = (self.rect?, st.viewport);
+        Some(Rect::from_min_size(
+            pos2(rect.left() + (v.x * vp.zoom + vp.tx) as f32, rect.top() + (v.y * vp.zoom + vp.ty) as f32),
+            vec2((v.w * vp.zoom) as f32, (v.h * vp.zoom) as f32),
+        ))
+    }
+
+    /// Klick in die Steuerleiste eines Videos. false = er galt dem Bild (abspielen, verschieben).
+    fn video_click(&mut self, ctx: &egui::Context, st: &mut State, v: &pn_core::types::VideoElement, at: Pos2) -> bool {
+        use super::videoblock::Hit;
+        let Some(r) = self.video_rect(st, v) else { return false };
+        let z = st.viewport.zoom as f32;
+        match self.videos.hit(r, z, at) {
+            Hit::Picture => return false,
+            Hit::Toggle => self.video_toggle(ctx, st, v),
+            Hit::Track => {
+                if !self.videos.is_open(&v.id) {
+                    self.video_toggle(ctx, st, v);
+                } else {
+                    self.videos.seek_at(&v.id, r, z, at);
+                    self.gesture = Some(Gesture::VideoSeek { id: v.id.clone(), r, z });
+                }
+            }
+            Hit::Volume => {
+                self.audio_prefs.muted = !self.audio_prefs.muted;
+                if !self.audio_prefs.muted && self.audio_prefs.volume <= 0.0 {
+                    self.audio_prefs.volume = 1.0;
+                }
+                self.apply_audio_prefs();
+            }
+            Hit::Menu(anchor) => {
+                let open = self.audio_menu.as_ref().is_some_and(|m| m.asset == v.asset);
+                self.audio_menu = match st.section_path() {
+                    Some(section) if !open => Some(AudioMenu { anchor, section, asset: v.asset.clone(), file_name: v.name.clone(), speeds: false, opened_at: f64::NAN }),
+                    _ => None,
+                };
+            }
+        }
+        true
+    }
+
+    /// Abspielen oder anhalten; was die App nicht kann, öffnet das Programm des Systems.
+    fn video_toggle(&mut self, ctx: &egui::Context, st: &State, v: &pn_core::types::VideoElement) {
+        let Some(section) = st.section_path() else { return };
+        if self.videos.toggle(ctx, st, &section, v) {
+            if let Some(a) = &mut self.audio {
+                a.pause();
+            }
+        } else {
+            self.open_file = Some((v.asset.clone(), v.name.clone()));
+        }
+    }
+
+    /// Leertaste: das einzelne ausgewählte Video abspielen oder anhalten.
+    fn toggle_selected_video(&mut self, ui: &Ui, st: &State) {
+        let [id] = st.selection.as_slice() else { return };
+        if let Some(PageElement::Video(v)) = st.doc.as_ref().and_then(|d| d.element(id)).cloned() {
+            self.video_toggle(ui.ctx(), st, &v);
+        }
+    }
+
     fn select_down(&mut self, ui: &Ui, st: &mut State, env: &mut Env, e: &PenEvent, px: f64, py: f64) {
         let _ = (ui, env);
         if let Some((_, id, action)) = self.table_ctl.iter().find(|c| c.0.contains(e.pos)).cloned() {
@@ -2122,6 +2217,11 @@ impl Canvas {
             // Der Player braucht seine eigenen Klicks (wählt den Block nicht aus).
             if let PageElement::Audio(a) = &el {
                 if self.audio_click(st, a, e.pos) {
+                    return;
+                }
+            }
+            if let PageElement::Video(v) = &el {
+                if self.video_click(ui.ctx(), st, v, e.pos) {
                     return;
                 }
             }
@@ -2210,6 +2310,7 @@ impl Canvas {
             Some(Gesture::Erase) => erase = Some((px, py)),
             Some(Gesture::Lasso(pts)) => pts.push([px, py]),
             Some(Gesture::Shape { cur, .. }) => *cur = (px, py),
+            Some(Gesture::VideoSeek { id, r, z }) => self.videos.seek_at(id, *r, *z, e.pos),
             Some(Gesture::Pan { last }) => {
                 let d = e.pos - *last;
                 *last = e.pos;
@@ -2353,6 +2454,11 @@ impl Canvas {
                         im.w = (im.w + dx).max(40.0).round();
                         im.h = (im.w * ratio).round();
                     }
+                    PageElement::Video(vd) => {
+                        let ratio = vd.h / vd.w.max(1.0);
+                        vd.w = (vd.w + dx).max(80.0).round();
+                        vd.h = (vd.w * ratio).round();
+                    }
                     PageElement::Pdf(pd) => {
                         let ratio = pd.h / pd.w.max(1.0);
                         pd.w = (pd.w + dx).max(80.0).round();
@@ -2463,7 +2569,7 @@ impl Canvas {
         self.gesture_device = None;
     }
 
-    fn finish(&mut self, st: &mut State, rect: Rect, e: &PenEvent, px: f64, py: f64) {
+    fn finish(&mut self, ctx: &egui::Context, st: &mut State, rect: Rect, e: &PenEvent, px: f64, py: f64) {
         let g = self.gesture.take();
         self.gesture_device = None;
         let _ = rect;
@@ -2567,6 +2673,14 @@ impl Canvas {
                     return;
                 }
                 if dx == 0.0 && dy == 0.0 {
+                    // Klick auf ein Video, ohne zu ziehen: abspielen oder anhalten.
+                    let hit = st.doc.as_ref().and_then(|d| self.hit_element(d, px, py)).filter(|el| els.iter().any(|b| b.id() == el.id()));
+                    if let Some(PageElement::Video(v)) = hit {
+                        if !self.video_click(ctx, st, &v, e.pos) {
+                            self.video_toggle(ctx, st, &v);
+                        }
+                        self.gesture = None;
+                    }
                     return;
                 }
                 let Some(doc) = &st.doc else { return };
@@ -2621,7 +2735,18 @@ impl Canvas {
                 if tap && st.tool == Tool::Fill {
                     self.fill_at(st, rect, px, py);
                 }
-                if tap {
+                let video = if tap && st.tool != Tool::Fill {
+                    st.doc.as_ref().and_then(|d| self.hit_element(d, px, py)).and_then(|el| if let PageElement::Video(v) = el { Some(v) } else { None })
+                } else {
+                    None
+                };
+                if let Some(v) = video {
+                    if !self.video_click(ctx, st, &v, e.pos) {
+                        self.video_toggle(ctx, st, &v);
+                    }
+                    // Der Finger ist schon weg: kein Ziehen auf der Zeitleiste.
+                    self.gesture = None;
+                } else if tap {
                     let double = e.time - self.last_tap.0 < 0.5 && e.pos.distance(self.last_tap.1) < 30.0;
                     if double {
                         self.last_tap = (0.0, Pos2::ZERO);
@@ -2635,7 +2760,7 @@ impl Canvas {
                     }
                 }
             }
-            Some(Gesture::Pinch { .. }) | Some(Gesture::ScrollThumb { .. }) | None => {}
+            Some(Gesture::Pinch { .. }) | Some(Gesture::ScrollThumb { .. }) | Some(Gesture::VideoSeek { .. }) | None => {}
         }
         let _ = e;
     }
@@ -2678,6 +2803,7 @@ impl Canvas {
             pl.set_volume(p.volume, p.muted);
             pl.set_speed(p.speed);
         }
+        self.videos.apply(&self.audio_prefs);
     }
 
     /// Lautstärkeregler und ⋮-Menü des Players (über der Seite).
@@ -2766,16 +2892,16 @@ impl Canvas {
             close = true;
         }
         if download {
-            let src = st.vault.asset_file(&menu.section, &menu.asset).ok();
-            let ext = std::path::Path::new(&menu.asset).extension().map(|e| e.to_string_lossy().to_string()).unwrap_or_else(|| "webm".into());
-            let when = chrono::DateTime::parse_from_rfc3339(&menu.created).map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d %H-%M").to_string()).unwrap_or_default();
-            let name = format!("Aufnahme {when}.{ext}").replace("  ", " ");
-            if let Some(src) = src {
+            let name = menu.file_name.clone();
+            if let Ok(src) = st.vault.asset_file(&menu.section, &menu.asset) {
                 std::thread::spawn(move || {
-                    if let Some(dest) = crate::dialogs::save_file(&crate::i18n::tr("Aufnahme speichern"), &name, Some(("Audio", if ext.eq_ignore_ascii_case("ogg") { "ogg" } else { "webm" }))) {
-                        // Aus geschützten Abschnitten entschlüsselt speichern.
-                        if let Err(e) = pn_core::lock::read(&src).and_then(|bytes| std::fs::write(&dest, bytes)) {
-                            eprintln!("Aufnahme speichern: {e}");
+                    let ext = src.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+                    // Der Filter braucht eine feste Endung.
+                    let known = ["ogg", "webm"].into_iter().chain(crate::video::EXTENSIONS).find(|e| *e == ext);
+                    let title = crate::i18n::tr("Datei speichern");
+                    if let Some(dest) = crate::dialogs::save_file(&title, &name, known.map(|e| ("Audio/Video", e))) {
+                        if let Err(e) = export_asset(&src, &dest) {
+                            eprintln!("Datei speichern: {e}");
                         }
                     }
                 });
@@ -2817,6 +2943,7 @@ impl Canvas {
         // Eine einzelne markierte Anlage: im Programm oder neben der Seite öffnen.
         let file_target = st.doc.as_ref().filter(|_| st.selection.len() == 1).and_then(|d| match d.element(&st.selection[0]) {
             Some(PageElement::File(f)) => Some((f.asset.clone(), f.name.clone())),
+            Some(PageElement::Video(v)) => Some((v.asset.clone(), v.name.clone())),
             _ => None,
         });
         let mut pick: Option<(bool, (String, String))> = None;
@@ -2894,6 +3021,10 @@ fn rotation_deg(el: &PageElement) -> f64 {
     }
 }
 
+fn can_rotate(el: &PageElement) -> bool {
+    !matches!(el, PageElement::Video(_))
+}
+
 fn set_rotation(el: &mut PageElement, deg: f64) {
     let extra = match el {
         PageElement::Image(i) => &mut i.extra,
@@ -2913,6 +3044,7 @@ fn el_xywh(el: &PageElement) -> Option<(f64, f64, f64, f64)> {
         PageElement::Image(i) => Some((i.x, i.y, i.w, i.h)),
         PageElement::Pdf(i) => Some((i.x, i.y, i.w, i.h)),
         PageElement::Shape(i) => Some((i.x, i.y, i.w, i.h)),
+        PageElement::Video(i) => Some((i.x, i.y, i.w, i.h)),
         _ => None,
     }
 }
@@ -2922,6 +3054,7 @@ fn set_el_xy(el: &mut PageElement, x: f64, y: f64) {
         PageElement::Image(i) => (i.x, i.y) = (x.round(), y.round()),
         PageElement::Pdf(i) => (i.x, i.y) = (x.round(), y.round()),
         PageElement::Shape(i) => (i.x, i.y) = (x.round(), y.round()),
+        PageElement::Video(i) => (i.x, i.y) = (x.round(), y.round()),
         _ => {}
     }
 }
@@ -2993,8 +3126,23 @@ pub fn fmt_duration(secs: f64) -> String {
     format!("{m}:{s:02}")
 }
 
+/// Dateiname, unter dem eine Aufnahme gespeichert wird.
+fn recording_name(a: &pn_core::types::AudioElement) -> String {
+    let ext = a.asset.rsplit_once('.').map_or("webm", |(_, e)| e);
+    let when = chrono::DateTime::parse_from_rfc3339(&a.created).map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d %H-%M").to_string()).unwrap_or_default();
+    format!("Aufnahme {when}.{ext}").replace("  ", " ")
+}
+
+/// Kopie einer Anlage nach draussen; aus geschützten Abschnitten entschlüsselt.
+fn export_asset(src: &std::path::Path, dest: &std::path::Path) -> std::io::Result<()> {
+    match crate::video::Source::from_path(src)? {
+        crate::video::Source::File(p) => std::fs::copy(p, dest).map(|_| ()),
+        crate::video::Source::Mem(bytes) => std::fs::write(dest, &bytes),
+    }
+}
+
 /// Zeitanzeige des Players (m:ss, abgeschnitten wie in Chromium).
-fn clock(secs: f64) -> String {
+pub fn clock(secs: f64) -> String {
     let t = secs.max(0.0).floor() as i64;
     if t >= 3600 {
         format!("{}:{:02}:{:02}", t / 3600, (t / 60) % 60, t % 60)
@@ -3072,6 +3220,10 @@ fn scaled_element(el: &PageElement, ox: f64, oy: f64, k: f64) -> PageElement {
             i.h = (i.h * k).max(20.0);
         }
         PageElement::Pdf(i) => {
+            i.w = (i.w * k).max(20.0);
+            i.h = (i.h * k).max(20.0);
+        }
+        PageElement::Video(i) => {
             i.w = (i.w * k).max(20.0);
             i.h = (i.h * k).max(20.0);
         }

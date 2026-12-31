@@ -167,6 +167,15 @@ fn basename(path: &Path) -> String {
     path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
 }
 
+/// Dateiname einer Anlage: Anfang der Prüfsumme und die Endung.
+fn asset_name(sha256: &[u8], ext: &str) -> String {
+    let mut safe: String = ext.chars().filter(|c| c.is_ascii_alphanumeric()).take(8).collect::<String>().to_lowercase();
+    if safe.is_empty() {
+        safe = "bin".into();
+    }
+    format!("{}.{safe}", &hex::encode(sha256)[..32])
+}
+
 impl Vault {
     pub fn new(device: &str) -> Vault {
         Vault { spaces: Vec::new(), ink: std::sync::Arc::new(InkStore::new(device)), hide_protected: false }
@@ -893,16 +902,33 @@ impl Vault {
     pub fn import_asset(&self, section: &str, bytes: &[u8], ext: &str) -> Result<String> {
         let dir = self.abs(section)?.join("assets");
         std::fs::create_dir_all(&dir)?;
-        let mut safe: String = ext.chars().filter(|c| c.is_ascii_alphanumeric()).take(8).collect::<String>().to_lowercase();
-        if safe.is_empty() {
-            safe = "bin".into();
-        }
-        let hash = hex::encode(Sha256::digest(bytes));
-        let name = format!("{}.{}", &hash[..32], safe);
+        let name = asset_name(&Sha256::digest(bytes), ext);
         let target = dir.join(&name);
         if !target.exists() {
             crate::fsutil::write_atomic_bytes(&target, bytes)?;
         }
+        Ok(name)
+    }
+
+    /// Wie [`Self::import_asset`], aber aus einer Datei: grosse Videos werden durchgereicht, ohne
+    /// ganz im Speicher zu liegen. In geschützten Abschnitten geht das nicht, dort wird am Stück
+    /// verschlüsselt.
+    pub fn import_asset_file(&self, section: &str, file: &Path, ext: &str) -> Result<String> {
+        let dir = self.abs(section)?.join("assets");
+        if crate::lock::protected_root(&dir).is_some() {
+            return self.import_asset(section, &std::fs::read(file)?, ext);
+        }
+        std::fs::create_dir_all(&dir)?;
+        let (hash, tmp) = crate::fsutil::copy_hashed(file, &dir)?;
+        let name = asset_name(&hash, ext);
+        let target = dir.join(&name);
+        if target.exists() {
+            let _ = std::fs::remove_file(&tmp);
+        } else if let Err(e) = std::fs::rename(&tmp, &target) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e.into());
+        }
+        crate::fsutil::sync_dir(&target);
         Ok(name)
     }
 
@@ -1298,6 +1324,45 @@ mod tests {
         assert!(v.unlock_section(&copied, "pw").unwrap());
         assert_eq!(v.read_page(&format!("{copied}/P.page.json"), true).unwrap().page.strokes.len(), 1);
         std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn files_are_imported_without_reading_them_whole() {
+        let root = tmp();
+        let _ = std::fs::remove_dir_all(root.join("Notiz/Film"));
+        std::fs::create_dir_all(root.join("Notiz/Film")).unwrap();
+        let mut v = Vault::new("devC");
+        v.configure_spaces(&[SpaceEntry { id: "S".into(), name: "x".into(), path: root.to_string_lossy().into() }]);
+        let src = root.join("film.mp4");
+        let bytes: Vec<u8> = (0..3_000_000u32).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&src, &bytes).unwrap();
+        // Gleicher Name wie beim Import aus dem Speicher; zweimal einfügen ergibt eine Datei.
+        let a = v.import_asset_file("S/Notiz/Film", &src, "MP4").unwrap();
+        assert_eq!(v.import_asset_file("S/Notiz/Film", &src, "mp4").unwrap(), a);
+        let files: Vec<_> = std::fs::read_dir(root.join("Notiz/Film/assets")).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(files, [std::ffi::OsString::from(&a)]);
+        assert_eq!(v.import_asset("S/Notiz/Film", &bytes, "mp4").unwrap(), a);
+        assert_eq!(v.read_asset("S/Notiz/Film", &a).unwrap(), bytes);
+        // In einem geschützten Abschnitt liegt auch das Video verschlüsselt.
+        let dir = root.join("Notiz/Film");
+        crate::lock::protect(&dir, "geheim").unwrap();
+        std::fs::write(&src, b"streng geheimer Film").unwrap();
+        let b = v.import_asset_file("S/Notiz/Film", &src, "mp4").unwrap();
+        let raw = std::fs::read(dir.join("assets").join(&b)).unwrap();
+        assert!(!raw.windows(6).any(|w| w == b"geheim"));
+        assert_eq!(v.read_asset("S/Notiz/Film", &b).unwrap(), b"streng geheimer Film");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn video_elements_are_stored_and_found() {
+        let raw = r#"{"v":2,"id":"P","title":"T","elements":[{"kind":"video","id":"a","x":1,"y":2,"w":320,"h":180,"z":3,"asset":"ab.mp4","name":"Ferien.mp4","duration":12.5,"naturalW":1920,"naturalH":1080,"neu":true}],"strokes":[]}"#;
+        let page = parse_page(raw).unwrap();
+        let PageElement::Video(v) = &page.elements[0] else { panic!() };
+        assert_eq!((v.name.as_str(), v.natural_w, page.elements[0].kind_name()), ("Ferien.mp4", 1920.0, "video"));
+        assert_eq!(page.elements[0].asset(), Some("ab.mp4"));
+        let again = serde_json::to_value(&page.elements[0]).unwrap();
+        assert_eq!((&again["naturalH"], &again["neu"]), (&serde_json::json!(1080.0), &serde_json::json!(true)));
     }
 
     #[test]

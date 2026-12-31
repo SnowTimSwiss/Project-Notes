@@ -1034,6 +1034,7 @@ fn open_attachment(a: &Args, ctx: &mut Ctx) -> R {
     let Some(asset) = el.asset().map(String::from) else { return Err(format!("„{}“ ist keine Datei.", js(a.get("id")))) };
     let name = match &el {
         PageElement::File(f) => f.name.clone(),
+        PageElement::Video(v) => v.name.clone(),
         _ => asset.clone(),
     };
     if RISKY.contains(&ext_of(&name).as_str()) {

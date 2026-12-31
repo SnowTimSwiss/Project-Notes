@@ -339,7 +339,7 @@ mod coverage {
 
     /// Dateien, deren Texte die Oberfläche zeigt.
     const UI_DIRS: &[&str] = &["src/ui"];
-    const UI_FILES: &[&str] = &["src/audio.rs", "src/updater.rs"];
+    const UI_FILES: &[&str] = &["src/audio.rs", "src/updater.rs", "src/video.rs"];
     /// Deutsche Wörter in Quelltext, die nie angezeigt werden.
     const ALLOWED: &[&str] = &["Schriften", "Einzelinstanz", "Suchthread", "Baum gelesen", "Seite gelesen", "PDF-Thread", "März", "Mär", "„{}“"];
 

@@ -878,8 +878,14 @@ impl Ribbon {
     fn insert_tab(&mut self, ui: &mut Ui, st: &mut State, env: &mut Env, bar: &mut Bar) {
         let p = env.pal.clone();
         bar.begin();
-        if wide_btn(ui, env, bar, "insfile", Some("Image"), "Datei einfügen", false, "PDFs und Bilder werden direkt auf der Seite eingefügt, alle anderen Dateien als Anhang. Auch per Drag & Drop möglich.").clicked() {
-            env.pick_insert = true;
+        if wide_btn(ui, env, bar, "insfile", Some("Paperclip"), "Datei einfügen", false, "PDFs, Bilder und Videos werden direkt auf der Seite eingefügt, alle anderen Dateien als Anhang. Auch per Drag & Drop möglich.").clicked() {
+            env.pick_insert = Some(super::import::Pick::Any);
+        }
+        if wide_btn(ui, env, bar, "insimage", Some("Image"), "Bild", false, "Bild auf der Seite einfügen. Aus der Zwischenablage geht es auch mit Strg+V.").clicked() {
+            env.pick_insert = Some(super::import::Pick::Image);
+        }
+        if wide_btn(ui, env, bar, "insvideo", Some("Video"), "Video", false, "Video einfügen und direkt auf der Seite abspielen (MP4, MOV, WebM, MKV).").clicked() {
+            env.pick_insert = Some(super::import::Pick::Video);
         }
         if wide_btn(ui, env, bar, "instable", Some("Table"), "Tabelle", false, "Tabelle einfügen").clicked() {
             let v = st.viewport;

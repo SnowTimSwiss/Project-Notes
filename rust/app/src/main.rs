@@ -13,6 +13,7 @@ mod secrets;
 mod shell;
 mod ui;
 mod updater;
+mod video;
 mod watcher;
 
 /// Startzeitpunkt und Zeitmarken (`PROJECT_NOTES_TRACE_START=1` gibt sie auf stderr aus).
