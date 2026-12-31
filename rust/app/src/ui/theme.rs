@@ -215,26 +215,30 @@ pub fn semibold(size: f32) -> FontId {
 /// Systemschriften als Rückfall für Zeichen, die Inter nicht hat (Symbole, CJK, Emoji).
 /// Die Dateien werden eingeblendet statt gelesen: Eine CJK-Schrift hat schnell 20 MB, davon
 /// braucht man meist nur ein paar Seiten.
-fn system_fallbacks() -> Vec<&'static [u8]> {
-    fn load(path: &std::path::Path) -> Option<&'static [u8]> {
-        let file = std::fs::File::open(path).ok()?;
-        // SAFETY: Schriftdateien werden beim Aktualisieren ersetzt, nicht überschrieben; die
-        // Einblendung lebt bis zum Programmende (absichtlich geleakt).
-        match unsafe { memmap2::Mmap::map(&file) } {
-            Ok(m) => Some(&**Box::leak(Box::new(m))),
-            Err(_) => std::fs::read(path).ok().map(|b| &*Box::leak(b.into_boxed_slice())),
-        }
+fn load_font(path: &std::path::Path) -> Option<&'static [u8]> {
+    let file = std::fs::File::open(path).ok()?;
+    // SAFETY: Schriftdateien werden beim Aktualisieren ersetzt, nicht überschrieben; die
+    // Einblendung lebt bis zum Programmende (absichtlich geleakt).
+    match unsafe { memmap2::Mmap::map(&file) } {
+        Ok(m) => Some(&**Box::leak(Box::new(m))),
+        Err(_) => std::fs::read(path).ok().map(|b| &*Box::leak(b.into_boxed_slice())),
     }
-    let mut out = Vec::new();
+}
+
+fn load_fonts(paths: &[String]) -> Vec<&'static [u8]> {
+    paths.iter().filter_map(|p| load_font(std::path::Path::new(p))).collect()
+}
+
+/// Pfade der Rückfallschriften auf diesem System.
+fn fallback_paths() -> Vec<String> {
     #[cfg(target_os = "windows")]
     {
         // msyh hat Han und Kana, aber kein Hangul (malgun); meiryo springt für Kana ein, wenn die
         // chinesischen Schriften fehlen.
-        for f in ["seguisym.ttf", "segoeui.ttf", "msyh.ttc", "malgun.ttf", "meiryo.ttc", "seguiemj.ttf"] {
-            if let Some(b) = load(std::path::Path::new(&format!("C:\\Windows\\Fonts\\{f}"))) {
-                out.push(b);
-            }
-        }
+        ["seguisym.ttf", "segoeui.ttf", "msyh.ttc", "malgun.ttf", "meiryo.ttc", "seguiemj.ttf"]
+            .iter()
+            .map(|f| format!("C:\\Windows\\Fonts\\{f}"))
+            .collect()
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
@@ -247,7 +251,7 @@ fn system_fallbacks() -> Vec<&'static [u8]> {
             (":lang=ja", None),
             (":lang=ko", None),
         ];
-        let found: Vec<Option<String>> = std::thread::scope(|s| {
+        let mut found: Vec<Option<String>> = std::thread::scope(|s| {
             let hs: Vec<_> = queries
                 .into_iter()
                 .map(|(pattern, family)| {
@@ -262,16 +266,12 @@ fn system_fallbacks() -> Vec<&'static [u8]> {
                 .collect();
             hs.into_iter().map(|h| h.join().ok().flatten()).collect()
         });
-        let mut found = found;
         let mut seen = std::collections::HashSet::new();
         found.retain(|p| p.as_ref().is_some_and(|p| seen.insert(p.clone())));
-        for path in found.into_iter().flatten() {
-            if let Some(b) = load(std::path::Path::new(&path)) {
-                out.push(b);
-            }
-        }
+        found.into_iter().flatten().collect()
     }
-    out
+    #[cfg(target_os = "macos")]
+    Vec::new()
 }
 
 const INTER_REGULAR: &[u8] = include_bytes!("../../assets/fonts/Inter-Regular.ttf");
@@ -336,15 +336,30 @@ pub fn font_bytes(family: &FontFamily) -> Option<&'static [u8]> {
     })
 }
 
-/// Inter sofort, die Systemschriften für seltene Zeichen kommen im Hintergrund dazu: Das Suchen
-/// (fc-match) und Laden soll den Start nicht aufhalten.
+/// Setzt Inter und die Systemschriften für seltene Zeichen. Unter Linux ist das Suchen teuer
+/// (fc-match, mehrere Prozesse): Die Pfade vom letzten Mal stehen in einer Datei und gelten
+/// sofort. Ob sie noch stimmen, prüft ein Thread, wenn der Start vorbei ist. So werden die
+/// Schriften beim Start nur einmal gerastert.
 pub fn install_fonts(ctx: &egui::Context) {
-    ctx.set_fonts(font_definitions(&[]));
+    if cfg!(not(all(unix, not(target_os = "macos")))) {
+        ctx.set_fonts(font_definitions(&load_fonts(&fallback_paths())));
+        return;
+    }
+    let cache = pn_core::platform::user_data_dir().join("fallback-fonts.txt");
+    let known: Option<Vec<String>> = std::fs::read_to_string(&cache).ok().map(|s| s.lines().map(String::from).collect());
+    ctx.set_fonts(font_definitions(&load_fonts(known.as_deref().unwrap_or_default())));
     let c = ctx.clone();
     let _ = std::thread::Builder::new().name("schriften".into()).spawn(move || {
-        let fallbacks = system_fallbacks();
-        if !fallbacks.is_empty() {
-            c.set_fonts(font_definitions(&fallbacks));
+        if known.is_some() {
+            std::thread::sleep(std::time::Duration::from_secs(3));
+        }
+        let paths = fallback_paths();
+        if known.as_ref() == Some(&paths) {
+            return;
+        }
+        let _ = pn_core::fsutil::write_atomic(&cache, &paths.join("\n"));
+        if !paths.is_empty() || known.is_some() {
+            c.set_fonts(font_definitions(&load_fonts(&paths)));
             c.request_repaint();
         }
     });
@@ -353,7 +368,7 @@ pub fn install_fonts(ctx: &egui::Context) {
 /// Wie [`install_fonts`], aber alles sofort (für Tests, die feste Schriften brauchen).
 #[cfg(test)]
 pub fn install_fonts_now(ctx: &egui::Context) {
-    ctx.set_fonts(font_definitions(&system_fallbacks()));
+    ctx.set_fonts(font_definitions(&load_fonts(&fallback_paths())));
 }
 
 fn font_definitions(fallbacks: &[&'static [u8]]) -> FontDefinitions {

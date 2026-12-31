@@ -202,6 +202,8 @@ pub struct State {
     pub redo_stack: Vec<Vec<Op>>,
 
     startup: Option<Startup>,
+    /// Hell/Dunkel des Systems, beim Start im Hintergrund erfragt.
+    system_dark: Option<std::sync::mpsc::Receiver<bool>>,
     /// Zuletzt offene Seite, solange sie noch geladen wird.
     pending_page: Option<String>,
     save_due: Option<Instant>,
@@ -275,7 +277,12 @@ impl State {
             .get("shapeKind")
             .and_then(|v| serde_json::from_value::<ShapeKind>(v.clone()).ok())
             .unwrap_or(ShapeKind::Rect);
-        let dark = settings.ui("theme").and_then(|v| v.as_str()).map(|t| t == "dark").unwrap_or_else(system_prefers_dark);
+        let dark = settings.ui("theme").and_then(|v| v.as_str()).map(|t| t == "dark").unwrap_or_else(|| {
+            // Unter Linux kostet die Frage einen eigenen Prozess: den letzten Stand nehmen und im
+            // Hintergrund nachsehen (start_loading).
+            let known = if cfg!(windows) { None } else { settings.ui("systemDark").and_then(|v| v.as_bool()) };
+            known.unwrap_or_else(system_prefers_dark)
+        });
         let uif = |settings: &Settings, k: &str, d: f32| settings.ui(k).and_then(|v| v.as_f64()).map(|f| f as f32).unwrap_or(d);
         let uib = |settings: &Settings, k: &str| settings.ui(k).and_then(|v| v.as_bool()).unwrap_or(false);
         let mut st = State {
@@ -325,6 +332,7 @@ impl State {
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             startup: None,
+            system_dark: None,
             pending_page: None,
             save_due: None,
             save_since: None,
@@ -375,6 +383,15 @@ impl State {
             let _ = tx2.send(StartupMsg::Tree(vault.read_tree()));
             wake2();
         });
+        if cfg!(all(unix, not(test))) && self.settings.ui("theme").is_none() {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let wake = wake.clone();
+            self.system_dark = Some(rx);
+            let _ = std::thread::Builder::new().name("start-farben".into()).spawn(move || {
+                let _ = tx.send(system_prefers_dark());
+                wake();
+            });
+        }
         let page = self.pending_page.clone();
         if let Some(file) = page.clone() {
             let vault = self.vault.shared();
@@ -398,8 +415,25 @@ impl State {
         self.startup.as_ref().map(|s| !s.tree_done).unwrap_or(false)
     }
 
+    /// Höchstens `max` auf Baum und zuletzt offene Seite warten.
+    pub fn wait_loading(&mut self, max: Duration) {
+        let end = std::time::Instant::now() + max;
+        self.poll_loading();
+        while self.startup.is_some() && std::time::Instant::now() < end {
+            std::thread::sleep(Duration::from_micros(500));
+            self.poll_loading();
+        }
+    }
+
     /// Ergebnisse vom Start übernehmen (jedes Bild aufrufen).
     pub fn poll_loading(&mut self) {
+        if let Some(dark) = self.system_dark.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.system_dark = None;
+            self.settings.set_ui("systemDark", json!(dark));
+            if self.settings.ui("theme").is_none() {
+                self.dark = dark;
+            }
+        }
         let Some(mut startup) = self.startup.take() else { return };
         loop {
             match startup.rx.try_recv() {
@@ -1466,13 +1500,18 @@ fn system_prefers_dark() -> bool {
     }
     #[cfg(target_os = "windows")]
     {
-        if let Ok(o) = std::process::Command::new("reg")
-            .args(["query", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "/v", "AppsUseLightTheme"])
-            .output()
-        {
-            return String::from_utf8_lossy(&o.stdout).contains("0x0");
-        }
+        use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
+        let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+        let key = wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+        let name = wide("AppsUseLightTheme");
+        let (mut light, mut len) = (1u32, 4u32);
+        // SAFETY: nullterminierte Namen, Puffer von genau `len` Bytes.
+        let r = unsafe {
+            RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), RRF_RT_REG_DWORD, std::ptr::null_mut(), (&mut light as *mut u32).cast(), &mut len)
+        };
+        return r == 0 && light == 0;
     }
+    #[cfg(not(target_os = "windows"))]
     false
 }
 

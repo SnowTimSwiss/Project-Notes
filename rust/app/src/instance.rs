@@ -42,10 +42,15 @@ fn token() -> String {
 /// Ok(Some) = wir sind die erste Instanz; Ok(None) = weitergereicht, bitte beenden.
 pub fn acquire(dir: &Path, args: &[String], wake: impl Fn() + Send + 'static) -> Option<Instance> {
     let file = dir.join(FILE);
+    // Lässt sich der alte Port belegen, hört dort niemand mehr zu (die App wurde abgeschossen).
+    // Das ist sofort klar; ein Verbindungsversuch liefe unter Windows in die volle Wartezeit.
+    let mut reused = None;
     if let Ok(s) = std::fs::read_to_string(&file) {
         let mut parts = s.split_whitespace();
         if let (Some(port), Some(tok)) = (parts.next().and_then(|p| p.parse::<u16>().ok()), parts.next()) {
-            if let Ok(mut c) = TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), Duration::from_millis(500)) {
+            reused = TcpListener::bind(("127.0.0.1", port)).ok();
+            let connect = || TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), Duration::from_millis(500)).ok();
+            if let Some(mut c) = if reused.is_some() { None } else { connect() } {
                 let _ = c.set_read_timeout(Some(Duration::from_secs(2)));
                 let mut msg = format!("{tok}\n");
                 for a in args {
@@ -64,7 +69,7 @@ pub fn acquire(dir: &Path, args: &[String], wake: impl Fn() + Send + 'static) ->
         }
     }
     // Erste Instanz
-    let listener = TcpListener::bind(("127.0.0.1", 0)).ok();
+    let listener = reused.or_else(|| TcpListener::bind(("127.0.0.1", 0)).ok());
     let (tx, rx) = channel();
     let tok = token();
     if let Some(l) = listener {
@@ -122,6 +127,22 @@ pub fn archives_in(args: &[String]) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stale_lock_does_not_delay_the_start() {
+        let dir = std::env::temp_dir().join(format!("pn-inst-alt-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // Ein eben noch belegter Port, an dem jetzt niemand mehr zuhört.
+        let port = TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
+        std::fs::write(dir.join(FILE), format!("{port} altes-kennwort\n")).unwrap();
+        let t = std::time::Instant::now();
+        let first = acquire(&dir, &[], || {}).expect("erste");
+        assert!(t.elapsed() < Duration::from_millis(300), "{:?}", t.elapsed());
+        assert!(acquire(&dir, &["/x/b.projectnotes".into()], || {}).is_none());
+        assert_eq!(first.rx.recv_timeout(Duration::from_secs(2)).unwrap().len(), 1);
+        drop(first);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn second_instance_hands_over() {

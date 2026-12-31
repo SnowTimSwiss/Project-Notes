@@ -2968,6 +2968,7 @@ dependencies = [
  "image",
  "keyring",
  "krilla",
+ "libloading 0.8.9",
  "lyon_tessellation",
  "memmap2",
  "notify",

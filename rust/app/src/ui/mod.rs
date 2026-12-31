@@ -224,6 +224,10 @@ impl App {
             st.set_notice("Project Notes wurde beim letzten Mal unerwartet beendet. Deine Änderungen wurden gesichert. Details stehen in der Datei crash.log im Datenordner.", None);
         }
         let pal = if st.dark { Palette::dark() } else { Palette::light() };
+        // Vor dem ersten Bild: Ein Wechsel des Stils ändert die Schriftglättung, und egui würde den
+        // gerade gebauten Schriftatlas wegwerfen.
+        theme::apply_style(ctx, &pal);
+        let styled_dark = Some(st.dark);
         let ai = assistant::Assistant::new(&st);
         App {
             keys_migrated: false,
@@ -284,7 +288,7 @@ impl App {
             shown_page: (None, 0.0),
             backstage: backstage::BackstageView::default(),
             setup: if setup_done { None } else { Some(setup::Setup::new()) },
-            styled_dark: None,
+            styled_dark,
             title: String::new(),
         }
     }
@@ -1283,6 +1287,12 @@ impl App {
 }
 
 impl ShellApp for App {
+    fn before_warm_up(&mut self) {
+        // OpenGL braucht länger als die Seite von der Platte: so steht sie schon im ersten Bild.
+        // Auf ein träges Netzlaufwerk wird nicht gewartet.
+        self.st.wait_loading(std::time::Duration::from_millis(25));
+    }
+
     fn on_gpu_reset(&mut self) {
         self.env.icons = icons::Icons::default();
         self.canvas.gpu_lost();
@@ -1663,6 +1673,8 @@ impl ShellApp for App {
             self.st.save_tree_cache();
         }
         self.updates.on_quit();
+        // Beendet wird mit process::exit, da läuft kein Drop: die Sperrdatei hier entfernen.
+        self.instance = None;
     }
 
     fn on_crash(&mut self) {
