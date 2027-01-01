@@ -233,6 +233,7 @@ impl App {
             st.set_notice("Project Notes wurde beim letzten Mal unerwartet beendet. Deine Änderungen wurden gesichert. Details stehen in der Datei crash.log im Datenordner.", None);
         }
         let pal = if st.dark { Palette::dark() } else { Palette::light() };
+        crate::shell::set_backdrop(pal.bg);
         // Vor dem ersten Bild: Ein Wechsel des Stils ändert die Schriftglättung, und egui würde den
         // gerade gebauten Schriftatlas wegwerfen.
         theme::apply_style(ctx, &pal);
@@ -1351,10 +1352,10 @@ impl App {
 }
 
 impl ShellApp for App {
-    fn before_warm_up(&mut self) {
+    fn before_warm_up(&mut self, hurry: &std::sync::atomic::AtomicBool) {
         // OpenGL braucht länger als die Seite von der Platte: so steht sie schon im ersten Bild.
-        // Auf ein träges Netzlaufwerk wird nicht gewartet.
-        self.st.wait_loading(std::time::Duration::from_millis(25));
+        // Steht das Fenster vorher, erscheint es sofort, und die Seite folgt.
+        self.st.wait_loading(hurry);
     }
 
     fn on_gpu_reset(&mut self) {

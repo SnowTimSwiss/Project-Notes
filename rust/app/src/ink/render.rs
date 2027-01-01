@@ -159,7 +159,7 @@ pub fn mesh_for_stroke(s: &Stroke, last: bool) -> StrokeMesh {
 #[derive(Default)]
 pub struct InkScene {
     /// Striche in Zeichenreihenfolge mit ihren Netzen.
-    pub strokes: Vec<(String, Arc<StrokeMesh>)>,
+    pub strokes: Vec<Arc<StrokeMesh>>,
     /// Zähler: ändert sich, wenn `strokes` anders ist als beim letzten Hochladen.
     pub version: u64,
     /// Wie viele Striche beim letzten Mal schon da waren (nur hinten angehängt → nur das Neue laden).
@@ -183,7 +183,8 @@ struct Gpu {
     u_xform: Option<glow::UniformLocation>,
     u_invert: Option<glow::UniformLocation>,
     uploaded_version: u64,
-    uploaded_ids: Vec<String>,
+    /// Die hochgeladenen Netze: derselbe `Arc` = schon im Puffer.
+    uploaded: Vec<Arc<StrokeMesh>>,
     vert_count: usize,
     index_count: i32,
     vert_cap: usize,
@@ -227,7 +228,13 @@ fn visible_ranges(ranges: &[StrokeRange], view: [f32; 4], out: &mut Vec<(u32, u3
 pub struct InkRenderer {
     pub scene: Arc<Mutex<InkScene>>,
     gpu: Arc<Mutex<Option<Gpu>>>,
+    /// Die Rückrufe der festen Tinte und des Strichs unter dem Stift, mit dem Stand, den sie
+    /// zeigen. Derselbe Rückruf heisst für die Shell: hier hat sich nichts geändert.
+    callbacks: Mutex<[Option<(SceneKey, Arc<egui_glow::CallbackFn>)>; 2]>,
 }
+
+/// Version, Verschiebung, Zoom, Farbumkehr.
+type SceneKey = (u64, [u32; 3], bool);
 
 const VS: &str = r#"
 IN vec2 a_pos;
@@ -264,7 +271,7 @@ void main() {
 
 impl InkRenderer {
     pub fn new() -> InkRenderer {
-        InkRenderer { scene: Arc::new(Mutex::new(InkScene::default())), gpu: Arc::new(Mutex::new(None)) }
+        InkRenderer { scene: Arc::new(Mutex::new(InkScene::default())), gpu: Arc::new(Mutex::new(None)), callbacks: Default::default() }
     }
 
     /// Der OpenGL-Kontext ist neu (GPU-Reset): Shader und Puffer im nächsten Bild neu anlegen und
@@ -274,11 +281,30 @@ impl InkRenderer {
         *self.gpu.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     }
 
-    /// Fügt den Zeichen-Rückruf für diese Fläche in egui ein.
+    /// Fügt die Zeichen-Rückrufe für diese Fläche in egui ein: die feste Tinte und darüber den
+    /// Strich unter dem Stift, dieser nur so gross wie nötig.
     pub fn paint(&self, painter: &egui::Painter, rect: egui::Rect) {
+        let scene = self.scene.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let view = ([scene.tx, scene.ty, scene.zoom].map(f32::to_bits), scene.invert);
+        painter.add(self.callback(0, (scene.version, view.0, view.1), rect));
+        if let Some(m) = &scene.live {
+            let [x0, y0, x1, y1] = mesh_bbox(m);
+            let at = |x: f32, y: f32| rect.min + egui::vec2(x * scene.zoom + scene.tx, y * scene.zoom + scene.ty);
+            let clip = egui::Rect::from_min_max(at(x0, y0), at(x1, y1)).expand(2.0).intersect(painter.clip_rect());
+            if clip.is_positive() {
+                painter.with_clip_rect(clip).add(self.callback(1, (scene.live_version, view.0, view.1), rect));
+            }
+        }
+    }
+
+    fn callback(&self, layer: usize, key: SceneKey, rect: egui::Rect) -> egui::PaintCallback {
+        let mut slots = self.callbacks.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((_, cb)) = slots[layer].as_ref().filter(|(k, _)| *k == key) {
+            return egui::PaintCallback { rect, callback: cb.clone() };
+        }
         let scene = self.scene.clone();
         let gpu = self.gpu.clone();
-        let cb = egui_glow::CallbackFn::new(move |info, p| {
+        let cb = Arc::new(egui_glow::CallbackFn::new(move |info, p| {
             let gl = p.gl();
             let mut g = gpu.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if g.is_none() {
@@ -286,9 +312,10 @@ impl InkRenderer {
             }
             let Some(g) = g.as_mut() else { return };
             let scene = scene.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            unsafe { g.draw(gl, &scene, &info) };
-        });
-        painter.add(egui::PaintCallback { rect, callback: Arc::new(cb) });
+            unsafe { g.draw(gl, &scene, &info, layer == 1) };
+        }));
+        slots[layer] = Some((key, cb.clone()));
+        egui::PaintCallback { rect, callback: cb }
     }
 }
 
@@ -344,7 +371,7 @@ impl Gpu {
                 live_vbo: gl.create_buffer().ok()?,
                 live_ibo: gl.create_buffer().ok()?,
                 uploaded_version: u64::MAX,
-                uploaded_ids: Vec::new(),
+                uploaded: Vec::new(),
                 vert_count: 0,
                 index_count: 0,
                 vert_cap: 0,
@@ -360,58 +387,45 @@ impl Gpu {
     unsafe fn upload(&mut self, gl: &glow::Context, scene: &InkScene) {
         unsafe {
             // Nur hinten angehängt (der übliche Fall beim Schreiben)? Dann nur das Neue laden.
-            let appended = scene.strokes.len() > self.uploaded_ids.len()
-                && self.uploaded_ids.iter().zip(&scene.strokes).all(|(a, (b, _))| a == b);
-            let (start, mut verts, mut idx) = if appended {
-                (self.uploaded_ids.len(), Vec::new(), Vec::new())
-            } else {
-                (0, Vec::new(), Vec::new())
-            };
-            let mut base = if appended { self.vert_count as u32 } else { 0 };
-            for (_, m) in &scene.strokes[start..] {
-                verts.extend_from_slice(&m.verts);
-                idx.extend(m.indices.iter().map(|i| i + base));
-                base += m.verts.len() as u32;
-            }
-            let vbytes = as_bytes(&verts);
-            let ibytes = as_bytes(&idx);
-            let total_v = if appended { self.vert_count + verts.len() } else { verts.len() };
-            let total_i = if appended { self.index_count as usize + idx.len() } else { idx.len() };
+            let appended = scene.strokes.len() >= self.uploaded.len()
+                && self.uploaded.iter().zip(&scene.strokes).all(|(a, b)| Arc::ptr_eq(a, b));
+            let total_v: usize = scene.strokes.iter().map(|m| m.verts.len()).sum();
+            let total_i: usize = scene.strokes.iter().map(|m| m.indices.len()).sum();
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.vbo));
             gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(self.ibo));
             let fits = appended && total_v <= self.vert_cap && total_i <= self.index_cap;
-            if fits {
-                gl.buffer_sub_data_u8_slice(glow::ARRAY_BUFFER, (self.vert_count * 12) as i32, vbytes);
-                gl.buffer_sub_data_u8_slice(glow::ELEMENT_ARRAY_BUFFER, self.index_count * 4, ibytes);
-            } else {
+            if !fits {
                 // Neu aufbauen, mit Luft für weitere Striche.
-                let mut all_v = Vec::with_capacity(total_v);
-                let mut all_i = Vec::with_capacity(total_i);
-                let mut b = 0u32;
-                for (_, m) in &scene.strokes {
-                    all_v.extend_from_slice(&m.verts);
-                    all_i.extend(m.indices.iter().map(|i| i + b));
-                    b += m.verts.len() as u32;
-                }
-                self.vert_cap = (all_v.len() * 3 / 2).max(4096);
-                self.index_cap = (all_i.len() * 3 / 2).max(8192);
+                self.vert_cap = (total_v * 3 / 2).max(4096);
+                self.index_cap = (total_i * 3 / 2).max(8192);
                 gl.buffer_data_size(glow::ARRAY_BUFFER, (self.vert_cap * 12) as i32, glow::DYNAMIC_DRAW);
-                gl.buffer_sub_data_u8_slice(glow::ARRAY_BUFFER, 0, as_bytes(&all_v));
                 gl.buffer_data_size(glow::ELEMENT_ARRAY_BUFFER, (self.index_cap * 4) as i32, glow::DYNAMIC_DRAW);
-                gl.buffer_sub_data_u8_slice(glow::ELEMENT_ARRAY_BUFFER, 0, as_bytes(&all_i));
-            }
-            if !appended {
                 self.ranges.clear();
+                (self.vert_count, self.index_count) = (0, 0);
             }
-            let mut first = self.ranges.last().map(|r| r.first + r.count).unwrap_or(0);
-            for (_, m) in &scene.strokes[self.ranges.len()..] {
-                let count = m.indices.len() as u32;
-                self.ranges.push(StrokeRange { first, count, bbox: mesh_bbox(m) });
-                first += count;
+            // In kleinen Portionen über einen wiederverwendeten Puffer: der bleibt im
+            // Prozessor-Cache, statt dass die ganze Seite noch einmal im Speicher liegt.
+            const PORTION: usize = 16 * 1024;
+            let (mut verts, mut idx): (Vec<Vertex>, Vec<u32>) = (Vec::new(), Vec::new());
+            let (mut v_at, mut i_at) = (self.vert_count, self.index_count as usize);
+            let fresh = &scene.strokes[self.ranges.len()..];
+            for (n, m) in fresh.iter().enumerate() {
+                let base = (v_at + verts.len()) as u32;
+                self.ranges.push(StrokeRange { first: (i_at + idx.len()) as u32, count: m.indices.len() as u32, bbox: mesh_bbox(m) });
+                verts.extend_from_slice(&m.verts);
+                idx.extend(m.indices.iter().map(|i| i + base));
+                if verts.len() >= PORTION || n + 1 == fresh.len() {
+                    gl.buffer_sub_data_u8_slice(glow::ARRAY_BUFFER, (v_at * 12) as i32, as_bytes(&verts));
+                    gl.buffer_sub_data_u8_slice(glow::ELEMENT_ARRAY_BUFFER, (i_at * 4) as i32, as_bytes(&idx));
+                    v_at += verts.len();
+                    i_at += idx.len();
+                    verts.clear();
+                    idx.clear();
+                }
             }
             self.vert_count = total_v;
             self.index_count = total_i as i32;
-            self.uploaded_ids = scene.strokes.iter().map(|(id, _)| id.clone()).collect();
+            self.uploaded.clone_from(&scene.strokes);
             self.uploaded_version = scene.version;
         }
     }
@@ -425,15 +439,15 @@ impl Gpu {
         }
     }
 
-    unsafe fn draw(&mut self, gl: &glow::Context, scene: &InkScene, info: &egui::PaintCallbackInfo) {
+    unsafe fn draw(&mut self, gl: &glow::Context, scene: &InkScene, info: &egui::PaintCallbackInfo, live: bool) {
         unsafe {
             if let Some(vao) = self.vao {
                 gl.bind_vertex_array(Some(vao));
             }
-            if self.uploaded_version != scene.version {
+            if !live && self.uploaded_version != scene.version {
                 self.upload(gl, scene);
             }
-            if self.live_version != scene.live_version {
+            if live && self.live_version != scene.live_version {
                 self.live_version = scene.live_version;
                 gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.live_vbo));
                 gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(self.live_ibo));
@@ -467,19 +481,20 @@ impl Gpu {
             gl.disable(glow::CULL_FACE);
             gl.disable(glow::DEPTH_TEST);
 
-            if self.index_count > 0 {
+            if !live && self.index_count > 0 {
                 gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.vbo));
                 gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(self.ibo));
                 self.bind_attribs(gl);
-                // Nur Striche zeichnen, die im Bild liegen (Rahmen der Fläche in Seitenkoordinaten,
-                // mit etwas Rand). Reihenfolge und Überblendung bleiben dieselben.
+                // Nur Striche zeichnen, die im Ausschnitt liegen, der gerade gezeichnet wird (in
+                // Seitenkoordinaten, mit etwas Rand). Reihenfolge und Überblendung bleiben dieselben.
                 let z = scene.zoom.max(1e-6);
                 let margin = 2.0 / z;
+                let (origin, clip) = (info.viewport.min, info.clip_rect);
                 let view = [
-                    -scene.tx / z - margin,
-                    -scene.ty / z - margin,
-                    (vp.width_px as f32 / ppp - scene.tx) / z + margin,
-                    (vp.height_px as f32 / ppp - scene.ty) / z + margin,
+                    (clip.min.x - origin.x - scene.tx) / z - margin,
+                    (clip.min.y - origin.y - scene.ty) / z - margin,
+                    (clip.max.x - origin.x - scene.tx) / z + margin,
+                    (clip.max.y - origin.y - scene.ty) / z + margin,
                 ];
                 let mut visible = std::mem::take(&mut self.visible);
                 visible_ranges(&self.ranges, view, &mut visible);
@@ -488,7 +503,7 @@ impl Gpu {
                 }
                 self.visible = visible;
             }
-            if self.live_count > 0 {
+            if live && self.live_count > 0 {
                 gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.live_vbo));
                 gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(self.live_ibo));
                 self.bind_attribs(gl);
@@ -507,12 +522,19 @@ fn as_bytes<T: Copy>(v: &[T]) -> &[u8] {
     unsafe { std::slice::from_raw_parts(v.as_ptr() as *const u8, std::mem::size_of_val(v)) }
 }
 
+/// Ein zerlegter Strich: der Strich selbst (derselbe `Arc` = sicher unverändert), Inhalts-Hash, Netz.
+type Made = (Arc<Stroke>, u64, Arc<StrokeMesh>);
+
 /// Cache: Strich-ID + Inhalt → Netz. Unveränderte Striche werden nie neu zerlegt.
 #[derive(Default)]
 pub struct MeshCache {
-    /// Strich (derselbe `Arc` = sicher unverändert), Inhalts-Hash, Netz.
-    map: HashMap<String, (Arc<Stroke>, u64, Arc<StrokeMesh>)>,
+    map: HashMap<String, Made>,
+    /// Striche ausserhalb des Bilds, die gerade im Hintergrund zerlegt werden.
+    job: Option<std::sync::mpsc::Receiver<Vec<Made>>>,
 }
+
+/// Ab so vielen neuen Strichen werden zuerst nur die sichtbaren zerlegt.
+const DEFER_FROM: usize = 1000;
 
 fn stroke_hash(s: &Stroke) -> u64 {
     use std::hash::{Hash, Hasher};
@@ -528,40 +550,98 @@ fn stroke_hash(s: &Stroke) -> u64 {
     h.finish()
 }
 
+/// Zerlegt Striche, viele davon auf `threads` Threads verteilt (Reihenfolge bleibt).
+fn make_meshes(strokes: &[Arc<Stroke>], threads: usize) -> Vec<Made> {
+    // Ein Strich, an dem das Zerlegen scheitert, bleibt leer, statt andere mitzureissen.
+    let make = |s: &Arc<Stroke>| {
+        let mesh = std::panic::catch_unwind(|| mesh_for_stroke(s, true)).unwrap_or_default();
+        (s.clone(), stroke_hash(s), Arc::new(mesh))
+    };
+    if strokes.len() < 64 || threads < 2 {
+        return strokes.iter().map(make).collect();
+    }
+    std::thread::scope(|sc| {
+        let jobs: Vec<_> = strokes
+            .chunks(strokes.len().div_ceil(threads))
+            .map(|part| sc.spawn(move || part.iter().map(make).collect::<Vec<_>>()))
+            .collect();
+        jobs.into_iter().flat_map(|j| j.join().unwrap_or_else(|p| std::panic::resume_unwind(p))).collect()
+    })
+}
+
+/// Berührt der Strich `view` (x0, y0, x1, y1 in Seitenkoordinaten)?
+fn stroke_in(s: &Stroke, view: [f64; 4]) -> bool {
+    let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    for p in s.points.chunks_exact(3) {
+        (x0, y0, x1, y1) = (x0.min(p[0]), y0.min(p[1]), x1.max(p[0]), y1.max(p[1]));
+    }
+    let r = s.size;
+    x1 + r >= view[0] && x0 - r <= view[2] && y1 + r >= view[1] && y0 - r <= view[3]
+}
+
 impl MeshCache {
     fn cached(&self, s: &Arc<Stroke>) -> Option<Arc<StrokeMesh>> {
         let (old, hh, m) = self.map.get(&s.id)?;
         (Arc::ptr_eq(old, s) || *hh == stroke_hash(s)).then(|| m.clone())
     }
 
-    /// Netze aller Striche in Reihenfolge. Was fehlt, wird auf alle Kerne verteilt zerlegt
-    /// (beim Öffnen einer Seite mit viel Handschrift).
-    pub fn meshes(&mut self, strokes: &[Arc<Stroke>]) -> Vec<(String, Arc<StrokeMesh>)> {
+    /// Übernimmt fertige Netze aus dem Hintergrund. true = es gibt neue, `meshes` neu aufrufen.
+    pub fn poll(&mut self) -> bool {
+        use std::sync::mpsc::TryRecvError;
+        let Some(rx) = &self.job else { return false };
+        match rx.try_recv() {
+            Ok(made) => {
+                for m in made {
+                    // Inzwischen geänderte Striche sind schon neu zerlegt.
+                    self.map.entry(m.0.id.clone()).or_insert(m);
+                }
+            }
+            Err(TryRecvError::Empty) => return false,
+            Err(TryRecvError::Disconnected) => {}
+        }
+        self.job = None;
+        true
+    }
+
+    /// Andere Seite: was noch im Hintergrund läuft, braucht niemand mehr.
+    pub fn cancel(&mut self) {
+        self.job = None;
+    }
+
+    /// Netze aller Striche in Zeichenreihenfolge. Fehlen viele (Seite mit viel Handschrift
+    /// geöffnet), kommen zuerst nur die in `view`; der Rest folgt aus dem Hintergrund, `wake`
+    /// meldet ihn, und `poll` übernimmt ihn.
+    pub fn meshes(&mut self, strokes: &[Arc<Stroke>], view: [f64; 4], wake: impl FnOnce() + Send + 'static) -> Vec<Arc<StrokeMesh>> {
         let mut out: Vec<Option<Arc<StrokeMesh>>> = strokes.iter().map(|s| self.cached(s)).collect();
-        let missing: Vec<usize> = (0..strokes.len()).filter(|&i| out[i].is_none()).collect();
-        let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).min(16);
-        let made: Vec<(usize, StrokeMesh)> = if missing.len() < 64 || threads < 2 {
-            missing.iter().map(|&i| (i, mesh_for_stroke(&strokes[i], true))).collect()
-        } else {
-            let chunk = missing.len().div_ceil(threads);
-            std::thread::scope(|sc| {
-                let jobs: Vec<_> = missing
-                    .chunks(chunk)
-                    .map(|part| sc.spawn(move || part.iter().map(|&i| (i, mesh_for_stroke(&strokes[i], true))).collect::<Vec<_>>()))
-                    .collect();
-                jobs.into_iter().flat_map(|j| j.join().unwrap_or_default()).collect()
-            })
-        };
-        for (i, m) in made {
-            let m = Arc::new(m);
-            let s = &strokes[i];
-            self.map.insert(s.id.clone(), (s.clone(), stroke_hash(s), m.clone()));
-            out[i] = Some(m);
+        let mut missing: Vec<usize> = (0..strokes.len()).filter(|&i| out[i].is_none()).collect();
+        let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).min(16);
+        if missing.len() >= DEFER_FROM {
+            let (near, far): (Vec<usize>, Vec<usize>) = missing.iter().partition(|&&i| stroke_in(&strokes[i], view));
+            if self.job.is_some() {
+                missing = near;
+            } else if !far.is_empty() {
+                // Nur die halben Kerne: beim Start legt der Haupt-Thread gerade OpenGL an.
+                let far: Vec<Arc<Stroke>> = far.iter().map(|&i| strokes[i].clone()).collect();
+                let (tx, rx) = std::sync::mpsc::channel();
+                let spawned = std::thread::Builder::new().name("tinte".into()).spawn(move || {
+                    let _ = tx.send(make_meshes(&far, cores.div_ceil(2)));
+                    wake();
+                });
+                if spawned.is_ok() {
+                    self.job = Some(rx);
+                    missing = near;
+                }
+            }
+        }
+        let todo: Vec<Arc<Stroke>> = missing.iter().map(|&i| strokes[i].clone()).collect();
+        for (i, made) in missing.into_iter().zip(make_meshes(&todo, cores)) {
+            out[i] = Some(made.2.clone());
+            self.map.insert(made.0.id.clone(), made);
         }
         // Farbflächen liegen unter aller Tinte, egal wann sie entstanden sind.
-        let mut list: Vec<_> = strokes.iter().zip(out).map(|(s, m)| (!s.is_fill(), s.id.clone(), m.unwrap_or_default())).collect();
+        let mut list: Vec<_> = strokes.iter().zip(out).filter_map(|(s, m)| Some((!s.is_fill(), m?))).collect();
         list.sort_by_key(|x| x.0);
-        list.into_iter().map(|(_, id, m)| (id, m)).collect()
+        list.into_iter().map(|(_, m)| m).collect()
     }
 
     pub fn retain(&mut self, ids: &std::collections::HashSet<&str>) {
@@ -582,6 +662,32 @@ mod tests {
         assert_eq!((pieces[0][0], pieces[0][pieces[0].len() - 3]), (0.0, 10.0));
         assert_eq!(pieces[1][0], 18.0);
         assert!(dash_pieces(&line, 2.0, "dotted").len() > 15);
+    }
+
+    #[test]
+    fn far_strokes_follow_from_the_background() {
+        let strokes: Vec<Arc<Stroke>> = (0..1500)
+            .map(|i| {
+                let y = i as f64 * 20.0;
+                let points = vec![0.0, y, 0.5, 10.0, y + 3.0, 0.5, 20.0, y, 0.5];
+                Arc::new(Stroke { id: format!("s{i}"), tool: InkTool::Pen, color: "#000000".into(), size: 2.0, points, bbox: [0.0; 4], extra: Default::default() })
+            })
+            .collect();
+        let view = [0.0, 0.0, 100.0, 190.0];
+        let mut c = MeshCache::default();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let first = c.meshes(&strokes, view, move || tx.send(()).unwrap());
+        assert_eq!(first.len(), 10);
+        rx.recv_timeout(std::time::Duration::from_secs(20)).unwrap();
+        assert!(c.poll());
+        let all = c.meshes(&strokes, view, || panic!("nichts mehr zu tun"));
+        assert_eq!(all.len(), 1500);
+        // Was schon da war, bleibt dasselbe Netz; jedes steht an seinem Platz.
+        assert!(first.iter().zip(&all).all(|(a, b)| Arc::ptr_eq(a, b)));
+        for (s, m) in strokes.iter().zip(&all) {
+            assert!((mesh_bbox(m)[1] as f64 - s.points[1]).abs() < 4.0);
+        }
+        assert!(!c.poll());
     }
 
     #[test]
