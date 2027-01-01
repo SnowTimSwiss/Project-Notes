@@ -274,6 +274,7 @@ fn kind_name(el: &PageElement) -> &'static str {
         PageElement::Pdf(_) => "PDF-Seite",
         PageElement::File(_) => "Anlage",
         PageElement::Audio(_) => "Aufnahme",
+        PageElement::Video(_) => "Video",
         #[allow(unreachable_patterns)]
         _ => "Element",
     }

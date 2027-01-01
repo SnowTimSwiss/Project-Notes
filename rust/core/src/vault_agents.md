@@ -1,4 +1,4 @@
-<!-- project-notes:agents v2 -->
+<!-- project-notes:agents v3 -->
 # Project Notes – Instructions for AI agents
 
 > **For people:** Project Notes created this file for AI agents such as Claude Code. When you
@@ -10,7 +10,7 @@
 
 You are working in a **vault** for the **Project Notes** note-taking app. It is a digital
 notebook, similar to OneNote, with infinite pages containing text, pen strokes, images, PDFs,
-tables, shapes, and audio. There is no database or server: everything is stored as JSON files in
+tables, shapes, audio, and videos. There is no database or server: everything is stored as JSON files in
 this folder, often synced through Nextcloud or a similar service.
 
 The person who started you here usually wants one of the following:
@@ -37,7 +37,7 @@ sections are just folders), then read the relevant `.page.json` files. Most page
     <section>/                  one folder = one section (up to 3 levels deep)
       .section.json             {"v":2,"pageOrder":[…],"sectionOrder":[…],"color":"#…"}
       <title>.page.json         a page; the filename is the page title
-      assets/                   images, PDFs, files, and audio for these pages (name = hash)
+      assets/                   images, PDFs, files, audio, and videos for these pages (name = hash)
       .strokes/<page-id>/       page pen strokes, stored in chunks
       <subsection>/             …
 ```
@@ -86,6 +86,7 @@ Each element has a `kind`, a unique `id` (ULID or any unique text), `x`, `y`, an
 | `shape` | `w`, `h`, `shape` (`rect` `rounded` `ellipse` `triangle` `diamond` `line` `arrow`), `stroke` (color), `fill` (color or `null`), `strokeWidth` |
 | `file`  | `asset`, `name`, `size` (bytes) |
 | `audio` | `asset`, `duration` (seconds), `created` |
+| `video` | `w`, `h`, `asset`, `name`, `duration` (seconds), `naturalW`, `naturalH` (displayed size in pixels) |
 
 `asset` is a filename in the `assets/` folder of the same section.
 

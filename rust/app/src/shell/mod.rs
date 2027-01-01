@@ -127,6 +127,8 @@ pub trait ShellApp {
         true
     }
     fn on_exit(&mut self) {}
+    /// Vor der Probe des ersten Bildes (im App-Thread): kurz auf Daten warten, die gleich da sind.
+    fn before_warm_up(&mut self) {}
     /// Dateien, die auf das Fenster gezogen wurden (Position in Punkten).
     fn on_files_dropped(&mut self, _files: Vec<std::path::PathBuf>, _pos: Option<Pos2>) {}
     /// Dateien oder ein Bild aus der Zwischenablage. true = übernommen (dann kein Text-Einfügen).
@@ -149,6 +151,8 @@ struct Gl {
     context: PossiblyCurrentContext,
     surface: Surface<WindowSurface>,
     painter: egui_glow::Painter,
+    /// Erst nach dem ersten Bild an den Bildschirmtakt gebunden: das soll nicht auf ihn warten.
+    vsync: bool,
     /// `glGetGraphicsResetStatus`, wenn der Kontext Resets meldet (Robustness).
     reset_status: Option<unsafe extern "system" fn() -> u32>,
 }
@@ -192,20 +196,97 @@ fn watch_resume(on_resume: impl Fn() + Send + 'static) {
     });
 }
 
+/// Grösse des neuen Fensters: damit kann der App-Thread das erste Bild vorbereiten.
+struct WindowInfo {
+    size: winit::dpi::PhysicalSize<u32>,
+    scale: f32,
+}
+
+/// Ergebnis der Vorbereitung: was die Probe hinterlässt und das erste echte Bild noch braucht.
+struct Warm {
+    textures: egui::TexturesDelta,
+    out: FrameOutput,
+}
+
+/// Obergrenze für Texturen. Die Probe läuft, bevor OpenGL seine Grenze nennt; stimmt der Wert
+/// überein (auf praktisch jeder Karte), bleibt der Schriftatlas der Probe gültig.
+const MAX_TEXTURE: usize = 16 * 1024;
+
+/// Baut das erste Bild einmal zur Probe, während der Haupt-Thread OpenGL anlegt: Schriften sind
+/// danach gerastert, Symbole gezeichnet und Texte umbrochen. Das erste echte Bild kostet so nur
+/// noch einen Bruchteil.
+fn warm_up<A: ShellApp>(app: &mut A, ctx: &egui::Context, info: WindowInfo, start: Instant) -> Option<Warm> {
+    if info.size.width == 0 || info.size.height == 0 {
+        return None;
+    }
+    app.before_warm_up();
+    let raw = raw_input(ctx, info.size, info.scale, true, start.elapsed().as_secs_f64(), MAX_TEXTURE);
+    let mut out = FrameOutput::default();
+    let Some(full) = guard_frame(app, |app| ctx.run_ui(raw, |ui| app.update(ui, &[], &mut out)), |app| app.on_crash()) else {
+        std::process::exit(101);
+    };
+    crate::mark("Probebild");
+    Some(Warm { textures: full.textures_delta, out })
+}
+
+fn raw_input(ctx: &egui::Context, size: winit::dpi::PhysicalSize<u32>, native_ppp: f32, focused: bool, time: f64, max_texture: usize) -> egui::RawInput {
+    let px = vec2(size.width as f32, size.height as f32);
+    let mut viewport = egui::ViewportInfo::default();
+    viewport.native_pixels_per_point = Some(native_ppp);
+    viewport.focused = Some(focused);
+    viewport.inner_rect = Some(egui::Rect::from_min_size(Pos2::ZERO, px / native_ppp));
+    let mut raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, px / (native_ppp * ctx.zoom_factor()))),
+        time: Some(time),
+        focused,
+        max_texture_side: Some(max_texture),
+        ..Default::default()
+    };
+    raw.viewports.insert(egui::ViewportId::ROOT, viewport);
+    raw
+}
+
+/// Lädt die OpenGL-Bibliotheken schon, während die Verbindung zum Fenstersystem entsteht: Der
+/// Treiber ist gross, und das Laden macht sonst einen guten Teil von `create_gl` aus. Die Abfrage
+/// ohne Display öffnet kein Gerät (weckt also auch keine zweite Grafikkarte auf).
+#[cfg(all(unix, not(target_os = "macos")))]
+fn preload_gl() {
+    let _ = std::thread::Builder::new().name("gl-laden".into()).spawn(|| {
+        // SAFETY: dieselbe Bibliothek und derselbe Aufruf, mit dem glutin gleich beginnt;
+        // eglQueryString ist laut EGL-Spezifikation aus jedem Thread erlaubt.
+        unsafe {
+            let Ok(lib) = libloading::Library::new("libEGL.so.1") else { return };
+            type Query = unsafe extern "C" fn(*mut std::ffi::c_void, i32) -> *const std::ffi::c_char;
+            const EGL_EXTENSIONS: i32 = 0x3055;
+            if let Ok(query) = lib.get::<Query>(b"eglQueryString\0") {
+                query(std::ptr::null_mut(), EGL_EXTENSIONS);
+            }
+            // Geladen lassen: glutin öffnet sie gleich noch einmal.
+            std::mem::forget(lib);
+        }
+        crate::mark("GL-Bibliotheken");
+    });
+}
+
 /// Die App entsteht in einem eigenen Thread, während hier Fenster und OpenGL angelegt werden;
 /// gebraucht wird sie erst für das erste Bild.
 enum AppSlot<A> {
-    Pending(Option<std::thread::JoinHandle<A>>),
+    Pending(Option<std::thread::JoinHandle<(A, Option<Warm>)>>),
     Ready(A),
 }
 
 impl<A> AppSlot<A> {
+    /// Wartet, falls nötig, auf den App-Thread und gibt die Reste der Probe zurück (nur beim
+    /// ersten Mal).
+    fn finish(&mut self) -> Option<Warm> {
+        let AppSlot::Pending(h) = self else { return None };
+        let (app, warm) = h.take().expect("App-Thread").join().unwrap_or_else(|e| std::panic::resume_unwind(e));
+        crate::mark("App bereit");
+        *self = AppSlot::Ready(app);
+        warm
+    }
+
     fn get(&mut self) -> &mut A {
-        if let AppSlot::Pending(h) = self {
-            let app = h.take().expect("App-Thread").join().unwrap_or_else(|e| std::panic::resume_unwind(e));
-            crate::mark("App bereit");
-            *self = AppSlot::Ready(app);
-        }
         match self {
             AppSlot::Ready(a) => a,
             AppSlot::Pending(_) => unreachable!(),
@@ -219,6 +300,10 @@ struct Shell<A: ShellApp> {
     /// Von anderen Threads angeforderte Neuzeichnung (ctx.request_repaint aus Hintergrundarbeit).
     repaint_at: Arc<Mutex<Option<Instant>>>,
     app: AppSlot<A>,
+    /// Sagt dem App-Thread, wie gross das Fenster ist.
+    window_info: Option<std::sync::mpsc::Sender<WindowInfo>>,
+    /// Reste der Probe, bis das erste Bild sie übernimmt.
+    warm: Option<Warm>,
     title: String,
     window: Option<Box<dyn Window>>,
     gl: Option<Gl>,
@@ -255,6 +340,8 @@ struct Shell<A: ShellApp> {
     /// Mausrad: Zeit der letzten Raste und aktueller Beschleunigungsfaktor.
     wheel_accel: (Instant, f32),
 }
+
+const SHOW_AFTER_FIRST_FRAME: bool = cfg!(windows);
 
 /// Punkte je Mausradraste ohne Beschleunigung (egui rechnet mit 40 je Zeile).
 const WHEEL_LINES: f32 = 2.0;
@@ -293,12 +380,24 @@ impl LazyClipboard {
 
 /// `make_app` läuft in einem eigenen Thread, parallel zum Anlegen von Fenster und OpenGL.
 pub fn run<A: ShellApp + Send + 'static>(title: &str, make_app: impl FnOnce() -> A + Send + 'static, ctx: egui::Context) -> anyhow::Result<()> {
-    let app = AppSlot::Pending(Some(std::thread::Builder::new().name("start".into()).spawn(make_app)?));
+    let start = Instant::now();
+    let (window_info, info) = std::sync::mpsc::channel::<WindowInfo>();
+    let warm_ctx = ctx.clone();
+    let app = AppSlot::Pending(Some(std::thread::Builder::new().name("start".into()).spawn(move || {
+        let mut app = make_app();
+        let warm = info.recv().ok().and_then(|i| warm_up(&mut app, &warm_ctx, i, start));
+        (app, warm)
+    })?));
+    #[cfg(all(unix, not(target_os = "macos")))]
+    preload_gl();
     let event_loop = EventLoop::new()?;
+    crate::mark("Ereignisschleife");
     let shell = Shell {
         frames: 0,
         repaint_at: Arc::new(Mutex::new(None)),
         app,
+        window_info: Some(window_info),
+        warm: None,
         title: title.to_string(),
         window: None,
         gl: None,
@@ -309,7 +408,7 @@ pub fn run<A: ShellApp + Send + 'static>(title: &str, make_app: impl FnOnce() ->
         pointer: None,
         primary_touch: None,
         touch_pos: std::collections::HashMap::new(),
-        start: Instant::now(),
+        start,
         clipboard: LazyClipboard(None),
         next_repaint: None,
         focused: true,
@@ -338,6 +437,7 @@ fn create_gl(window: &dyn Window) -> anyhow::Result<Gl> {
     #[cfg(all(unix, not(target_os = "macos")))]
     let pref = DisplayApiPreference::Egl;
     let display = unsafe { Display::new(raw_display, pref)? };
+    crate::mark("GL-Display");
 
     // Mit Multisampling, damit Tinte und Formen glatte Kanten haben; ohne, wenn es das nicht gibt.
     let pick = |samples: u8| -> Option<glutin::config::Config> {
@@ -367,6 +467,7 @@ fn create_gl(window: &dyn Window) -> anyhow::Result<Gl> {
             }
         }
     }
+    crate::mark("GL-Kontext");
     let (not_current, robust) = not_current.ok_or_else(|| anyhow::anyhow!("OpenGL-Kontext konnte nicht angelegt werden"))?;
 
     let size = window.surface_size();
@@ -377,11 +478,12 @@ fn create_gl(window: &dyn Window) -> anyhow::Result<Gl> {
     );
     let surface = unsafe { config.display().create_window_surface(&config, &attrs)? };
     let context = not_current.make_current(&surface)?;
-    let _ = surface.set_swap_interval(&context, SwapInterval::Wait(NonZeroU32::new(1).unwrap()));
+    let _ = surface.set_swap_interval(&context, SwapInterval::DontWait);
 
     let gl = unsafe {
         egui_glow::glow::Context::from_loader_function_cstr(|s| config.display().get_proc_address(s) as *const _)
     };
+    crate::mark("GL aktiv");
     let reset_status = if robust && has_reset_status(&gl) {
         [c"glGetGraphicsResetStatus", c"glGetGraphicsResetStatusKHR", c"glGetGraphicsResetStatusARB", c"glGetGraphicsResetStatusEXT"]
             .iter()
@@ -395,7 +497,7 @@ fn create_gl(window: &dyn Window) -> anyhow::Result<Gl> {
     let painter = egui_glow::Painter::new(Arc::new(gl), "", None, false)
         .map_err(|e| anyhow::anyhow!("egui-Renderer: {e}"))?;
     crate::mark(if reset_status.is_some() { "Kontext meldet GPU-Resets" } else { "Kontext ohne Reset-Meldung" });
-    Ok(Gl { context, surface, painter, reset_status })
+    Ok(Gl { context, surface, painter, vsync: false, reset_status })
 }
 
 /// Kennt der Kontext `glGetGraphicsResetStatus` (GL 4.5, GLES 3.2 oder eine Robustness-Erweiterung)?
@@ -477,29 +579,16 @@ impl<A: ShellApp> Shell<A> {
         }
 
         self.step_fling();
-        let ppp = native_ppp * self.ctx.zoom_factor();
-        let mut viewport = egui::ViewportInfo::default();
-        viewport.native_pixels_per_point = Some(native_ppp);
-        viewport.focused = Some(self.focused);
-        viewport.inner_rect = Some(egui::Rect::from_min_size(
-            Pos2::ZERO,
-            vec2(size.width as f32, size.height as f32) / native_ppp,
-        ));
-        let mut raw = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                Pos2::ZERO,
-                vec2(size.width as f32, size.height as f32) / ppp,
-            )),
-            time: Some(self.now()),
-            events: std::mem::take(&mut self.events),
-            focused: self.focused,
-            max_texture_side: Some(self.gl.as_ref().map(|g| g.painter.max_texture_side()).unwrap_or(2048) - self.atlas_flip as usize),
-            ..Default::default()
-        };
-        raw.viewports.insert(egui::ViewportId::ROOT, viewport);
+        if let Some(warm) = self.app.finish() {
+            self.warm = Some(warm);
+        }
+        let warm = self.warm.take();
+        let max_texture = self.gl.as_ref().map(|g| g.painter.max_texture_side()).unwrap_or(MAX_TEXTURE).min(MAX_TEXTURE) - self.atlas_flip as usize;
+        let mut raw = raw_input(&self.ctx, size, native_ppp, self.focused, self.now(), max_texture);
+        raw.events = std::mem::take(&mut self.events);
 
         let pen = std::mem::take(&mut self.pen);
-        let mut out = FrameOutput::default();
+        let (warm_textures, mut out) = warm.map(|w| (w.textures, w.out)).unwrap_or_default();
         let app = self.app.get();
         let t_build = Instant::now();
         let ctx = self.ctx.clone();
@@ -526,6 +615,9 @@ impl<A: ShellApp> Shell<A> {
         let t_tess = Instant::now();
         let prims = self.ctx.tessellate(full.shapes, ppp);
         let d_tess = t_tess.elapsed();
+        if self.frames <= 3 {
+            crate::mark(&format!("Bild {} zerlegt", self.frames));
+        }
         let t_paint = Instant::now();
         let mut d_swap = std::time::Duration::ZERO;
         let mut pending_offscreen: Vec<(u64, Option<egui::ColorImage>)> = Vec::new();
@@ -535,7 +627,8 @@ impl<A: ShellApp> Shell<A> {
         if let Some(gl) = &mut self.gl {
             let dims = [size.width, size.height];
             gl.painter.clear(dims, [0.0, 0.0, 0.0, 1.0]);
-            let mut deltas = full.textures_delta;
+            let mut deltas = warm_textures;
+            deltas.append(full.textures_delta);
             for (id, image_deltas) in deltas.set.drain() {
                 for d in image_deltas {
                     gl.painter.set_texture(id, &d);
@@ -554,10 +647,17 @@ impl<A: ShellApp> Shell<A> {
                 w.pre_present_notify();
             }
             let t_swap = Instant::now();
+            if self.frames <= 3 {
+                crate::mark(&format!("Bild {} gezeichnet", self.frames));
+            }
             let swapped = gl.surface.swap_buffers(&gl.context);
             d_swap = t_swap.elapsed();
             if self.frames <= 3 {
                 crate::mark(&format!("Bild {} gezeigt", self.frames));
+            }
+            if !gl.vsync {
+                gl.vsync = true;
+                let _ = gl.surface.set_swap_interval(&gl.context, SwapInterval::Wait(NonZeroU32::new(1).unwrap()));
             }
             if let Err(e) = swapped {
                 if e.error_kind() == glutin::error::ErrorKind::ContextLost || gl.lost() {
@@ -762,11 +862,15 @@ impl<A: ShellApp> ApplicationHandler for Shell<A> {
         if self.window.is_some() {
             return;
         }
+        crate::mark("vor Icon");
         let icon = crate::assets::window_icon();
         let attrs = WindowAttributes::default()
             .with_title(self.title.clone())
             .with_surface_size(winit::dpi::LogicalSize::new(1440.0, 920.0))
             .with_min_surface_size(winit::dpi::LogicalSize::new(900.0, 600.0))
+            // Unter Windows erst zeigen, wenn das erste Bild fertig ist: sonst blitzt eine leere
+            // Fläche auf.
+            .with_visible(!SHOW_AFTER_FIRST_FRAME)
             .with_window_icon(icon);
         #[cfg(all(unix, not(target_os = "macos")))]
         let attrs = {
@@ -788,6 +892,9 @@ impl<A: ShellApp> ApplicationHandler for Shell<A> {
             }
         };
         crate::mark("Fenster");
+        if let Some(tx) = self.window_info.take() {
+            let _ = tx.send(WindowInfo { size: window.surface_size(), scale: window.scale_factor() as f32 });
+        }
         match create_gl(window.as_ref()) {
             Ok(gl) => {
                 self.gl = Some(gl);
@@ -828,8 +935,15 @@ impl<A: ShellApp> ApplicationHandler for Shell<A> {
                 proxy.wake_up();
             });
         }
-        window.request_redraw();
         self.window = Some(window);
+        if SHOW_AFTER_FIRST_FRAME {
+            // Ein unsichtbares Fenster bekommt keine Zeichenaufforderung: das erste Bild direkt.
+            self.redraw();
+            if let Some(w) = &self.window {
+                w.set_visible(true);
+            }
+        }
+        self.request_redraw();
     }
 
     fn window_event(&mut self, event_loop: &dyn ActiveEventLoop, _id: WindowId, event: WindowEvent) {

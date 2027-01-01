@@ -10,7 +10,7 @@ draw with your pen right next to it, and keep your notes as ordinary files on yo
 ## What you can do
 
 - **Write and draw on the same page.** The page has no fixed margins. Put text, tables, pictures,
-  PDFs, files and audio recordings wherever you like.
+  videos, PDFs, files and audio recordings wherever you like. Videos play right on the page.
 - **Use your pen.** Pressure-sensitive, with highlighter, eraser, shapes, dashed and dotted lines,
   and a paint bucket to fill what you've drawn.
 - **Stay organised** with notebooks, sections and pages, tasks and tags, links between pages

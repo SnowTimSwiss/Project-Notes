@@ -127,6 +127,7 @@ fn prefix(el: &PageElement) -> &'static str {
         PageElement::Pdf(_) => "pdf",
         PageElement::File(_) => "f",
         PageElement::Audio(_) => "au",
+        PageElement::Video(_) => "v",
         #[allow(unreachable_patterns)]
         _ => "x",
     }
@@ -234,6 +235,7 @@ fn element_lines(handle: &str, el: &PageElement) -> Vec<String> {
         PageElement::Pdf(p) => vec![format!("[{handle} pdf {at} {}×{} {} S.{}]", js_round(p.w), js_round(p.h), p.asset, p.page)],
         PageElement::File(f) => vec![format!("[{handle} anlage {at} „{}\"]", f.name)],
         PageElement::Audio(a) => vec![format!("[{handle} aufnahme {at} {}s vom {}]", js_round(a.duration), cut_chars(&a.created, 10))],
+        PageElement::Video(v) => vec![format!("[{handle} video {at} {}×{} {}s „{}\"]", js_round(v.w), js_round(v.h), js_round(v.duration), v.name)],
         #[allow(unreachable_patterns)]
         _ => vec![format!("[{handle} {at}]")],
     }

@@ -9,7 +9,7 @@ Vault/
       Derivatives.page.json  ← page
       Derivatives.ink.json   ← recognised handwriting (derived, safe to delete)
       .strokes/<page-id>/    ← the page's strokes, in chunks of 250 strokes, plus deletion markers
-      assets/                ← images, PDFs, attachments, content-addressed
+      assets/                ← images, videos, PDFs, attachments, content-addressed
       .history/<page-id>/    ← earlier versions of a page (safe to delete)
   .trash/                    ← deleted items, by timestamp
 ```

@@ -102,6 +102,7 @@ pub fn element_box(el: &PageElement) -> (f64, f64) {
         PageElement::Text(e) => (e.w, 60.0),
         PageElement::File(_) => (250.0, 52.0),
         PageElement::Audio(_) => (320.0, 88.0),
+        PageElement::Video(e) => (e.w, e.h),
     }
 }
 

@@ -8,7 +8,7 @@ feature parity and [IDEAS.md](IDEAS.md) for ideas that came up during the rewrit
 ## Structure
 
 - `core/`: data model, vault, search, tags, archive, AI providers, Office files, `localStorage` reader (no UI)
-- `app/`: window and pen (winit, glutin), interface (egui), GPU ink, PDF, audio, updater
+- `app/`: window and pen (winit, glutin), interface (egui), GPU ink, PDF, audio, video, updater
 - `packaging/`: packages for Linux, Windows, and Flatpak
 - `progress/`: progress screenshots
 

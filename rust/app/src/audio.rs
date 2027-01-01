@@ -21,19 +21,38 @@ const PREROLL_PACKETS: usize = 4;
 // ---------------------------------------------------------------------------------------------
 // Datei lesen
 
-/// Alle Opus-Pakete einer Aufnahme (komprimiert klein: eine Stunde sind ~20 MB).
+/// Ein komprimiertes Tonpaket: im Speicher (Aufnahmen; eine Stunde sind ~20 MB) oder eine
+/// Stelle in der Datei (Tonspur eines Videos).
+pub enum Packet {
+    Mem(Vec<u8>),
+    At { offset: u64, size: u32 },
+}
+
+pub enum Codec {
+    Opus,
+    /// AAC mit seiner `AudioSpecificConfig`.
+    Aac(Vec<u8>),
+}
+
+/// Eine Tonspur: Aufnahme oder Ton eines Videos.
 pub struct Clip {
+    pub codec: Codec,
+    /// Kanäle nach dem Dekodieren (1 oder 2; Mehrkanalton wird auf Stereo gemischt).
     pub channels: usize,
+    /// Samples pro Sekunde; alle Zeiten hier zählen damit.
+    pub rate: u32,
     pub pre_skip: usize,
-    /// (Start in 48-kHz-Samples ohne Pre-Skip-Abzug, Paket)
-    pub packets: Vec<(u64, Vec<u8>)>,
-    /// Gesamtlänge in 48-kHz-Samples (nach Pre-Skip).
+    /// (Start in Samples ohne Pre-Skip-Abzug, Paket)
+    pub packets: Vec<(u64, Packet)>,
+    /// Gesamtlänge in Samples (nach Pre-Skip). Reicht der Ton nicht so weit, folgt Stille.
     pub total: u64,
+    /// Woher die Pakete `At` kommen.
+    pub source: Option<crate::video::Source>,
 }
 
 impl Clip {
     pub fn duration(&self) -> f64 {
-        self.total as f64 / RATE as f64
+        self.total as f64 / self.rate as f64
     }
 }
 
@@ -50,35 +69,140 @@ pub fn load_clip(path: &Path) -> Result<Clip, String> {
     let mut t = 0u64;
     for p in raw {
         let n = opus_pure::packet::samples_48k(&p).unwrap_or(960) as u64;
-        packets.push((t, p));
+        packets.push((t, Packet::Mem(p)));
         t += n;
     }
     if packets.is_empty() {
         return Err("Die Aufnahme ist leer.".into());
     }
-    Ok(Clip { channels: channels.clamp(1, 2), pre_skip, total: t.saturating_sub(pre_skip as u64), packets })
+    let total = t.saturating_sub(pre_skip as u64);
+    Ok(Clip { codec: Codec::Opus, channels: channels.clamp(1, 2), rate: RATE, pre_skip, total, packets, source: None })
+}
+
+enum Dec {
+    Opus(opus_pure::OpusDecoder),
+    Aac(rusty_aac::AacDecoder),
+}
+
+/// Dekodiert die Pakete eines [`Clip`] zu verschachtelten Samples.
+struct ClipDecoder {
+    clip: Arc<Clip>,
+    dec: Dec,
+    reader: Option<crate::video::Reader>,
+    out: Vec<f32>,
+}
+
+impl ClipDecoder {
+    fn new(clip: Arc<Clip>) -> Option<ClipDecoder> {
+        let dec = Self::decoder(&clip)?;
+        let reader = match &clip.source {
+            Some(s) => Some(s.open().ok()?),
+            None => None,
+        };
+        Some(ClipDecoder { clip, dec, reader, out: Vec::new() })
+    }
+
+    fn decoder(clip: &Clip) -> Option<Dec> {
+        Some(match &clip.codec {
+            Codec::Opus => Dec::Opus(opus_pure::OpusDecoder::new(RATE as i32, clip.channels).ok()?),
+            Codec::Aac(config) => Dec::Aac(rusty_aac::AacDecoder::with_config_bytes(config).ok()?),
+        })
+    }
+
+    /// Vor einem Sprung: den Zustand der alten Stelle vergessen.
+    fn reset(&mut self) {
+        match &mut self.dec {
+            Dec::Opus(d) => {
+                let _ = d.reset_state();
+            }
+            Dec::Aac(_) => {
+                if let Some(d) = Self::decoder(&self.clip) {
+                    self.dec = d;
+                }
+            }
+        }
+    }
+
+    /// Samples von Paket `i` (leer, wenn es unlesbar ist).
+    fn decode(&mut self, i: usize) -> &[f32] {
+        let ch = self.clip.channels;
+        self.out.clear();
+        let read;
+        let data: &[u8] = match &self.clip.packets[i].1 {
+            Packet::Mem(p) => p,
+            Packet::At { offset, size } => {
+                read = self.reader.as_mut().and_then(|r| r.read_at(*offset, *size as usize).ok()).unwrap_or_default();
+                &read
+            }
+        };
+        match &mut self.dec {
+            Dec::Opus(d) => {
+                self.out.resize(5760 * ch, 0.0);
+                let n = d.decode(data, 5760, &mut self.out).unwrap_or(0);
+                self.out.truncate(n * ch);
+            }
+            Dec::Aac(d) => {
+                if let Ok(a) = d.decode(data, None) {
+                    mix_down(&a.samples, a.channels as usize, ch, &mut self.out);
+                }
+            }
+        }
+        &self.out
+    }
+}
+
+/// Auf `to` Kanäle (1 oder 2) mischen. Mehrkanalton kommt als vorne links, vorne rechts, Mitte,
+/// Tiefton, dann die hinteren; Mitte und hintere zählen mit −3 dB auf beide bzw. ihre Seite.
+fn mix_down(src: &[f32], from: usize, to: usize, out: &mut Vec<f32>) {
+    if from == to {
+        out.extend_from_slice(src);
+        return;
+    }
+    if from == 0 {
+        return;
+    }
+    const SIDE: f32 = std::f32::consts::FRAC_1_SQRT_2;
+    for f in src.chunks_exact(from) {
+        let (l, r) = match from {
+            1 => (f[0], f[0]),
+            2 => (f[0], f[1]),
+            _ => {
+                let center = f[2] * SIDE;
+                let (mut l, mut r) = (f[0] + center, f[1] + center);
+                for (i, v) in f.iter().enumerate().skip(if from > 5 { 4 } else { 3 }) {
+                    let left = (i % 2 == 0) == (from > 5);
+                    *(if left { &mut l } else { &mut r }) += v * SIDE;
+                }
+                (l / 2.0, r / 2.0)
+            }
+        };
+        if to == 1 {
+            out.push((l + r) / 2.0);
+        } else {
+            out.extend([l, r]);
+        }
+    }
 }
 
 /// Lautstärkeverlauf für die Wellenform: `buckets` Werte zwischen 0 und 1. Damit auch
 /// stundenlange Aufnahmen sofort da sind, wird je Balken nur eine kurze Stichprobe dekodiert
 /// (ein paar Pakete nach Vorlauf), nicht die ganze Datei.
-pub fn waveform(clip: &Clip, buckets: usize) -> Vec<f32> {
-    let Ok(mut dec) = opus_pure::OpusDecoder::new(RATE as i32, clip.channels) else { return Vec::new() };
-    let ch = clip.channels;
-    let mut out = vec![0f32; 5760 * ch];
+pub fn waveform(clip: Clip, buckets: usize) -> Vec<f32> {
+    let clip = Arc::new(clip);
+    let Some(mut dec) = ClipDecoder::new(clip.clone()) else { return Vec::new() };
     let n = clip.packets.len();
     let sample = 3usize;
     let mut levels = Vec::with_capacity(buckets);
     for b in 0..buckets {
         let at = (n * b + n / (2 * buckets)) / buckets.max(1);
         let from = at.saturating_sub(PREROLL_PACKETS);
-        let _ = dec.reset_state();
+        dec.reset();
         let (mut sum, mut count) = (0f64, 0usize);
-        for (i, (_, p)) in clip.packets.iter().enumerate().take((at + sample).min(n)).skip(from) {
-            let Ok(k) = dec.decode(p, 5760, &mut out) else { continue };
+        for i in from..(at + sample).min(n) {
+            let out = dec.decode(i);
             if i >= at {
-                sum += out[..k * ch].iter().map(|x| (*x as f64).powi(2)).sum::<f64>();
-                count += k * ch;
+                sum += out.iter().map(|x| (*x as f64).powi(2)).sum::<f64>();
+                count += out.len();
             }
         }
         levels.push(if count > 0 { (sum / count as f64).sqrt() as f32 } else { 0.0 });
@@ -208,15 +332,19 @@ pub struct Player {
 
 impl Player {
     pub fn open(key: String, path: &Path) -> Result<Player, String> {
-        let clip = Arc::new(load_clip(path)?);
+        Ok(Player::from_clip(key, load_clip(path)?))
+    }
+
+    pub fn from_clip(key: String, clip: Clip) -> Player {
+        let clip = Arc::new(clip);
         let duration = clip.duration();
         let shared = Arc::new(Mutex::new(PlayShared { clip: clip.clone(), buf: VecDeque::new(), pos: 0.0, playing: false, seek: Some(0), ended: false, drained: false, stop_thread: false, volume: 1.0, muted: false, speed: 1.0 }));
         spawn_decoder(shared.clone());
-        Ok(Player { key, shared, stream: None, duration })
+        Player { key, shared, stream: None, duration }
     }
 
     pub fn position(&self) -> f64 {
-        self.shared.lock().map(|s| s.pos / RATE as f64).unwrap_or(0.0)
+        self.shared.lock().map(|s| s.pos / s.clip.rate as f64).unwrap_or(0.0)
     }
 
     pub fn is_playing(&self) -> bool {
@@ -276,7 +404,7 @@ impl Player {
 
     pub fn seek(&mut self, secs: f64) {
         if let Ok(mut s) = self.shared.lock() {
-            let t = (secs.clamp(0.0, self.duration) * RATE as f64) as u64;
+            let t = (secs.clamp(0.0, self.duration) * s.clip.rate as f64) as u64;
             s.seek = Some(t);
             s.pos = t as f64;
             s.ended = false;
@@ -297,11 +425,11 @@ fn spawn_decoder(shared: Arc<Mutex<PlayShared>>) {
     std::thread::spawn(move || {
         let clip = shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clip.clone();
         let ch = clip.channels;
-        let mut dec = match opus_pure::OpusDecoder::new(RATE as i32, ch) {
-            Ok(d) => d,
-            Err(_) => return,
-        };
-        let mut out = vec![0f32; 5760 * ch];
+        let Some(mut dec) = ClipDecoder::new(clip.clone()) else { return };
+        // Bis hierher reicht die Spur (Rohzeit, mit Pre-Skip); `cursor` ist schon geliefert.
+        let end = clip.pre_skip as u64 + clip.total;
+        let mut cursor = 0u64;
+        let silence = vec![0f32; 1024 * ch];
         let mut next = 0usize; // nächstes Paket
         let mut discard = 0u64; // so viele Samples am Anfang verwerfen
         let mut stretch: Option<Stretch> = None;
@@ -320,9 +448,10 @@ fn spawn_decoder(shared: Arc<Mutex<PlayShared>>) {
                 let raw = t + clip.pre_skip as u64;
                 let idx = clip.packets.partition_point(|(s, _)| *s <= raw).saturating_sub(1);
                 let start = idx.saturating_sub(PREROLL_PACKETS);
-                let _ = dec.reset_state();
+                dec.reset();
                 next = start;
-                discard = raw - clip.packets[start].0;
+                discard = raw.saturating_sub(clip.packets[start].0);
+                cursor = raw;
                 flushed = false;
                 {
                     let mut s = shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -332,7 +461,8 @@ fn spawn_decoder(shared: Arc<Mutex<PlayShared>>) {
                 }
                 continue;
             }
-            if next >= clip.packets.len() {
+            let done = next >= clip.packets.len() && cursor >= end;
+            if done {
                 // Den Rest aus der Zeitdehnung holen (Stille hinterher schiebt ihn hinaus).
                 if let (Some(st), false) = (stretch.as_mut(), flushed) {
                     flushed = true;
@@ -346,18 +476,24 @@ fn spawn_decoder(shared: Arc<Mutex<PlayShared>>) {
                 }
                 shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner).drained = true;
             }
-            if !room || next >= clip.packets.len() {
+            if !room || done {
                 std::thread::sleep(Duration::from_millis(10));
                 continue;
             }
-            let n = dec.decode(&clip.packets[next].1, 5760, &mut out).unwrap_or(0);
-            next += 1;
-            let mut frames = &out[..n * ch];
-            if discard > 0 {
-                let d = (discard as usize).min(n);
-                discard -= d as u64;
-                frames = &frames[d * ch..];
+            let mut frames: &[f32];
+            if next < clip.packets.len() {
+                frames = dec.decode(next);
+                next += 1;
+                if discard > 0 {
+                    let d = (discard as usize).min(frames.len() / ch);
+                    discard -= d as u64;
+                    frames = &frames[d * ch..];
+                }
+            } else {
+                // Der Ton ist kürzer als das Bild: still weiterzählen.
+                frames = &silence[..((end - cursor) as usize).min(1024) * ch];
             }
+            cursor += (frames.len() / ch) as u64;
             if let Some(st) = stretch.as_mut() {
                 st.push(frames);
                 stretched.clear();
@@ -396,7 +532,7 @@ fn open_output(shared: Arc<Mutex<PlayShared>>) -> Result<cpal::Stream, String> {
 
 fn build_output<T: SizedSample + FromSample<f32>>(device: &cpal::Device, cfg: &cpal::StreamConfig, shared: Arc<Mutex<PlayShared>>) -> Result<cpal::Stream, String> {
     let out_ch = cfg.channels as usize;
-    let step = RATE as f64 / cfg.sample_rate as f64;
+    let step = shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clip.rate as f64 / cfg.sample_rate as f64;
     // Bruchteil zwischen zwei Quell-Samples (lineare Interpolation).
     let mut frac = 0f64;
     let stream = device
@@ -719,7 +855,7 @@ mod tests {
     fn waveform_of_real_recording() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/chromium-mediarecorder.webm");
         let clip = load_clip(&path).unwrap();
-        let w = waveform(&clip, 40);
+        let w = waveform(clip, 40);
         assert_eq!(w.len(), 40);
         assert!(w.iter().all(|v| (0.0..=1.0).contains(v)));
         assert!(w.iter().any(|v| *v > 0.99));
@@ -731,14 +867,25 @@ mod tests {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/chromium-mediarecorder.webm");
         let clip = load_clip(&path).unwrap();
         assert!((clip.duration() - 3.0).abs() < 0.3, "{}", clip.duration());
-        let mut dec = opus_pure::OpusDecoder::new(48_000, clip.channels).unwrap();
-        let mut out = vec![0f32; 5760 * clip.channels];
+        let n = clip.packets.len();
+        let mut dec = ClipDecoder::new(Arc::new(clip)).unwrap();
         let mut energy = 0f64;
-        for (_, p) in &clip.packets {
-            let n = dec.decode(p, 5760, &mut out).unwrap();
-            energy += out[..n * clip.channels].iter().map(|x| (*x as f64).powi(2)).sum::<f64>();
+        for i in 0..n {
+            energy += dec.decode(i).iter().map(|x| (*x as f64).powi(2)).sum::<f64>();
         }
         assert!(energy > 1.0, "{energy}");
+    }
+
+    #[test]
+    fn surround_is_mixed_to_stereo() {
+        let mut out = Vec::new();
+        // vorne links, vorne rechts, Mitte, Tiefton, hinten links, hinten rechts
+        mix_down(&[1.0, 0.0, 0.0, 9.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0], 6, 2, &mut out);
+        assert_eq!(out[..3], [0.5, 0.0, 0.0]);
+        assert!((out[3] - 0.3535).abs() < 1e-3);
+        out.clear();
+        mix_down(&[0.25, 0.5], 1, 2, &mut out);
+        assert_eq!(out, [0.25, 0.25, 0.5, 0.5]);
     }
 
     #[test]

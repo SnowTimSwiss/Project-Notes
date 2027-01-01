@@ -35,7 +35,7 @@ Packaging (`rust/packaging/`) is usually only needed for releases; see
 Where things live:
 
 - `rust/core/`: data model, vault, search, tags, archive, assistant providers, Office formats
-- `rust/app/`: window and pen input, user interface (egui), GPU ink, PDF, audio, updater
+- `rust/app/`: window and pen input, user interface (egui), GPU ink, PDF, audio, video, updater
 - `rust/packaging/`: deb, rpm, Windows installer and Flatpak; `flake.nix` in the root builds the Nix package
 - `rust/PARITY.md`: feature-by-feature comparison with the Electron version
 - `flatpak/`, `build/`: desktop file, metainfo, MIME types and icons used by the packages

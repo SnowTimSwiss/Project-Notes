@@ -30,6 +30,23 @@ swap—both mostly due to this machine's software OpenGL (llvmpipe); a GPU remov
 Electron package sizes are from release v26.8.3. The Rust Windows installer will be available
 after its first release run; the program alone is 29 MB on Linux.
 
+## Startup, second round (2026-12-31)
+
+Same container and test page, release builds started alternately, times from the app's own trace
+(`PROJECT_NOTES_TRACE_START=1`), medians:
+
+| | 27.4.1 | Now |
+|---|---:|---:|
+| Building the first frame once OpenGL is ready | 25 ms | 1–2 ms |
+| First frame visible, files cached (9 runs) | 155 ms | 134 ms |
+| First frame visible, disk cache emptied (5 runs) | 243 ms | 236 ms |
+
+A second thread now loads the page and builds the first frame, including the font atlas, while the
+window and OpenGL start. What remains is almost entirely the software OpenGL of this machine:
+about 50 ms until it is ready and about 55 ms to draw and show the first frame. Neither a real GPU
+nor Windows was measured. On Windows, two waits were removed that don't exist on Linux: a leftover
+single-instance lock file (up to 500 ms) and starting `reg.exe` to read the dark mode setting.
+
 ## Heavy writing workload
 
 Stress-test page from `bench/mkheavy.py`: 12,000 pressure-sensitive strokes (420,000 points,

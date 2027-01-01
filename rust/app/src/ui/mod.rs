@@ -29,6 +29,7 @@ pub mod shapes;
 pub mod splitview;
 pub mod state;
 pub mod theme;
+pub mod videoblock;
 pub mod widgets;
 
 use crate::shell::{FrameOutput, PenEvent, ShellApp};
@@ -113,6 +114,14 @@ enum Job {
     Export(std::sync::mpsc::Receiver<Result<Option<PathBuf>, String>>),
     Import(std::sync::mpsc::Receiver<Result<Option<Vec<String>>, String>>),
     Pdf(std::sync::mpsc::Receiver<Result<Option<PathBuf>, String>>),
+    Insert(Insert),
+}
+
+/// Dateien, die gerade im Hintergrund auf eine Seite kommen.
+struct Insert {
+    /// Seite, auf der eingefügt wurde.
+    file: String,
+    rx: std::sync::mpsc::Receiver<(Vec<pn_core::types::PageElement>, Vec<String>)>,
 }
 
 /// Archiv-Wünsche aus den Menüs.
@@ -137,7 +146,7 @@ pub struct Env {
     pub pick_space: bool,
     /// Stand der Abschrift im Hintergrund (für die Einstellungen).
     pub ink_status: crate::ai::background::Status,
-    pub pick_insert: bool,
+    pub pick_insert: Option<import::Pick>,
     /// Aufnahme starten oder stoppen (Menüband, Abzeichen).
     pub toggle_recording: bool,
     pub archive: Option<ArchiveReq>,
@@ -224,6 +233,10 @@ impl App {
             st.set_notice("Project Notes wurde beim letzten Mal unerwartet beendet. Deine Änderungen wurden gesichert. Details stehen in der Datei crash.log im Datenordner.", None);
         }
         let pal = if st.dark { Palette::dark() } else { Palette::light() };
+        // Vor dem ersten Bild: Ein Wechsel des Stils ändert die Schriftglättung, und egui würde den
+        // gerade gebauten Schriftatlas wegwerfen.
+        theme::apply_style(ctx, &pal);
+        let styled_dark = Some(st.dark);
         let ai = assistant::Assistant::new(&st);
         App {
             keys_migrated: false,
@@ -235,7 +248,7 @@ impl App {
                 drag_page: None,
                 drag_page_release: false,
                 pick_space: false,
-                pick_insert: false,
+                pick_insert: None,
                 toggle_recording: false,
                 archive: None,
                 ink_status: Default::default(),
@@ -284,7 +297,7 @@ impl App {
             shown_page: (None, 0.0),
             backstage: backstage::BackstageView::default(),
             setup: if setup_done { None } else { Some(setup::Setup::new()) },
-            styled_dark: None,
+            styled_dark,
             title: String::new(),
         }
     }
@@ -987,25 +1000,75 @@ impl App {
         }
     }
 
+    /// Oben links im sichtbaren Ausschnitt, aber nie über Titel und Datum.
+    fn insert_pos(&self, margin: f64) -> (f64, f64) {
+        let v = self.st.viewport;
+        ((margin - v.tx) / v.zoom, ((margin - v.ty) / v.zoom).max(12.0))
+    }
+
     /// Dateien auf die Seite bringen — bei PDFs erst nachfragen (wie in OneNote).
     fn insert_files(&mut self, files: Vec<PathBuf>, at: (f64, f64)) {
-        let Some(section) = self.st.section_path() else { return };
+        let (Some(section), Some(file)) = (self.st.section_path(), self.st.current_file.clone()) else { return };
         if self.st.doc.is_none() || files.is_empty() {
             return;
         }
         let z = self.st.top_z();
         if import::contains_pdf(&files) {
-            self.import_prompt = Some(import::ImportPrompt { files, section, x: at.0, y: at.1, z });
+            self.import_prompt = Some(import::ImportPrompt { files, file, section, x: at.0, y: at.1, z });
             return;
         }
-        let els = import::files_to_elements(&self.st.vault, &section, &files, at, z, import::PdfMode::Printout);
-        self.add_imported(&section, els);
+        self.start_insert(import::ImportPrompt { files, file, section, x: at.0, y: at.1, z }, import::PdfMode::Printout);
     }
 
-    /// Ergebnis eines Imports einfügen — sofern noch derselbe Abschnitt offen ist.
-    fn add_imported(&mut self, section: &str, els: Vec<pn_core::types::PageElement>) {
-        if self.st.section_path().as_deref() == Some(section) && !els.is_empty() {
+    /// Dateien im Hintergrund in den Abschnitt kopieren und messen; ein Video kann Gigabytes gross
+    /// sein.
+    fn start_insert(&mut self, p: import::ImportPrompt, mode: import::PdfMode) {
+        let big = p.files.iter().filter_map(|f| f.metadata().ok()).map(|m| m.len()).sum::<u64>() > 64 << 20;
+        if big {
+            self.st.set_notice(INSERTING, None);
+        }
+        let (vault, ctx) = (self.st.vault.shared(), self.ctx.clone());
+        let file = p.file.clone();
+        let rx = crate::dialogs::spawn(
+            move || {
+                let out = import::files_to_elements(&vault, &p.section, &p.files, (p.x, p.y), p.z, mode);
+                // Eingefügte Bilder kommen über eine Zwischendatei.
+                for f in p.files.iter().filter(|f| f.starts_with(paste_dir())) {
+                    let _ = std::fs::remove_file(f);
+                }
+                out
+            },
+            move || ctx.request_repaint(),
+        );
+        self.jobs.push(Job::Insert(Insert { file, rx }));
+    }
+
+    /// Ergebnis eines Imports auf die Seite bringen, für die er bestimmt war — auch wenn inzwischen
+    /// eine andere offen ist.
+    fn add_imported(&mut self, job: &Insert, els: Vec<pn_core::types::PageElement>, notes: Vec<String>) {
+        if self.st.notice.as_ref().is_some_and(|n| n.text == INSERTING) {
+            self.st.notice = None;
+        }
+        if let Some(n) = notes.first() {
+            self.st.set_notice(n, None);
+        }
+        if els.is_empty() {
+            return;
+        }
+        if self.st.current_file.as_deref() == Some(job.file.as_str()) && self.st.doc.is_some() {
             self.st.add_elements(els);
+            return;
+        }
+        // Inzwischen ist eine andere Seite offen: direkt in der Datei ergänzen.
+        let res = (|| -> anyhow::Result<String> {
+            let mut loaded = self.st.vault.read_page(&job.file, true)?;
+            loaded.page.elements.extend(els);
+            self.st.vault.write_page(&job.file, &loaded.page, Some(loaded.mtime_ms), &mut Vec::new())?;
+            Ok(loaded.page.title)
+        })();
+        match res {
+            Ok(title) => self.st.set_notice(&format!("Auf „{title}“ eingefügt."), None),
+            Err(_) => self.st.set_notice("Die Dateien konnten nicht eingefügt werden, weil die Seite nicht mehr da ist.", None),
         }
     }
 
@@ -1080,6 +1143,7 @@ impl App {
         }
         self.tagspanel.forget();
         self.canvas.audio = None;
+        self.canvas.videos.forget();
         // Die Seitenansicht und der Verlauf zeigen Inhalt auch ohne offene Seite.
         if self.split.current().is_some_and(|(section, _, _)| self.st.is_locked(&section)) {
             self.split.close();
@@ -1148,10 +1212,14 @@ impl App {
                 Job::Files(rx) => match rx.try_recv() {
                     Ok(files) => {
                         // Oben links im sichtbaren Ausschnitt einfügen, nicht am Seitenursprung.
-                        let v = self.st.viewport;
-                        self.insert_files(files, ((-v.tx + 60.0) / v.zoom, (-v.ty + 60.0) / v.zoom));
+                        self.insert_files(files, self.insert_pos(60.0));
                     }
                     Err(std::sync::mpsc::TryRecvError::Empty) => self.jobs.push(Job::Files(rx)),
+                    Err(_) => {}
+                },
+                Job::Insert(job) => match job.rx.try_recv() {
+                    Ok((els, notes)) => self.add_imported(&job, els, notes),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => self.jobs.push(Job::Insert(job)),
                     Err(_) => {}
                 },
                 Job::Export(rx) => match rx.try_recv() {
@@ -1217,7 +1285,7 @@ impl App {
                 ArchiveReq::Import(space) => {
                     self.jobs.push(Job::Import(crate::dialogs::spawn(
                         move || {
-                            let Some(file) = crate::dialogs::open_files(&crate::i18n::tr("Notizbuch importieren"), Some((crate::i18n::tr_static("Project-Notes-Notizbuch"), "projectnotes")), false).into_iter().next() else { return Ok(None) };
+                            let Some(file) = crate::dialogs::open_files(&crate::i18n::tr("Notizbuch importieren"), Some((crate::i18n::tr_static("Project-Notes-Notizbuch"), &["projectnotes"][..])), false).into_iter().next() else { return Ok(None) };
                             pn_core::archive::import_archive(&vault, &file, &space).map(Some).map_err(|e| e.to_string())
                         },
                         move || ctx.request_repaint(),
@@ -1283,6 +1351,12 @@ impl App {
 }
 
 impl ShellApp for App {
+    fn before_warm_up(&mut self) {
+        // OpenGL braucht länger als die Seite von der Platte: so steht sie schon im ersten Bild.
+        // Auf ein träges Netzlaufwerk wird nicht gewartet.
+        self.st.wait_loading(std::time::Duration::from_millis(25));
+    }
+
     fn on_gpu_reset(&mut self) {
         self.env.icons = icons::Icons::default();
         self.canvas.gpu_lost();
@@ -1320,8 +1394,7 @@ impl ShellApp for App {
             match import::dialog(ui, prompt, &self.env.pal, self.st.dark) {
                 Some(import::DialogOut::Pick(mode)) => {
                     let pr = self.import_prompt.take().unwrap();
-                    let els = import::files_to_elements(&self.st.vault, &pr.section, &pr.files, (pr.x, pr.y), pr.z, mode);
-                    self.add_imported(&pr.section, els);
+                    self.start_insert(pr, mode);
                 }
                 Some(import::DialogOut::Cancel) => self.import_prompt = None,
                 None => {}
@@ -1568,11 +1641,16 @@ impl ShellApp for App {
             self.env.pick_space = false;
             self.pick_folder();
         }
-        if self.env.pick_insert {
-            self.env.pick_insert = false;
+        if let Some(pick) = self.env.pick_insert.take() {
             if self.st.doc.is_some() && !self.jobs.iter().any(|j| matches!(j, Job::Files(_))) {
                 let ctx = self.ctx.clone();
-                self.jobs.push(Job::Files(crate::dialogs::spawn(|| crate::dialogs::open_files(&crate::i18n::tr("Datei einfügen"), None, true), move || ctx.request_repaint())));
+                self.jobs.push(Job::Files(crate::dialogs::spawn(
+                    move || {
+                        let (title, filter) = pick.dialog();
+                        crate::dialogs::open_files(&crate::i18n::tr(title), filter.map(|(n, e)| (crate::i18n::tr_static(n), e)), true)
+                    },
+                    move || ctx.request_repaint(),
+                )));
             }
         }
         // Formatbefehle ohne Editor: Hinweis
@@ -1657,12 +1735,23 @@ impl ShellApp for App {
     }
 
     fn on_exit(&mut self) {
+        // Was noch eingefügt wird, soll beim Schliessen nicht verloren gehen.
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        for job in std::mem::take(&mut self.jobs) {
+            if let Job::Insert(job) = job {
+                if let Ok((els, notes)) = job.rx.recv_timeout(end.saturating_duration_since(std::time::Instant::now())) {
+                    self.add_imported(&job, els, notes);
+                }
+            }
+        }
         self.st.save();
         remove_open_copies();
         if !self.st.loading() {
             self.st.save_tree_cache();
         }
         self.updates.on_quit();
+        // Beendet wird mit process::exit, da läuft kein Drop: die Sperrdatei hier entfernen.
+        self.instance = None;
     }
 
     fn on_crash(&mut self) {
@@ -1674,8 +1763,7 @@ impl ShellApp for App {
         if self.st.doc.is_none() || self.st.section_path().is_none() {
             return false;
         }
-        let v = self.st.viewport;
-        self.insert_files(files, ((-v.tx + 80.0) / v.zoom, (-v.ty + 80.0) / v.zoom));
+        self.insert_files(files, self.insert_pos(80.0));
         true
     }
 
@@ -1692,15 +1780,13 @@ impl ShellApp for App {
         }
         let Some(img) = image::RgbaImage::from_raw(w as u32, h as u32, rgba.to_vec()) else { return false };
         // Wie Chromium: das Bild kommt als „image.png“.
-        let dir = std::env::temp_dir().join(format!("project-notes-paste-{}", std::process::id()));
+        let dir = paste_dir();
         let _ = std::fs::create_dir_all(&dir);
-        let file = dir.join("image.png");
+        let file = dir.join(doc::new_id()).with_extension("png");
         if img.save(&file).is_err() {
             return false;
         }
-        let ok = self.on_files_pasted(vec![file.clone()]);
-        let _ = std::fs::remove_file(&file);
-        ok
+        self.on_files_pasted(vec![file])
     }
 
     fn on_files_dropped(&mut self, files: Vec<PathBuf>, pos: Option<egui::Pos2>) {
@@ -1709,10 +1795,18 @@ impl ShellApp for App {
         let r = self.canvas.rect.unwrap_or(egui::Rect::NOTHING);
         let at = match pos.filter(|p| r.contains(*p)) {
             Some(p) => v.to_page((p.x - r.left()) as f64, (p.y - r.top()) as f64),
-            None => ((-v.tx + 80.0) / v.zoom, (-v.ty + 80.0) / v.zoom),
+            None => self.insert_pos(80.0),
         };
         self.insert_files(files, at);
     }
+}
+
+/// Hinweis, solange grosse Dateien kopiert werden.
+const INSERTING: &str = "Datei wird eingefügt …";
+
+/// Zwischenablage für eingefügte Bilder; der Import räumt sie wieder weg.
+fn paste_dir() -> PathBuf {
+    std::env::temp_dir().join(format!("project-notes-paste-{}", std::process::id()))
 }
 
 /// Höhe des Seitenkopfs in Seiteneinheiten.

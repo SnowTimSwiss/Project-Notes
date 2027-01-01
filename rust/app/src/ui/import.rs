@@ -5,7 +5,7 @@ use super::doc;
 use super::theme::{self, Palette};
 use super::widgets::*;
 use egui::{pos2, vec2, Align2, Color32, CornerRadius, Rect, Sense, Ui};
-use pn_core::types::{FileElement, ImageElement, PageElement, PdfPageElement};
+use pn_core::types::{FileElement, ImageElement, PageElement, PdfPageElement, VideoElement};
 use pn_core::vault::Vault;
 use std::path::{Path, PathBuf};
 
@@ -36,7 +36,57 @@ fn ext_of(f: &Path) -> String {
 
 fn is_image(f: &Path) -> bool {
     let e = ext_of(f).to_lowercase();
-    matches!(e.as_str(), "png" | "jpg" | "jpeg" | "jfif" | "gif" | "webp" | "bmp" | "ico" | "avif" | "tif" | "tiff" | "svg")
+    IMAGES.contains(&e.as_str())
+}
+
+const IMAGES: [&str; 12] = ["png", "jpg", "jpeg", "jfif", "gif", "webp", "bmp", "ico", "avif", "tif", "tiff", "svg"];
+
+/// Welche Dateien der Dialog zum Einfügen anbietet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pick {
+    Any,
+    Image,
+    Video,
+}
+
+impl Pick {
+    /// Titel des Dialogs, Name und Endungen des Filters.
+    pub fn dialog(self) -> (&'static str, Option<(&'static str, &'static [&'static str])>) {
+        match self {
+            Pick::Any => ("Datei einfügen", None),
+            Pick::Image => ("Bild einfügen", Some(("Bilder", &IMAGES))),
+            Pick::Video => ("Video einfügen", Some(("Videos", &crate::video::EXTENSIONS))),
+        }
+    }
+}
+
+/// Ein Video, das die App abspielen kann. Sonst der Grund, warum nicht — die Datei wird dann
+/// zum Anhang.
+fn video_element(vault: &Vault, section: &str, f: &Path, x: f64, y: f64, z: f64) -> Result<PageElement, String> {
+    let m = crate::video::Movie::open(f)?;
+    // Das erste Bild wirklich dekodieren: der Kopf allein verspricht manchmal zu viel.
+    m.poster(320)?;
+    let asset = vault.import_asset_file(section, f, &ext_of(f)).map_err(|e| e.to_string())?;
+    // Hochkant gefilmtes soll nicht höher werden als ein Querformat breit ist.
+    let scale = (TARGET_WIDTH / m.width.max(m.height)).min(1.0);
+    Ok(PageElement::Video(VideoElement {
+        id: doc::new_id(),
+        x,
+        y,
+        w: (m.width * scale).round(),
+        h: (m.height * scale).round(),
+        z,
+        asset,
+        name: name_of(f),
+        duration: (m.duration * 1000.0).round() / 1000.0,
+        natural_w: m.width,
+        natural_h: m.height,
+        extra: Default::default(),
+    }))
+}
+
+fn name_of(f: &Path) -> String {
+    f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
 }
 
 fn image_element(vault: &Vault, section: &str, f: &Path, bytes: &[u8], x: f64, y: f64, z: f64) -> Option<PageElement> {
@@ -88,21 +138,32 @@ fn pdf_elements(vault: &Vault, section: &str, bytes: &[u8], x: f64, y: f64, z: f
 }
 
 /// Siehe `filesToElements` in insert.ts — was sich nicht zeichnen lässt, landet als Anhang.
-pub fn files_to_elements(vault: &Vault, section: &str, files: &[PathBuf], at: (f64, f64), start_z: f64, mode: PdfMode) -> Vec<PageElement> {
+/// Dazu kommen Hinweise: warum etwas fehlt oder nur als Anhang da ist.
+pub fn files_to_elements(vault: &Vault, section: &str, files: &[PathBuf], at: (f64, f64), start_z: f64, mode: PdfMode) -> (Vec<PageElement>, Vec<String>) {
+    let mut notes = Vec::new();
     let mut result: Vec<PageElement> = Vec::new();
     let mut cy = at.1;
     for f in files {
-        let Ok(bytes) = std::fs::read(f) else { continue };
         let pdf = is_pdf(f);
+        // Nur lesen, was gezeichnet wird: Anhänge können beliebig gross sein.
+        let bytes = if pdf || is_image(f) { std::fs::read(f).unwrap_or_default() } else { Vec::new() };
+        let failed = std::cell::RefCell::new(None);
         let attach = |result: &mut Vec<PageElement>, cy: &mut f64, z: f64| {
-            let Ok(asset) = vault.import_asset(section, &bytes, &ext_of(f)) else { return };
-            let name = f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-            result.push(PageElement::File(FileElement { id: doc::new_id(), x: at.0, y: *cy, z, asset, name, size: bytes.len() as f64, extra: Default::default() }));
+            let size = std::fs::metadata(f).map(|m| m.len() as f64).unwrap_or(0.0);
+            let asset = match vault.import_asset_file(section, f, &ext_of(f)) {
+                Ok(a) => a,
+                Err(e) => {
+                    *failed.borrow_mut() = Some(crate::i18n::tr(&format!("„{}“ konnte nicht eingefügt werden: {e}", name_of(f))).to_string());
+                    return;
+                }
+            };
+            result.push(PageElement::File(FileElement { id: doc::new_id(), x: at.0, y: *cy, z, asset, name: name_of(f), size, extra: Default::default() }));
             *cy += FILE_BOX_H + PAGE_GAP;
         };
         if pdf && mode == PdfMode::Link {
             let z = start_z + result.len() as f64;
             attach(&mut result, &mut cy, z);
+            notes.extend(failed.take());
             continue;
         }
         if pdf && mode == PdfMode::PrintoutLink {
@@ -114,6 +175,14 @@ pub fn files_to_elements(vault: &Vault, section: &str, files: &[PathBuf], at: (f
             pdf_elements(vault, section, &bytes, at.0, cy, z)
         } else if is_image(f) {
             image_element(vault, section, f, &bytes, at.0, cy, z).into_iter().collect()
+        } else if crate::video::is_video_ext(&ext_of(f)) {
+            match video_element(vault, section, f, at.0, cy, z) {
+                Ok(v) => vec![v],
+                Err(e) => {
+                    notes.push(e);
+                    Vec::new()
+                }
+            }
         } else {
             Vec::new()
         };
@@ -121,6 +190,7 @@ pub fn files_to_elements(vault: &Vault, section: &str, files: &[PathBuf], at: (f
             let (y, h) = match last {
                 PageElement::Pdf(p) => (p.y, p.h),
                 PageElement::Image(i) => (i.y, i.h),
+                PageElement::Video(v) => (v.y, v.h),
                 _ => (cy, 0.0),
             };
             cy = y + h + PAGE_GAP;
@@ -128,13 +198,15 @@ pub fn files_to_elements(vault: &Vault, section: &str, files: &[PathBuf], at: (f
         } else if mode != PdfMode::PrintoutLink {
             attach(&mut result, &mut cy, z);
         }
+        notes.extend(failed.take());
     }
-    result
+    (result, notes)
 }
 
 /// Die offene Nachfrage (store.ts `importPrompt`).
 pub struct ImportPrompt {
     pub files: Vec<PathBuf>,
+    pub file: String,
     pub section: String,
     pub x: f64,
     pub y: f64,
@@ -256,8 +328,9 @@ mod tests {
         std::fs::write(&txt, "hi").unwrap();
         let mut vault = Vault::new("test");
         vault.configure_spaces(&[pn_core::vault::SpaceEntry { id: "S".into(), name: "S".into(), path: dir.join("vault").to_string_lossy().to_string() }]);
-        let els = files_to_elements(&vault, "S/NB/Sec", &[img, txt], (10.0, 20.0), 5.0, PdfMode::Printout);
+        let (els, notes) = files_to_elements(&vault, "S/NB/Sec", &[img, txt], (10.0, 20.0), 5.0, PdfMode::Printout);
         assert_eq!(els.len(), 2);
+        assert!(notes.is_empty());
         match &els[0] {
             PageElement::Image(i) => {
                 assert_eq!((i.w, i.h, i.z), (860.0, 430.0, 5.0));
@@ -271,6 +344,31 @@ mod tests {
             }
             _ => panic!(),
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn videos_become_players_or_attachments() {
+        let dir = std::env::temp_dir().join(format!("pn-import-video-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("vault/NB/Sec")).unwrap();
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata");
+        let broken = dir.join("kaputt.mp4");
+        std::fs::write(&broken, b"kein Video").unwrap();
+        let mut vault = Vault::new("test");
+        vault.configure_spaces(&[pn_core::vault::SpaceEntry { id: "S".into(), name: "S".into(), path: dir.join("vault").to_string_lossy().to_string() }]);
+        let files = [data.join("h264-aac.mp4"), data.join("h264-hochkant.mp4"), broken, dir.join("fehlt.mp4")];
+        let (els, notes) = files_to_elements(&vault, "S/NB/Sec", &files, (10.0, 20.0), 5.0, PdfMode::Printout);
+        assert_eq!(els.len(), 3);
+        let PageElement::Video(v) = &els[0] else { panic!("{:?}", els[0]) };
+        assert_eq!((v.w, v.h, v.name.as_str()), (160.0, 90.0, "h264-aac.mp4"));
+        assert!((v.duration - 2.0).abs() < 0.15);
+        assert_eq!(std::fs::read(vault.asset_file("S/NB/Sec", &v.asset).unwrap()).unwrap(), std::fs::read(&files[0]).unwrap());
+        // Hochkant: angezeigte Grösse nach der Drehung.
+        assert!(matches!(&els[1], PageElement::Video(v) if v.w < v.h));
+        assert!(matches!(&els[2], PageElement::File(f) if f.size == 10.0));
+        // Je ein Grund für die kaputte und zwei für die fehlende Datei.
+        assert_eq!(notes.len(), 3, "{notes:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
