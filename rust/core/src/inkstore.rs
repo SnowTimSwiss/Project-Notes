@@ -213,8 +213,10 @@ impl InkStore {
             open: None,
             legacy: Vec::new(),
         };
-        for n in wanted {
-            if let Some(c) = read_chunk(&dir.join(&n)) {
+        // Gleichzeitig lesen: eine voll beschriebene Seite hat Dutzende Häppchen.
+        let read = crate::vault::par_map(&wanted, |n| read_chunk(&dir.join(n)));
+        for (n, c) in wanted.into_iter().zip(read) {
+            if let Some(c) = c {
                 for s in &c.strokes {
                     state.owner.insert(s.id.clone(), n.clone());
                 }

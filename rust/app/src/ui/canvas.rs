@@ -380,15 +380,23 @@ impl Canvas {
         }
     }
 
-    fn sync_ink(&mut self, st: &State) {
+    /// `view`: sichtbarer Ausschnitt in Seitenkoordinaten.
+    fn sync_ink(&mut self, st: &State, view: [f64; 4], ctx: &egui::Context) {
         let Some(doc) = &st.doc else { return };
         let r = self.renderer.get_or_insert_with(InkRenderer::new);
-        if self.ink_rev == doc.ink_rev && self.ink_page == doc.page.id {
+        if self.ink_page != doc.page.id {
+            self.meshes.cancel();
+        }
+        let more = self.meshes.poll();
+        if !more && self.ink_rev == doc.ink_rev && self.ink_page == doc.page.id {
             return;
         }
         self.ink_rev = doc.ink_rev;
         self.ink_page = doc.page.id.clone();
-        let strokes = self.meshes.meshes(&doc.strokes);
+        let strokes = {
+            let ctx = ctx.clone();
+            self.meshes.meshes(&doc.strokes, view, move || ctx.request_repaint())
+        };
         let ids: HashSet<&str> = doc.strokes.iter().map(|s| s.id.as_str()).collect();
         self.meshes.retain(&ids);
         let mut scene = r.scene.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -710,7 +718,10 @@ impl Canvas {
         }
 
         // Tinte über den Elementen
-        self.sync_ink(st);
+        let (w, h) = (rect.width() as f64, rect.height() as f64);
+        // Ringsum ein Bildschirm Rand: so bleibt auch ein erster Scrollschritt gefüllt.
+        let view = [(-v.tx - w) / v.zoom, (-v.ty - h) / v.zoom, (2.0 * w - v.tx) / v.zoom, (2.0 * h - v.ty) / v.zoom];
+        self.sync_ink(st, view, ui.ctx());
         if let Some(r) = &self.renderer {
             {
                 let mut scene = r.scene.lock().unwrap_or_else(std::sync::PoisonError::into_inner);

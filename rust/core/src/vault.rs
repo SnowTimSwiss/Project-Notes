@@ -110,7 +110,7 @@ fn order_by(mut names: Vec<String>, order: Option<&Vec<String>>) -> Vec<String> 
 
 /// `f` für jeden Eintrag, in mehreren Threads und in der ursprünglichen Reihenfolge. Auf einem
 /// Netzlaufwerk kostet jede Anfrage Wartezeit; gleichzeitig gestellt, überlappen sie sich.
-fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+pub(crate) fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
     const THREADS: usize = 8;
     if items.len() < 2 {
         return items.iter().map(f).collect();

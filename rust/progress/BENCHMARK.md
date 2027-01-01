@@ -47,6 +47,26 @@ about 50 ms until it is ready and about 55 ms to draw and show the first frame. 
 nor Windows was measured. On Windows, two waits were removed that don't exist on Linux: a leftover
 single-instance lock file (up to 500 ms) and starting `reg.exe` to read the dark mode setting.
 
+## Startup on a real GPU (2027-01-01)
+
+First measurement on real hardware: Radeon RX 6700 series, 12 threads, Wayland, files cached.
+Release builds started alternately, 9 runs each, medians from `PROJECT_NOTES_TRACE_START=1` and
+`PROJECT_NOTES_TRACE_FRAMES=1`, reopening the last page:
+
+| | Before | After |
+|---|---:|---:|
+| Stress page (12,000 strokes): first frame visible | 180 ms | 81 ms |
+| Stress page: longest app time for one frame | ≈ 120 ms | ≈ 15 ms |
+| Ordinary page (400 strokes): first frame visible | 54 ms | 53 ms |
+
+- **Read ink chunks in parallel** instead of one after another.
+- **Tessellate visible strokes first.** With 1,000 or more new strokes, only those within one
+  screen of the view are tessellated right away; the rest follows from a background thread.
+- **Upload in small portions** instead of assembling the whole page twice in memory.
+
+The settled image matches the old version at three scroll and zoom positions, apart from the
+fading scrollbars, which also differ between two runs of the same build.
+
 ## Heavy writing workload
 
 Stress-test page from `bench/mkheavy.py`: 12,000 pressure-sensitive strokes (420,000 points,
