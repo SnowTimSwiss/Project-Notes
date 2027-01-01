@@ -415,11 +415,11 @@ impl State {
         self.startup.as_ref().map(|s| !s.tree_done).unwrap_or(false)
     }
 
-    /// Höchstens `max` auf Baum und zuletzt offene Seite warten.
-    pub fn wait_loading(&mut self, max: Duration) {
-        let end = std::time::Instant::now() + max;
+    /// Auf Baum und zuletzt offene Seite warten, bis `hurry` gesetzt ist (höchstens 100 ms).
+    pub fn wait_loading(&mut self, hurry: &std::sync::atomic::AtomicBool) {
+        let end = Instant::now() + Duration::from_millis(100);
         self.poll_loading();
-        while self.startup.is_some() && std::time::Instant::now() < end {
+        while self.startup.is_some() && !hurry.load(std::sync::atomic::Ordering::SeqCst) && Instant::now() < end {
             std::thread::sleep(Duration::from_micros(500));
             self.poll_loading();
         }

@@ -228,7 +228,13 @@ fn visible_ranges(ranges: &[StrokeRange], view: [f32; 4], out: &mut Vec<(u32, u3
 pub struct InkRenderer {
     pub scene: Arc<Mutex<InkScene>>,
     gpu: Arc<Mutex<Option<Gpu>>>,
+    /// Die Rückrufe der festen Tinte und des Strichs unter dem Stift, mit dem Stand, den sie
+    /// zeigen. Derselbe Rückruf heisst für die Shell: hier hat sich nichts geändert.
+    callbacks: Mutex<[Option<(SceneKey, Arc<egui_glow::CallbackFn>)>; 2]>,
 }
+
+/// Version, Verschiebung, Zoom, Farbumkehr.
+type SceneKey = (u64, [u32; 3], bool);
 
 const VS: &str = r#"
 IN vec2 a_pos;
@@ -265,7 +271,7 @@ void main() {
 
 impl InkRenderer {
     pub fn new() -> InkRenderer {
-        InkRenderer { scene: Arc::new(Mutex::new(InkScene::default())), gpu: Arc::new(Mutex::new(None)) }
+        InkRenderer { scene: Arc::new(Mutex::new(InkScene::default())), gpu: Arc::new(Mutex::new(None)), callbacks: Default::default() }
     }
 
     /// Der OpenGL-Kontext ist neu (GPU-Reset): Shader und Puffer im nächsten Bild neu anlegen und
@@ -275,11 +281,30 @@ impl InkRenderer {
         *self.gpu.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     }
 
-    /// Fügt den Zeichen-Rückruf für diese Fläche in egui ein.
+    /// Fügt die Zeichen-Rückrufe für diese Fläche in egui ein: die feste Tinte und darüber den
+    /// Strich unter dem Stift, dieser nur so gross wie nötig.
     pub fn paint(&self, painter: &egui::Painter, rect: egui::Rect) {
+        let scene = self.scene.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let view = ([scene.tx, scene.ty, scene.zoom].map(f32::to_bits), scene.invert);
+        painter.add(self.callback(0, (scene.version, view.0, view.1), rect));
+        if let Some(m) = &scene.live {
+            let [x0, y0, x1, y1] = mesh_bbox(m);
+            let at = |x: f32, y: f32| rect.min + egui::vec2(x * scene.zoom + scene.tx, y * scene.zoom + scene.ty);
+            let clip = egui::Rect::from_min_max(at(x0, y0), at(x1, y1)).expand(2.0).intersect(painter.clip_rect());
+            if clip.is_positive() {
+                painter.with_clip_rect(clip).add(self.callback(1, (scene.live_version, view.0, view.1), rect));
+            }
+        }
+    }
+
+    fn callback(&self, layer: usize, key: SceneKey, rect: egui::Rect) -> egui::PaintCallback {
+        let mut slots = self.callbacks.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((_, cb)) = slots[layer].as_ref().filter(|(k, _)| *k == key) {
+            return egui::PaintCallback { rect, callback: cb.clone() };
+        }
         let scene = self.scene.clone();
         let gpu = self.gpu.clone();
-        let cb = egui_glow::CallbackFn::new(move |info, p| {
+        let cb = Arc::new(egui_glow::CallbackFn::new(move |info, p| {
             let gl = p.gl();
             let mut g = gpu.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if g.is_none() {
@@ -287,9 +312,10 @@ impl InkRenderer {
             }
             let Some(g) = g.as_mut() else { return };
             let scene = scene.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            unsafe { g.draw(gl, &scene, &info) };
-        });
-        painter.add(egui::PaintCallback { rect, callback: Arc::new(cb) });
+            unsafe { g.draw(gl, &scene, &info, layer == 1) };
+        }));
+        slots[layer] = Some((key, cb.clone()));
+        egui::PaintCallback { rect, callback: cb }
     }
 }
 
@@ -413,15 +439,15 @@ impl Gpu {
         }
     }
 
-    unsafe fn draw(&mut self, gl: &glow::Context, scene: &InkScene, info: &egui::PaintCallbackInfo) {
+    unsafe fn draw(&mut self, gl: &glow::Context, scene: &InkScene, info: &egui::PaintCallbackInfo, live: bool) {
         unsafe {
             if let Some(vao) = self.vao {
                 gl.bind_vertex_array(Some(vao));
             }
-            if self.uploaded_version != scene.version {
+            if !live && self.uploaded_version != scene.version {
                 self.upload(gl, scene);
             }
-            if self.live_version != scene.live_version {
+            if live && self.live_version != scene.live_version {
                 self.live_version = scene.live_version;
                 gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.live_vbo));
                 gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(self.live_ibo));
@@ -455,19 +481,20 @@ impl Gpu {
             gl.disable(glow::CULL_FACE);
             gl.disable(glow::DEPTH_TEST);
 
-            if self.index_count > 0 {
+            if !live && self.index_count > 0 {
                 gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.vbo));
                 gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(self.ibo));
                 self.bind_attribs(gl);
-                // Nur Striche zeichnen, die im Bild liegen (Rahmen der Fläche in Seitenkoordinaten,
-                // mit etwas Rand). Reihenfolge und Überblendung bleiben dieselben.
+                // Nur Striche zeichnen, die im Ausschnitt liegen, der gerade gezeichnet wird (in
+                // Seitenkoordinaten, mit etwas Rand). Reihenfolge und Überblendung bleiben dieselben.
                 let z = scene.zoom.max(1e-6);
                 let margin = 2.0 / z;
+                let (origin, clip) = (info.viewport.min, info.clip_rect);
                 let view = [
-                    -scene.tx / z - margin,
-                    -scene.ty / z - margin,
-                    (vp.width_px as f32 / ppp - scene.tx) / z + margin,
-                    (vp.height_px as f32 / ppp - scene.ty) / z + margin,
+                    (clip.min.x - origin.x - scene.tx) / z - margin,
+                    (clip.min.y - origin.y - scene.ty) / z - margin,
+                    (clip.max.x - origin.x - scene.tx) / z + margin,
+                    (clip.max.y - origin.y - scene.ty) / z + margin,
                 ];
                 let mut visible = std::mem::take(&mut self.visible);
                 visible_ranges(&self.ranges, view, &mut visible);
@@ -476,7 +503,7 @@ impl Gpu {
                 }
                 self.visible = visible;
             }
-            if self.live_count > 0 {
+            if live && self.live_count > 0 {
                 gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.live_vbo));
                 gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(self.live_ibo));
                 self.bind_attribs(gl);

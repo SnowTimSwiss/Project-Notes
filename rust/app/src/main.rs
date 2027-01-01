@@ -71,6 +71,7 @@ fn main() -> anyhow::Result<()> {
     START.get_or_init(std::time::Instant::now);
     install_crash_log();
     mark("main");
+    shell::limit_software_threads();
     let ctx = egui::Context::default();
     let args: Vec<String> = std::env::args().skip(1).collect();
     // Läuft die App schon, bekommt sie die Argumente und holt ihr Fenster nach vorne.

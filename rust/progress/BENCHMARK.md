@@ -55,9 +55,15 @@ Release builds started alternately, 9 runs each, medians from `PROJECT_NOTES_TRA
 
 | | Before | After |
 |---|---:|---:|
-| Stress page (12,000 strokes): first frame visible | 180 ms | 81 ms |
+| Stress page (12,000 strokes): window visible | 186 ms | 43 ms |
+| Stress page: first frame with content | 186 ms | 75 ms |
 | Stress page: longest app time for one frame | ≈ 120 ms | ≈ 15 ms |
-| Ordinary page (400 strokes): first frame visible | 54 ms | 53 ms |
+| Ordinary page (400 strokes): window visible | 54 ms | 35 ms |
+| Ordinary page: first frame with content | 54 ms | 48 ms |
+
+- **Start OpenGL while the window is being created** (Wayland). Under GNOME, the window frame
+  library runs several helper programs (`dbus-send`, `gsettings`, `fc-match`) one after another.
+- **Show the window in the background color first**; content follows as soon as it is ready.
 
 - **Read ink chunks in parallel** instead of one after another.
 - **Tessellate visible strokes first.** With 1,000 or more new strokes, only those within one
@@ -98,6 +104,28 @@ For comparison, Electron on the same page (CPU seconds, entire process tree, no 
 section below: nearly all of the total is software OpenGL rendering the whole window every frame
 (the Rust version now also draws more frames per second because each one is cheaper). With a GPU,
 even an integrated one, app time remains at 2–5 ms per frame.
+
+## Without a GPU, second round (2027-01-01)
+
+CPU seconds (all threads) during 3.5 s of scripted input on the 400-stroke page, llvmpipe on a
+12-thread machine, 1440×920 window, at most 60 frames per second:
+
+| | Before | After |
+|---|---:|---:|
+| Scrolling | 26.4 | 5.9 |
+| Writing with the pen | 27.5 | 4.2 |
+| Moving the mouse over the sidebar | 27.9 | 3.5 |
+
+- **llvmpipe uses at most 4 threads.** With 12, they mostly waited for each other: three times the
+  CPU time without finishing a frame sooner. An existing `LP_NUM_THREADS` is respected.
+- **Redraw only the changed rectangle**, and skip frames that equal the previous one
+  (`shell/software.rs`). 347 partial frames were compared with full redraws: all identical.
+- **Adaptive frame rate:** after each frame, the app pauses for as long as the frame took, so
+  scrolling runs at about 20 instead of 50 frames per second on this machine.
+
+With a GPU, none of this is active. Windows and X11 were not measured; where the system doesn't
+report the buffer age, changed frames are redrawn in full. The section below describes the state
+before these changes.
 
 ## Scrolling without a GPU
 
